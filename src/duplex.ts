@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Velox TTS - Two-Way (Duplex) Text-to-Audio Streaming Session with Instant Cancellation
+// Two-Way (Duplex) Text-to-Audio Streaming Session with Instant Cancellation
 
 import {
   DEFAULT_SEED,
@@ -18,7 +18,7 @@ const SOFT_COMMA_RE = /,\s+/;
  * - **Output side (audio stream):** `for await (const chunk of session)` or Web Streams `readable` (`ReadableStream<AudioChunk>`).
  * - **Cancellation:** `cancel()` aborts in-flight synthesis + queued text immediately while keeping the session reusable; `close()` terminates the session.
  */
-export class VeloxDuplexSession implements AsyncIterable<AudioChunk> {
+export class DuplexSession implements AsyncIterable<AudioChunk> {
   readonly readable: ReadableStream<AudioChunk>;
   readonly writable: WritableStream<string>;
 

@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-// Velox TTS - Two-Way Duplex Streaming & Instant Cancellation Tests
+// Two-Way Duplex Streaming and Instant Cancellation Tests
 
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   DEFAULT_SEED,
   SAMPLE_RATE,
-  VeloxEngine,
+  SpeechEngine,
   type AudioChunk,
 } from '../src/index.js';
 
-let engine: VeloxEngine;
+let engine: SpeechEngine;
 
 beforeAll(async () => {
-  engine = await VeloxEngine.create({ backend: 'auto' });
+  engine = await SpeechEngine.create({ backend: 'auto' });
 });
 
 describe('Mid-utterance streaming cancellation', () => {

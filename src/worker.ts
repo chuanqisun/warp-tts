@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Velox TTS - Dedicated Web Worker for Off-Main-Thread WASM Synthesis with Instant Cancellation
+// Dedicated Web Worker for Off-Main-Thread WASM Synthesis with Instant Cancellation
 
-import { VeloxEngine } from './engine.js';
+import { SpeechEngine } from './engine.js';
 import type { BackendKind, ResolvedBackend, WordTiming } from './types.js';
 
 export type WorkerRequest =
@@ -29,7 +29,7 @@ export type WorkerResponse =
   | { type: 'done'; jobId: number; cancelled: boolean }
   | { type: 'error'; id?: number; jobId?: number; message: string };
 
-let engine: VeloxEngine | null = null;
+let engine: SpeechEngine | null = null;
 let activeJobId = 0;
 let activeAbort: AbortController | null = null;
 
@@ -63,7 +63,7 @@ self.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
         activeAbort?.abort();
         activeAbort = null;
         engine?.cancel();
-        engine = await VeloxEngine.create({
+        engine = await SpeechEngine.create({
           backend: req.backend,
           wasmBaseUrl: req.wasmBaseUrl,
         });
@@ -95,7 +95,7 @@ self.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
 
   if (req.type === 'synthesize') {
     if (!engine) {
-      post({ type: 'error', jobId: req.jobId, message: 'Velox worker engine not initialized.' });
+      post({ type: 'error', jobId: req.jobId, message: 'Worker engine not initialized.' });
       return;
     }
 

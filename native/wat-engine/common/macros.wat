@@ -1,5 +1,5 @@
 ;; SPDX-License-Identifier: Apache-2.0
-;; Velox TTS - Reusable Zero-Overhead Inline WAT Macros
+;; WASM SIMD TTS - Reusable Zero-Overhead Inline WAT Macros
 ;; Expanded at build time by scripts/wat-assemble.mjs so V8 TurboFan sees zero call
 ;; boundaries inside hot inner loops while source stays clean and DRY.
 

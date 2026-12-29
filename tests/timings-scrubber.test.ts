@@ -1,25 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
-// Tests for exact WASM host word timings, WSOLA/crossfade AudioWorklet DSP, and VeloxScrubber
+// Tests for WASM host word timings, WSOLA/crossfade AudioWorklet DSP, and demo SpeechScrubber
 
 import { describe, expect, it } from 'vitest';
 import {
   SAMPLE_RATE,
-  VeloxEngine,
-  VeloxScrubber,
-  computeElasticRate,
-  mapTimingsToWords,
-  refineSeekOnsets,
-  segmentDocument,
+  SpeechEngine,
   type ClipPosition,
   type LoadClipOptions,
   type ResolvedBackend,
+} from '../src/index.js';
+import { PCM_WORKLET_CODE, PCM_WORKLET_NAME } from '../src/worklet-processor.js';
+import {
+  SpeechScrubber,
+  computeElasticRate,
+  mapTimingsToWords,
+  refineSeekOnsets,
   type ScrubPlayerTarget,
   type ScrubberMetrics,
   type ScrubberVisualState,
-} from '../src/index.js';
-import { VELOX_WORKLET_CODE, VELOX_WORKLET_NAME } from '../src/worklet-processor.js';
+} from '../demo/src/scrubber.ts';
+import { segmentDocument } from '../demo/src/segmenter.ts';
 
-// ---- Deterministic AudioWorklet test harness executing the actual VELOX_WORKLET_CODE ----
+// ---- Deterministic AudioWorklet test harness executing the actual PCM_WORKLET_CODE ----
 
 interface WorkletInstance {
   port: {
@@ -48,19 +50,19 @@ function createWorkletHarness(outputSampleRate = SAMPLE_RATE): {
   }
 
   const registerProcessor = (name: string, ctor: new (opts: unknown) => WorkletInstance) => {
-    if (name === VELOX_WORKLET_NAME) registeredCtor = ctor;
+    if (name === PCM_WORKLET_NAME) registeredCtor = ctor;
   };
 
   const factory = new Function(
     'AudioWorkletProcessor',
     'registerProcessor',
     'sampleRate',
-    VELOX_WORKLET_CODE,
+    PCM_WORKLET_CODE,
   );
   factory(MockAudioWorkletProcessor, registerProcessor, outputSampleRate);
 
   if (!registeredCtor) {
-    throw new Error('Failed to register Velox AudioWorkletProcessor in test harness');
+    throw new Error('Failed to register AudioWorkletProcessor in test harness');
   }
 
   const proc = new (registeredCtor as new (opts: unknown) => WorkletInstance)({
@@ -123,7 +125,7 @@ function makeHarmonicVoice(freqHz: number, durationSec: number, sr = SAMPLE_RATE
   return out;
 }
 
-// ---- Mock ScrubPlayerTarget for deterministic VeloxScrubber tests ----
+// ---- Mock ScrubPlayerTarget for deterministic SpeechScrubber tests ----
 
 class MockScrubPlayer implements ScrubPlayerTarget {
   readonly calls: Array<{ type: string; [key: string]: unknown }> = [];
@@ -187,10 +189,10 @@ describe('WASM host word timings', () => {
   it('emits exact monotonic word timings on chunk 0 across all 4 WASM backends', async () => {
     const sentence = 'At 7:45 on Tuesday morning, don\u2019t touch Wi-Fi or $12.50!';
     const backends: ResolvedBackend[] = ['wat-relaxed', 'wat-simd128', 'c-relaxed', 'c-simd128'];
-    let baseline: ReturnType<VeloxEngine['synthesize']> | null = null;
+    let baseline: ReturnType<SpeechEngine['synthesize']> | null = null;
 
     for (const backend of backends) {
-      const engine = await VeloxEngine.create({ backend });
+      const engine = await SpeechEngine.create({ backend });
       const syncRes = engine.synthesize(sentence);
 
       expect(syncRes.timings.length).toBe(10);
@@ -243,7 +245,7 @@ describe('WASM host word timings', () => {
   });
 
   it('snaps word seek onsets to low-energy phonetic valleys before plosives', async () => {
-    const engine = await VeloxEngine.create({ backend: 'wat-relaxed' });
+    const engine = await SpeechEngine.create({ backend: 'wat-relaxed' });
     const text = 'stop pop top cop.';
     const res = engine.synthesize(text);
     const doc = segmentDocument(text, 'en');
@@ -368,14 +370,14 @@ describe('AudioWorklet WSOLA & equal-power crossfade DSP', () => {
   });
 });
 
-describe('VeloxScrubber unified elastic scrubbing controller', () => {
+describe('Demo SpeechScrubber elastic scrubbing controller', () => {
   it('elastically accelerates forward without seeking, crossfade-seeks backward, caches & chains sentences', async () => {
-    const engine = await VeloxEngine.create({ backend: 'wat-relaxed' });
+    const engine = await SpeechEngine.create({ backend: 'wat-relaxed' });
     const player = new MockScrubPlayer();
     const states: ScrubberVisualState[] = [];
     const metrics: ScrubberMetrics[] = [];
 
-    const scrubber = new VeloxScrubber(engine, player, {
+    const scrubber = new SpeechScrubber(engine, player, {
       baseRate: 1.0,
       elasticCatchUp: true,
       onState: (s) => states.push(s),
@@ -450,9 +452,9 @@ describe('VeloxScrubber unified elastic scrubbing controller', () => {
   });
 
   it('debounces rapid cursor whipping across many words via velocity dwell gate', async () => {
-    const engine = await VeloxEngine.create({ backend: 'wat-relaxed' });
+    const engine = await SpeechEngine.create({ backend: 'wat-relaxed' });
     const player = new MockScrubPlayer();
-    const scrubber = new VeloxScrubber(engine, player, {
+    const scrubber = new SpeechScrubber(engine, player, {
       fastSweepThresholdMs: 65,
       fastSweepDwellMs: 35,
     });
@@ -639,8 +641,8 @@ describe('Continuous Document Timeline Hyper-Warp (Multi-Line & First-to-Last Wo
     }
   });
 
-  it('pre-warms the whole passage in VeloxScrubber and drives direct 0 ms timeline targets across sentences', async () => {
-    const engine = await VeloxEngine.create({ backend: 'wat-relaxed' });
+  it('pre-warms the whole passage in SpeechScrubber and drives direct 0 ms timeline targets across sentences', async () => {
+    const engine = await SpeechEngine.create({ backend: 'wat-relaxed' });
     const tlCalls: Array<{ type: string; [k: string]: unknown }> = [];
     const mockTimelinePlayer: ScrubPlayerTarget = {
       isReady: true,
@@ -677,7 +679,7 @@ describe('Continuous Document Timeline Hyper-Warp (Multi-Line & First-to-Last Wo
 
     let prewarmDone = 0;
     let prewarmTotal = 0;
-    const scrubber = new VeloxScrubber(engine, mockTimelinePlayer, {
+    const scrubber = new SpeechScrubber(engine, mockTimelinePlayer, {
       prewarm: true,
       onPrewarm: (p) => {
         prewarmDone = p.done;
@@ -709,7 +711,7 @@ describe('Continuous Document Timeline Hyper-Warp (Multi-Line & First-to-Last Wo
   });
 
   it('synthesizes one sentence live on demand with zero pre-warming in single-sentence cacheMode', async () => {
-    const engine = await VeloxEngine.create({ backend: 'wat-relaxed' });
+    const engine = await SpeechEngine.create({ backend: 'wat-relaxed' });
     let synthCalls = 0;
     const countingSynth = {
       backend: engine.backend,
@@ -758,7 +760,7 @@ describe('Continuous Document Timeline Hyper-Warp (Multi-Line & First-to-Last Wo
     };
 
     const states: ScrubberVisualState[] = [];
-    const scrubber = new VeloxScrubber(countingSynth, mockPlayer, {
+    const scrubber = new SpeechScrubber(countingSynth, mockPlayer, {
       cacheMode: 'single-sentence',
       baseRate: 1.5,
       onState: (s) => states.push(s),

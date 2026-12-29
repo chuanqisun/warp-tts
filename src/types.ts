@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Velox TTS - Public TypeScript Types & Constants
+// Core TypeScript types and constants for the WebAssembly neural speech engine
 
 export const SAMPLE_RATE = 24000 as const;
 export const DEFAULT_SEED = 0x5eed1234;
@@ -17,13 +17,12 @@ export interface RuntimeCapabilities {
   simd128: boolean;
   relaxedSimd: boolean;
   audioWorklet: boolean;
-  segmenter: boolean;
   webWorker: boolean;
 }
 
 export type WasmBinaryLoader = (filename: string) => Promise<ArrayBuffer | Uint8Array<ArrayBuffer>>;
 
-export interface VeloxEngineOptions {
+export interface EngineOptions {
   /** Which WASM engine backend to load. Defaults to `'auto'` (prefers `wat-relaxed` -> `wat-simd128`). */
   backend?: BackendKind;
   /** Base URL or directory containing the compiled `dist-wasm/*.wasm` binaries. */
@@ -116,7 +115,7 @@ export interface DuplexOptions {
   seed?: number;
   /**
    * `'stream'` (default): buffers incremental words/tokens into natural phrases and queues utterances smoothly.
-   * `'scrub'`: ultra-low-latency mode optimized for word-hover scrubbing; each flush/replace preempts stale audio.
+   * `'scrub'`: ultra-low-latency mode where each flush/replace preempts stale audio immediately.
    */
   mode?: DuplexMode;
   /** Minimum complete words before flushing in `'stream'` mode when no punctuation is seen. Defaults to `4` (`1` in `'scrub'`). */
@@ -127,36 +126,6 @@ export interface DuplexOptions {
   flushDelayMs?: number;
   /** External AbortSignal that permanently closes the duplex session when aborted. */
   signal?: AbortSignal;
-  /** Synchronous callback fired immediately whenever in-flight synthesis is cancelled (ideal for clearing AudioWorklet buffers). */
+  /** Synchronous callback fired immediately whenever in-flight synthesis is cancelled. */
   onCancel?: () => void;
-}
-
-export interface WordSegment {
-  /** Exact substring from source text. */
-  segment: string;
-  /** UTF-16 start offset in source text. */
-  index: number;
-  /** UTF-16 end offset in source text. */
-  end: number;
-  /** Whether `Intl.Segmenter` classifies this token as a word. */
-  isWordLike: boolean;
-  /** Zero-based index among word-like tokens (`-1` for whitespace/punctuation). */
-  wordIndex: number;
-}
-
-export interface SentenceSegment {
-  /** Zero-based index among speakable sentences in the document. */
-  sentenceIndex: number;
-  /** Trimmed sentence text ready for full-context synthesis. */
-  text: string;
-  /** UTF-16 start offset of `text` in the full document. */
-  charStart: number;
-  /** UTF-16 end offset (exclusive) of `text` in the full document. */
-  charEnd: number;
-  /** First global `wordIndex` contained in this sentence. */
-  firstWordIndex: number;
-  /** Last global `wordIndex` (inclusive) contained in this sentence. */
-  lastWordIndex: number;
-  /** Word-like `WordSegment`s belonging to this sentence in order. */
-  words: WordSegment[];
 }

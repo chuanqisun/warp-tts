@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <title>Warp Minimal Example</title>
+    <style>
+      body {
+        margin: 48px auto;
+        max-width: 560px;
+        padding: 0 20px;
+        background: #000;
+        color: #ebebea;
+        font: 16px/1.6 system-ui, sans-serif;
+      }
+      textarea {
+        width: 100%;
+        min-height: 120px;
+        padding: 12px;
+        background: #101012;
+        color: inherit;
+        border: 1px solid #27272a;
+        border-radius: 8px;
+        font: inherit;
+        box-sizing: border-box;
+      }
+      button {
+        margin-top: 12px;
+        padding: 8px 18px;
+        border: 0;
+        border-radius: 6px;
+        background: #ff2e93;
+        color: #fff;
+        font: 600 14px system-ui, sans-serif;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+    </style>
+  </head>
+  <body>
+    <textarea id="text">Faster-than-light speech synthesis running directly in your browser.</textarea>
+    <br />
+    <button id="speak" disabled>Loading...</button>
+
+    <script type="module">
+      // Import directly from esm.sh in any browser page (no build step required):
+      import { SpeechEngine, AudioPlayer } from 'https://esm.sh/warp-tts';
+
+      const text = document.getElementById('text');
+      const speakBtn = document.getElementById('speak');
+      const engine = await SpeechEngine.create();
+      const player = new AudioPlayer();
+
+      speakBtn.textContent = 'Speak';
+      speakBtn.disabled = false;
+
+      let abort;
+      speakBtn.addEventListener('click', async () => {
+        abort?.abort();
+        abort = new AbortController();
+        await player.unlock();
+        player.clear();
+        await player.playStream(engine.synthesizeStream(text.value, { signal: abort.signal }));
+      });
+    </script>
+  </body>
+</html>

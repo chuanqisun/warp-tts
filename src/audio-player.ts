@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Velox TTS - Browser Web Audio Streaming, Clip & Continuous Document Timeline Player
+// Browser Web Audio Streaming, Clip, and Continuous Timeline Player
 
 import { SAMPLE_RATE, type AudioChunk } from './types.js';
-import { VELOX_WORKLET_CODE, VELOX_WORKLET_NAME } from './worklet-processor.js';
+import { PCM_WORKLET_CODE, PCM_WORKLET_NAME } from './worklet-processor.js';
 
 export interface ClipPosition {
   clipId: number;
@@ -37,7 +37,7 @@ export interface LoadClipOptions {
   transfer?: boolean;
 }
 
-export interface VeloxAudioPlayerOptions {
+export interface AudioPlayerOptions {
   audioContext?: AudioContext;
   gain?: number;
   onStateChange?: (state: { playing: boolean; bufferedMs: number }) => void;
@@ -72,7 +72,7 @@ type WorkletOutboundMessage =
  * - Unified continuous document timeline (`resetTimeline` / `setTimelineSentence` / `setTimelineTarget`)
  *   with on-thread pitch-preserving WSOLA and bounded-horizon hyper-warp across any distance.
  */
-export class VeloxAudioPlayer {
+export class AudioPlayer {
   private ctx: AudioContext | null = null;
   private gainNode: GainNode | null = null;
   private workletNode: AudioWorkletNode | null = null;
@@ -106,7 +106,7 @@ export class VeloxAudioPlayer {
   private fallbackTlRate = 1.0;
   private fallbackTlSent = -1;
 
-  constructor(options: VeloxAudioPlayerOptions = {}) {
+  constructor(options: AudioPlayerOptions = {}) {
     this.externalCtx = options.audioContext;
     this.volume = options.gain ?? 1;
     if (options.onStateChange) this.stateListeners.add(options.onStateChange);
@@ -218,10 +218,10 @@ export class VeloxAudioPlayer {
 
     if (ctx.audioWorklet && typeof AudioWorkletNode === 'function') {
       try {
-        const blob = new Blob([VELOX_WORKLET_CODE], { type: 'application/javascript' });
+        const blob = new Blob([PCM_WORKLET_CODE], { type: 'application/javascript' });
         this.workletBlobUrl = URL.createObjectURL(blob);
         await ctx.audioWorklet.addModule(this.workletBlobUrl);
-        const node = new AudioWorkletNode(ctx, VELOX_WORKLET_NAME, {
+        const node = new AudioWorkletNode(ctx, PCM_WORKLET_NAME, {
           numberOfInputs: 0,
           numberOfOutputs: 1,
           outputChannelCount: [1],

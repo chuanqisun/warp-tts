@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Velox TTS - Intl.Segmenter Word & Phrase Extraction Tests
+// Demo App: Intl.Segmenter Word and Phrase Extraction Tests
 
 import { describe, expect, it } from 'vitest';
-import { extractPhraseWindow, extractSingleWord, segmentWords } from '../src/index.js';
+import { extractPhraseWindow, extractSingleWord, segmentWords } from '../demo/src/segmenter.ts';
 
 describe('Intl.Segmenter word scrubbing helpers', () => {
   const sample =

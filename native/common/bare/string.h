@@ -1,5 +1,5 @@
-#ifndef VELOX_BARE_STRING_H
-#define VELOX_BARE_STRING_H
+#ifndef TTS_BARE_STRING_H
+#define TTS_BARE_STRING_H
 #include <stddef.h>
 
 void *memcpy(void *restrict dest, const void *restrict src, size_t n);

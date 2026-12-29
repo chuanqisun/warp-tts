@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0
- * Velox TTS - High-performance WebAssembly SIMD128 / Relaxed SIMD engine (Modern C23).
+ * WASM SIMD TTS - High-performance WebAssembly SIMD128 / Relaxed SIMD engine (Modern C23).
  *
  * Reuses the Apache-2.0 model weights and CMUdict-derived G2P lexicon from
  * kantiai/kanti-tts (Copyright 2026 Kanti AI).
@@ -15,7 +15,7 @@
  *   4. Transposed [k][D] depthwise 1D convolutions (unit-stride f32x4) + fused norm/affine/max.
  *   5. Tile-batched vocoder (J=8 for BN/BH/BP), unvoiced frame-pair skipping (26.8% pairs),
  *      4-wide SOA-batched 1024-pt SIMD FFT, and SIMD spectral mixing + OLA + emit.
- *   6. Pull-based tile streaming API (velox_begin / velox_step / velox_cancel) with zero
+ *   6. Pull-based tile streaming API (tts_begin / tts_step / tts_cancel) with zero
  *      WASM->JS callback overhead and sub-millisecond mid-utterance cancellation.
  */
 
@@ -25,7 +25,7 @@
 #include <wasm_simd128.h>
 
 #include "g2p.h"
-#include "velox_math.h"
+#include "tts_math.h"
 
 #define KT_MAX_TOK 256
 #define KT_F 8
@@ -47,7 +47,7 @@ typedef struct { const kt_lin *up, *dn; const kt_pass *p; uint16_t g; float gs; 
 #define SRC 4096.0f
 
 /* ---- Optional hand-written WAT kernel imports (Approach 1) ---- */
-#ifdef VELOX_WAT_KERNELS
+#ifdef TTS_WAT_KERNELS
 #define WAT_IMP(name) __attribute__((import_module("wat"), import_name(#name)))
 WAT_IMP(gemm_4x2) extern void wat_gemm_4x2(
     const void *w_panel, const void *xq, const float *sx, const int32_t *sumx,
@@ -160,7 +160,7 @@ typedef struct {
     float *sc;          /* [out_pad] */
     float *bi;          /* [out_pad] */
     int in, in_pad, out, out_pad, w_bias;
-} velox_lin;
+} tts_lin;
 
 typedef struct {
     float w_raw[7][DMAX] __attribute__((aligned(16))); /* transposed [k][D] */
@@ -169,9 +169,9 @@ typedef struct {
     float bi[DMAX]       __attribute__((aligned(16)));
     float re[DMAX]       __attribute__((aligned(16)));
     int k, d, u;
-} velox_pass;
+} tts_pass;
 
-#ifdef VELOX_RELAXED
+#ifdef TTS_RELAXED
 static uint8_t g_w7_pool[560000]  __attribute__((aligned(16)));
 static int16_t g_w16_pool[4096]   __attribute__((aligned(16))); /* only for tiny 8-bit dur & pit */
 #else
@@ -180,9 +180,9 @@ static int16_t g_w16_pool[560000] __attribute__((aligned(16)));
 static float g_sc_pool[8192] __attribute__((aligned(16)));
 static int g_w16_used = 0, g_w7_used = 0, g_sc_used = 0;
 
-static velox_lin vl_enc_up[2], vl_enc_dn[2], vl_a_up[1], vl_a_dn[1], vl_d_up[1], vl_d_dn[1];
-static velox_lin vl_dur, vl_fin, vl_pit, vl_cin, vl_out, vl_BH, vl_BN, vl_BP;
-static velox_pass vp_enc[6], vp_a[3], vp_d[6];
+static tts_lin vl_enc_up[2], vl_enc_dn[2], vl_a_up[1], vl_a_dn[1], vl_d_up[1], vl_d_dn[1];
+static tts_lin vl_dur, vl_fin, vl_pit, vl_cin, vl_out, vl_BH, vl_BN, vl_BP;
+static tts_pass vp_enc[6], vp_a[3], vp_d[6];
 static float vg_enc[KT_DP] __attribute__((aligned(16)));
 static float vg_a[KT_DA]   __attribute__((aligned(16)));
 static float vg_d[KT_DD]   __attribute__((aligned(16)));
@@ -194,7 +194,7 @@ static float g_phb[NB_PAD]   __attribute__((aligned(16)));
 static float g_emb[53][KT_DP] __attribute__((aligned(16)));
 static float g_cx[6][KT_DP]   __attribute__((aligned(16)));
 
-static void init_lin(velox_lin *dst, const kt_lin *l) {
+static void init_lin(tts_lin *dst, const kt_lin *l) {
     const int st = P16(l->in);
     const int opad = (l->out + 3) & ~3;
     dst->in = l->in; dst->in_pad = st; dst->out = l->out; dst->out_pad = opad;
@@ -228,7 +228,7 @@ static void init_lin(velox_lin *dst, const kt_lin *l) {
         dst->sc[o] = 0.0f; dst->bi[o] = 0.0f;
     }
 
-#ifdef VELOX_RELAXED
+#ifdef TTS_RELAXED
     if (dst->w_bias != 0) {
         /* Panel-pack [opad/4][st/16][4][16] biased uint8 [0..15] */
         dst->w7_panel = g_w7_pool + g_w7_used;
@@ -261,10 +261,10 @@ static void init_lin(velox_lin *dst, const kt_lin *l) {
     }
 }
 
-static void init_passes(velox_pass *dst, const kt_stack *S, int D, float *vg) {
+static void init_passes(tts_pass *dst, const kt_stack *S, int D, float *vg) {
     for (int pi = 0; pi < S->n; pi++) {
         const kt_pass *p = S->p + pi;
-        velox_pass *op = dst + pi;
+        tts_pass *op = dst + pi;
         op->k = p->k; op->d = p->d; op->u = p->u;
         const uint8_t *q = kt_ram + p->t;
         const int8_t *g = (const int8_t *)q + D, *bi = g + D, *re = bi + D, *w = re + D;
@@ -322,12 +322,12 @@ static int32_t g_sumx[KW]        __attribute__((aligned(16)));
 
 static void quant_c(const float *X, const float *known_max, int J, int n, int xs, int want_i8) {
     const int st = P16(n);
-#ifdef VELOX_WAT_KERNELS
+#ifdef TTS_WAT_KERNELS
     if (want_i8) {
         wat_quant(X, known_max, g_xq8, g_sx, g_sumx, J, n, xs, st);
         return;
     }
-    #ifndef VELOX_RELAXED
+    #ifndef TTS_RELAXED
     wat_quant(X, known_max, g_xq16, g_sx, g_sumx, J, n, xs, st);
     return;
     #endif
@@ -393,17 +393,17 @@ static void quant_c(const float *X, const float *known_max, int J, int n, int xs
 }
 
 /* Panel-packed zero-spill 4x2 GEMM (optionally fused with exact GELU + per-frame absmax!) */
-static void lin_exec(const velox_lin *restrict l, const float *restrict X, const float *restrict known_max,
+static void lin_exec(const tts_lin *restrict l, const float *restrict X, const float *restrict known_max,
                      int J, int xs, float *restrict Y, int ys, int fuse_gelu, float *restrict out_max) {
     const int st = l->in_pad, opad = l->out_pad;
-#ifdef VELOX_RELAXED
+#ifdef TTS_RELAXED
     const int use_rel = (l->w_bias != 0);
 #else
     const int use_rel = 0;
 #endif
     quant_c(X, known_max, J, l->in, xs, use_rel);
 
-#ifdef VELOX_WAT_KERNELS
+#ifdef TTS_WAT_KERNELS
     if (use_rel) {
         if (fuse_gelu)
             wat_gemm_up_gelu_max(l->w7_panel, g_xq8, g_sx, g_sumx, l->sc, l->bi, Y, out_max, g_gelu_pair, opad, J, st, ys, l->w_bias);
@@ -411,7 +411,7 @@ static void lin_exec(const velox_lin *restrict l, const float *restrict X, const
             wat_gemm_4x2(l->w7_panel, g_xq8, g_sx, g_sumx, l->sc, l->bi, Y, opad, J, st, ys, l->w_bias);
         return;
     }
-    #ifndef VELOX_RELAXED
+    #ifndef TTS_RELAXED
     if (fuse_gelu)
         wat_gemm_up_gelu_max(l->w16_panel, g_xq16, g_sx, g_sumx, l->sc, l->bi, Y, out_max, g_gelu_pair, opad, J, st, ys, 0);
     else
@@ -421,7 +421,7 @@ static void lin_exec(const velox_lin *restrict l, const float *restrict X, const
 #endif
 
     int j = 0;
-#ifdef VELOX_RELAXED
+#ifdef TTS_RELAXED
     if (use_rel) {
         const int wb = l->w_bias;
         for (; j + 2 <= J; j += 2) {
@@ -615,13 +615,13 @@ static void norm_exact(float *x, int n) {
 static float g_h[KW * EMAX] __attribute__((aligned(16)));
 static float g_t[KW * DMAX] __attribute__((aligned(16)));
 
-static void run_pass(const velox_lin *ups, const velox_lin *dns, const velox_pass *op,
+static void run_pass(const tts_lin *ups, const tts_lin *dns, const tts_pass *op,
                      const float *x, float *y, int J, int D) {
     const int k = op->k, c = k / 2, dD = op->d * D;
     float tmax[KW] __attribute__((aligned(16)));
     float hmax[KW] __attribute__((aligned(16)));
 
-#ifdef VELOX_WAT_KERNELS
+#ifdef TTS_WAT_KERNELS
     wat_dwconv_norm_affine(x - c * op->d * D, &op->w_raw[0][0], op->ts, op->g, op->bi, g_t, tmax, J, D, k, dD);
 #else
     const float rD = f_recip((float)D);
@@ -653,7 +653,7 @@ static void run_pass(const velox_lin *ups, const velox_lin *dns, const velox_pas
         tmax[j] = wasm_f32x4_extract_lane(vm, 0);
     }
 #endif
-    const velox_lin *up = ups + op->u, *dn = dns + op->u;
+    const tts_lin *up = ups + op->u, *dn = dns + op->u;
     const int E = up->out;
     /* Fused lin(up) -> branchless exact GELU -> per-frame absmax! */
     lin_exec(up, g_t, tmax, J, D, g_h, E, 1, hmax);
@@ -668,13 +668,13 @@ static void run_pass(const velox_lin *ups, const velox_lin *dns, const velox_pas
 
 static float g_hist[MX(KT_HISTP * KT_DP, KT_HISTA * KT_DA + KT_HISTD * KT_DD)] __attribute__((aligned(16)));
 static float g_x[MX((2 * KT_PADP + KW) * KT_DP, MX((2 * KT_PADA + KW) * KT_DA, (2 * KT_PADD + KW) * KT_DD))] __attribute__((aligned(16)));
-typedef struct { float *hist; int have[8], outn[8]; } velox_run;
+typedef struct { float *hist; int have[8], outn[8]; } tts_run;
 
-static int push_stack(const velox_lin *ups, const velox_lin *dns, const velox_pass *ops, const float *vg,
-                      int n_passes, velox_run *R, float *x, int J, int D, int total) {
+static int push_stack(const tts_lin *ups, const tts_lin *dns, const tts_pass *ops, const float *vg,
+                      int n_passes, tts_run *R, float *x, int J, int D, int total) {
     float *h = R->hist;
     for (int i = 0; i < n_passes; i++) {
-        const velox_pass *p = ops + i;
+        const tts_pass *p = ops + i;
         const int pad = (p->k / 2) * p->d;
         const size_t H = (size_t)(2 * pad * D) * sizeof(float);
         memcpy(g_x, h, H);
@@ -715,9 +715,9 @@ typedef struct {
     uint32_t ph, rs;
     int src, T, n, done, K;
     float rK;
-} velox_syn;
+} tts_syn;
 
-static velox_syn Q;
+static tts_syn Q;
 static float hz[256];
 static uint8_t vu[256];
 
@@ -773,7 +773,7 @@ static void source_hop(int i0, int i1, int s0, int s1) {
     int s = s0;
     if (K_lo == K_hi) {
         if (K_lo != Q.K) { Q.K = K_lo; Q.rK = f_rsqrt((float)K_lo) * SRC; }
-#ifdef VELOX_WAT_KERNELS
+#ifdef TTS_WAT_KERNELS
         uint32_t ph_rs[2] = { ph, rs };
         int s_new = wat_source_hop_voiced(r_sh, r_sn, g_hop, g_sin, ph_rs, s, s1, wi, K_lo, Q.rK, f0, df, (float)u0, (float)(u1 - u0));
         wi = (wi + (s_new - s)) % HOP;
@@ -920,7 +920,7 @@ static void fill_simd(const int16_t *r, int j, float g, float *dst) {
 }
 
 static inline void call_fftn(float *re, float *im) {
-#ifdef VELOX_WAT_KERNELS
+#ifdef TTS_WAT_KERNELS
     wat_fftn(re, im, g_rv, g_tw);
 #else
     fftn_simd(re, im);
@@ -928,7 +928,7 @@ static inline void call_fftn(float *re, float *im) {
 }
 
 static inline void call_fft4(v128_t *re, v128_t *im) {
-#ifdef VELOX_WAT_KERNELS
+#ifdef TTS_WAT_KERNELS
     wat_fft4(re, im, g_rv, g_sin);
 #else
     fft4_simd(re, im);
@@ -1301,7 +1301,7 @@ static void synth_tile(int j0, const float *C, int n, int is_last) {
             for (int l = 0; l < 4; l++) {
                 const int fr_idx = r + l;
                 float *yr = g_Y[2 * fr_idx], *yi = g_Y[2 * fr_idx + 1];
-#ifdef VELOX_WAT_KERNELS
+#ifdef TTS_WAT_KERNELS
                 if (!vflag[fr_idx]) wat_spectral_unvoiced(g_aN[fr_idx], S4[l][2], S4[l][3], yr, yi, NB);
                 else wat_spectral_voiced(g_aN[fr_idx], g_aH[fr_idx], g_ph[fr_idx], S4[l][0], S4[l][1], S4[l][2], S4[l][3], yr, yi, g_sin, NB);
 #else
@@ -1336,7 +1336,7 @@ static void synth_tile(int j0, const float *C, int n, int is_last) {
         call_fftn(g_fr, g_fi);
         split2_buf(g_fr, g_fi, g_S[0], g_S[1], g_S[2], g_S[3]);
         float *yr = g_Y[2 * r], *yi = g_Y[2 * r + 1];
-#ifdef VELOX_WAT_KERNELS
+#ifdef TTS_WAT_KERNELS
         if (!vflag[r]) wat_spectral_unvoiced(g_aN[r], g_S[2], g_S[3], yr, yi, NB);
         else wat_spectral_voiced(g_aN[r], g_aH[r], g_ph[r], g_S[0], g_S[1], g_S[2], g_S[3], yr, yi, g_sin, NB);
 #else
@@ -1439,7 +1439,7 @@ static void encode(const uint8_t *ids, int L, uint8_t *dur) {
     float mu[KT_DP] __attribute__((aligned(16)));
     memset(mu, 0, sizeof mu);
     int ask = 0, exc = 0, mark = -1;
-    velox_run R = {g_hist, {0}, {0}};
+    tts_run R = {g_hist, {0}, {0}};
     memset(g_hist, 0, sizeof g_hist);
     int in = 0, out = 0;
 
@@ -1522,14 +1522,14 @@ static void questions(uint8_t *p, int n) {
 static uint8_t  g_text_in[16384] __attribute__((aligned(16)));
 static int16_t  g_pcm_out[8192]  __attribute__((aligned(16)));
 
-#define VELOX_MAX_WORDS 512
+#define TTS_MAX_WORDS 512
 
 typedef struct {
     int32_t byte_start;
     int32_t byte_end;
     int32_t start_sample;
     int32_t end_sample;
-} velox_word_timing;
+} tts_word_timing;
 
 typedef struct {
     int active;
@@ -1538,7 +1538,7 @@ typedef struct {
     uint8_t ids[1024];
     uint16_t id_byte_start[1024];
     uint16_t id_byte_end[1024];
-    velox_word_timing word_timings[VELOX_MAX_WORDS];
+    tts_word_timing word_timings[TTS_MAX_WORDS];
     int word_count;
     int piece_sample_offset;
     int piece_total_samples;
@@ -1557,11 +1557,11 @@ typedef struct {
     uint8_t vr[64];
     float job_C[(KW + 1) * KT_NC]          __attribute__((aligned(16)));
     int job_j, job_n;
-    velox_run ra, rd;
+    tts_run ra, rd;
     int T2, T, J, tok, r, in2, a_in, a_out, qn, d_in, d_out;
-} velox_stream;
+} tts_stream;
 
-static velox_stream S;
+static tts_stream S;
 static int g_initialized = 0;
 
 static int start_next_piece(void) {
@@ -1617,8 +1617,8 @@ static int start_next_piece(void) {
                 S.word_timings[S.word_count - 1].byte_start == (int32_t)bs &&
                 S.word_timings[S.word_count - 1].byte_end == (int32_t)be) {
                 S.word_timings[S.word_count - 1].end_sample = s1;
-            } else if (S.word_count < VELOX_MAX_WORDS) {
-                velox_word_timing *wt = &S.word_timings[S.word_count++];
+            } else if (S.word_count < TTS_MAX_WORDS) {
+                tts_word_timing *wt = &S.word_timings[S.word_count++];
                 wt->byte_start = (int32_t)bs;
                 wt->byte_end = (int32_t)be;
                 wt->start_sample = s0;
@@ -1761,8 +1761,8 @@ static int step_one_tile(void) {
 /* ---- Exported WebAssembly API ---- */
 #define EXPORT(name) __attribute__((export_name(#name)))
 
-EXPORT(velox_init)
-void velox_init(void) {
+EXPORT(tts_init)
+void tts_init(void) {
     if (g_initialized) return;
     unpack_all();
     init_math_tables();
@@ -1770,27 +1770,27 @@ void velox_init(void) {
     g_initialized = 1;
 }
 
-EXPORT(velox_text_ptr)
-uint8_t *velox_text_ptr(void) { return g_text_in; }
+EXPORT(tts_text_ptr)
+uint8_t *tts_text_ptr(void) { return g_text_in; }
 
-EXPORT(velox_pcm_ptr)
-int16_t *velox_pcm_ptr(void) { return g_pcm_out; }
+EXPORT(tts_pcm_ptr)
+int16_t *tts_pcm_ptr(void) { return g_pcm_out; }
 
-EXPORT(velox_word_count)
-int velox_word_count(void) { return S.word_count; }
+EXPORT(tts_word_count)
+int tts_word_count(void) { return S.word_count; }
 
-EXPORT(velox_word_timings_ptr)
-const int32_t *velox_word_timings_ptr(void) { return &S.word_timings[0].byte_start; }
+EXPORT(tts_word_timings_ptr)
+const int32_t *tts_word_timings_ptr(void) { return &S.word_timings[0].byte_start; }
 
-EXPORT(velox_total_samples)
-int velox_total_samples(void) { return S.piece_total_samples; }
+EXPORT(tts_total_samples)
+int tts_total_samples(void) { return S.piece_total_samples; }
 
-EXPORT(velox_piece_index)
-int velox_piece_index(void) { return S.piece_index; }
+EXPORT(tts_piece_index)
+int tts_piece_index(void) { return S.piece_index; }
 
-EXPORT(velox_begin)
-int velox_begin(int text_len, uint32_t seed) {
-    velox_init();
+EXPORT(tts_begin)
+int tts_begin(int text_len, uint32_t seed) {
+    tts_init();
     if (text_len <= 0 || text_len >= (int)sizeof g_text_in) return -1;
     g_text_in[text_len] = 0;
     int n = esp_g2p_text_to_ids_with_spans((const char *)g_text_in, S.ids, (int)sizeof S.ids, NULL,
@@ -1810,8 +1810,8 @@ int velox_begin(int text_len, uint32_t seed) {
     return 0;
 }
 
-EXPORT(velox_step)
-int velox_step(void) {
+EXPORT(tts_step)
+int tts_step(void) {
     if (!S.active) return 0;
     g_out_hash_mode = 0;
     g_out_buf = g_pcm_out;
@@ -1819,15 +1819,15 @@ int velox_step(void) {
     return step_one_tile();
 }
 
-EXPORT(velox_cancel)
-void velox_cancel(void) {
+EXPORT(tts_cancel)
+void tts_cancel(void) {
     S.active = 0;
     S.piece_active = 0;
 }
 
-EXPORT(velox_checksum)
-uint32_t velox_checksum(int text_len, uint32_t seed, int *out_samples) {
-    if (velox_begin(text_len, seed) < 0) { if (out_samples) *out_samples = 0; return 0; }
+EXPORT(tts_checksum)
+uint32_t tts_checksum(int text_len, uint32_t seed, int *out_samples) {
+    if (tts_begin(text_len, seed) < 0) { if (out_samples) *out_samples = 0; return 0; }
     g_out_hash_mode = 1;
     g_out_hash = 2166136261u;
     g_out_buf = NULL;

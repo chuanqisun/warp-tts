@@ -1,5 +1,5 @@
 ;; SPDX-License-Identifier: Apache-2.0
-;; Velox TTS - Vectorized int16 Quantization (Standard SIMD128 path)
+;; WASM SIMD TTS - Vectorized int16 Quantization (Standard SIMD128 path)
 
 (func (export "quant")
   (param $X i32) (param $known_max i32) (param $xq i32) (param $sx i32) (param $sumx i32)

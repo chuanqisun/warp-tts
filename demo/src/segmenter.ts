@@ -1,7 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
-// Velox TTS - Intl.Segmenter word, sentence & phrase utilities for real-time text scrubbing
+// Demo App: Intl.Segmenter word, sentence, and phrase utilities for real-time text scrubbing
 
-import type { SentenceSegment, WordSegment } from './types.js';
+export interface WordSegment {
+  /** Exact substring from source text. */
+  segment: string;
+  /** UTF-16 start offset in source text. */
+  index: number;
+  /** UTF-16 end offset in source text. */
+  end: number;
+  /** Whether `Intl.Segmenter` classifies this token as a word. */
+  isWordLike: boolean;
+  /** Zero-based index among word-like tokens (`-1` for whitespace/punctuation). */
+  wordIndex: number;
+}
+
+export interface SentenceSegment {
+  /** Zero-based index among speakable sentences in the document. */
+  sentenceIndex: number;
+  /** Trimmed sentence text ready for full-context synthesis. */
+  text: string;
+  /** UTF-16 start offset of `text` in the full document. */
+  charStart: number;
+  /** UTF-16 end offset (exclusive) of `text` in the full document. */
+  charEnd: number;
+  /** First global `wordIndex` contained in this sentence. */
+  firstWordIndex: number;
+  /** Last global `wordIndex` (inclusive) contained in this sentence. */
+  lastWordIndex: number;
+  /** Word-like `WordSegment`s belonging to this sentence in order. */
+  words: WordSegment[];
+}
 
 const CLAUSE_BREAK_RE = /[.!?;:\n]/;
 

@@ -4,9 +4,9 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from '
 
 const WASM_DIR = resolve(__dirname, '../dist-wasm');
 
-function veloxWasmPlugin(): Plugin {
+function wasmAssetsPlugin(): Plugin {
   return {
-    name: 'velox-wasm-assets',
+    name: 'wasm-assets',
     configureServer(server) {
       server.middlewares.use('/wasm/', (req, res, next) => {
         const clean = (req.url ?? '').split('?')[0].replace(/^\/+/, '');
@@ -38,10 +38,10 @@ function veloxWasmPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [veloxWasmPlugin()],
+  plugins: [wasmAssetsPlugin()],
   resolve: {
     alias: {
-      'velox-tts': resolve(__dirname, '../src/index.ts'),
+      'warp-tts': resolve(__dirname, '../src/index.ts'),
     },
   },
   server: {

@@ -25,16 +25,16 @@ LD_FLAGS=(
 )
 
 SRCS=(
-  "$ROOT/native/c-engine/velox_c.c"
+  "$ROOT/native/c-engine/tts_engine.c"
   "$ROOT/native/common/g2p.c"
   "$ROOT/native/common/bare/string.c"
 )
 
 echo "Building Approach 2A: Modern C23 + Standard WASM SIMD128..."
-"$CLANG" "${COMMON_FLAGS[@]}" -msimd128 "${SRCS[@]}" "${LD_FLAGS[@]}" -o "$OUT/velox_c_simd128.wasm"
+"$CLANG" "${COMMON_FLAGS[@]}" -msimd128 "${SRCS[@]}" "${LD_FLAGS[@]}" -o "$OUT/tts_c_simd128.wasm"
 
 echo "Building Approach 2B: Modern C23 + WASM Relaxed SIMD..."
-"$CLANG" "${COMMON_FLAGS[@]}" -msimd128 -mrelaxed-simd -DVELOX_RELAXED "${SRCS[@]}" "${LD_FLAGS[@]}" -o "$OUT/velox_c_relaxed.wasm"
+"$CLANG" "${COMMON_FLAGS[@]}" -msimd128 -mrelaxed-simd -DTTS_RELAXED "${SRCS[@]}" "${LD_FLAGS[@]}" -o "$OUT/tts_c_relaxed.wasm"
 
 WAT_ASM="$ROOT/scripts/wat-assemble.mjs"
 
@@ -42,14 +42,14 @@ if [ -f "$ROOT/native/wat-engine/simd128.wat" ]; then
   echo "Building Approach 1A: Hand-written Modular WAT (Standard SIMD128) + Host..."
   node "$WAT_ASM" "$ROOT/native/wat-engine/simd128.wat" | "$WASM_TOOLS" parse - -o "$OUT/wat_kernels_simd128.wasm"
   "$WASM_TOOLS" validate --features=simd "$OUT/wat_kernels_simd128.wasm"
-  "$CLANG" "${COMMON_FLAGS[@]}" -msimd128 -DVELOX_WAT_KERNELS "${SRCS[@]}" "${LD_FLAGS[@]}" -Wl,--import-memory -o "$OUT/velox_wat_host_simd128.wasm"
+  "$CLANG" "${COMMON_FLAGS[@]}" -msimd128 -DTTS_WAT_KERNELS "${SRCS[@]}" "${LD_FLAGS[@]}" -Wl,--import-memory -o "$OUT/tts_wat_host_simd128.wasm"
 fi
 
 if [ -f "$ROOT/native/wat-engine/relaxed.wat" ]; then
   echo "Building Approach 1B: Hand-written Modular WAT (Relaxed SIMD) + Host..."
   node "$WAT_ASM" "$ROOT/native/wat-engine/relaxed.wat" | "$WASM_TOOLS" parse - -o "$OUT/wat_kernels_relaxed.wasm"
   "$WASM_TOOLS" validate --features=simd,relaxed-simd "$OUT/wat_kernels_relaxed.wasm"
-  "$CLANG" "${COMMON_FLAGS[@]}" -msimd128 -mrelaxed-simd -DVELOX_RELAXED -DVELOX_WAT_KERNELS "${SRCS[@]}" "${LD_FLAGS[@]}" -Wl,--import-memory -o "$OUT/velox_wat_host_relaxed.wasm"
+  "$CLANG" "${COMMON_FLAGS[@]}" -msimd128 -mrelaxed-simd -DTTS_RELAXED -DTTS_WAT_KERNELS "${SRCS[@]}" "${LD_FLAGS[@]}" -Wl,--import-memory -o "$OUT/tts_wat_host_relaxed.wasm"
 fi
 
 ls -lh "$OUT"/*.wasm

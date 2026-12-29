@@ -10,8 +10,8 @@ export interface DemoPassage {
 
 export const PASSAGES: readonly DemoPassage[] = [
   {
-    id: 'velox',
-    label: 'Velox',
+    id: 'overview',
+    label: 'Overview',
     title: 'Real-Time Scrubbable Neural Speech',
     body: `Conventional neural speech engines work like batch renderers. They send text to a remote server, return a static audio file, and force listeners to play words strictly from start to finish. When a local WebAssembly engine synthesizes speech at three hundred times real time, however, audio sheds that static mold and becomes a live, scrubbable medium.
 

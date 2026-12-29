@@ -1,5 +1,5 @@
 ;; SPDX-License-Identifier: Apache-2.0
-;; Velox TTS - Fused Transposed Depthwise Conv + Exact LayerNorm + Affine + Absmax
+;; WASM SIMD TTS - Fused Transposed Depthwise Conv + Exact LayerNorm + Affine + Absmax
 ;; Shared across Standard SIMD128 and Relaxed SIMD builds.
 ;; Features specialized zero-branch k=7 unroll with fused exact-order mean reduction.
 

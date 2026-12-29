@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Velox TTS - Main-Thread Client for Dedicated Web Worker Synthesis
+// Main-Thread Client for Dedicated Web Worker Synthesis
 
-import { VeloxDuplexSession } from './duplex.js';
+import { DuplexSession } from './duplex.js';
 import type {
   AudioChunk,
   BackendKind,
@@ -12,10 +12,10 @@ import type {
 } from './types.js';
 import type { WorkerRequest, WorkerResponse } from './worker.js';
 
-export interface VeloxWorkerClientOptions {
+export interface WorkerClientOptions {
   backend?: BackendKind;
   wasmBaseUrl?: string;
-  /** Optional factory to supply a bundler-created Worker (e.g. `() => new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })`). */
+  /** Optional factory to supply a bundler-created Worker. */
   createWorker?: () => Worker;
 }
 
@@ -26,31 +26,56 @@ interface PendingJob {
   notify: (() => void) | null;
 }
 
+function createModuleWorker(): { worker: Worker; blobUrl: string | null } {
+  try {
+    return {
+      worker: new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }),
+      blobUrl: null,
+    };
+  } catch {
+    // Cross-origin CDN fallback (e.g. esm.sh) using a tiny module Blob shim
+    const url = new URL('./worker.ts', import.meta.url);
+    const blob = new Blob([`import ${JSON.stringify(url.href)};`], {
+      type: 'application/javascript',
+    });
+    const blobUrl = URL.createObjectURL(blob);
+    return { worker: new Worker(blobUrl, { type: 'module' }), blobUrl };
+  }
+}
+
 /**
  * Off-main-thread synthesis client communicating with `worker.ts` over zero-copy
  * `Transferable` Float32Array buffers. Implements `StreamingSynthesizer` so it plugs
- * directly into `VeloxDuplexSession`.
+ * directly into `DuplexSession`.
  */
-export class VeloxWorkerClient implements StreamingSynthesizer {
+export class WorkerClient implements StreamingSynthesizer {
   readonly backend: ResolvedBackend;
   readonly initMs: number;
 
   private readonly worker: Worker;
+  private readonly blobUrl: string | null;
   private readonly jobs = new Map<number, PendingJob>();
   private nextJobId = 1;
   private disposed = false;
 
-  private constructor(worker: Worker, backend: ResolvedBackend, initMs: number) {
+  private constructor(
+    worker: Worker,
+    blobUrl: string | null,
+    backend: ResolvedBackend,
+    initMs: number,
+  ) {
     this.worker = worker;
+    this.blobUrl = blobUrl;
     this.backend = backend;
     this.initMs = initMs;
     this.worker.addEventListener('message', this.handleMessage);
   }
 
-  static async create(options: VeloxWorkerClientOptions = {}): Promise<VeloxWorkerClient> {
-    const worker =
-      options.createWorker?.() ??
-      new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+  static async create(options: WorkerClientOptions = {}): Promise<WorkerClient> {
+    const created = options.createWorker
+      ? { worker: options.createWorker(), blobUrl: null }
+      : createModuleWorker();
+    const { worker, blobUrl } = created;
 
     const initId = 1;
     const ready = await new Promise<{ backend: ResolvedBackend; initMs: number }>(
@@ -70,7 +95,7 @@ export class VeloxWorkerClient implements StreamingSynthesizer {
         const onErr = (err: ErrorEvent) => {
           worker.removeEventListener('message', onMsg);
           worker.removeEventListener('error', onErr);
-          reject(new Error(err.message || 'Velox Web Worker failed to initialize'));
+          reject(new Error(err.message || 'Web Worker failed to initialize'));
         };
         worker.addEventListener('message', onMsg);
         worker.addEventListener('error', onErr);
@@ -84,7 +109,7 @@ export class VeloxWorkerClient implements StreamingSynthesizer {
       },
     );
 
-    return new VeloxWorkerClient(worker, ready.backend, ready.initMs);
+    return new WorkerClient(worker, blobUrl, ready.backend, ready.initMs);
   }
 
   private readonly handleMessage = (event: MessageEvent<WorkerResponse>): void => {
@@ -188,8 +213,8 @@ export class VeloxWorkerClient implements StreamingSynthesizer {
     }
   }
 
-  createDuplexStream(options?: DuplexOptions): VeloxDuplexSession {
-    return new VeloxDuplexSession(this, options);
+  createDuplexStream(options?: DuplexOptions): DuplexSession {
+    return new DuplexSession(this, options);
   }
 
   dispose(): void {
@@ -198,5 +223,8 @@ export class VeloxWorkerClient implements StreamingSynthesizer {
     this.cancel();
     this.worker.removeEventListener('message', this.handleMessage);
     this.worker.terminate();
+    if (this.blobUrl) {
+      URL.revokeObjectURL(this.blobUrl);
+    }
   }
 }

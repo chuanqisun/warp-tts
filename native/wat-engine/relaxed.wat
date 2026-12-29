@@ -1,5 +1,5 @@
 ;; SPDX-License-Identifier: Apache-2.0
-;; Velox TTS - Modular Hand-Written WAT Entry Manifest (Relaxed SIMD)
+;; WASM SIMD TTS - Modular Hand-Written WAT Entry Manifest (Relaxed SIMD)
 ;; Assembled by `scripts/wat-assemble.mjs` and compiled directly with `wasm-tools parse`.
 
 (module

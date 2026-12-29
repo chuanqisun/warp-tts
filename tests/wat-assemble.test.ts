@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Velox TTS - Unit tests for the zero-overhead WAT module & macro assembler
+// Unit tests for the zero-overhead WAT module and macro assembler
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -32,7 +32,7 @@ describe('WAT zero-overhead module & macro assembler', () => {
   });
 
   it('expands nested repeats, conditionals, arithmetic offsets, and detects circular includes', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'velox-wat-asm-'));
+    const dir = mkdtempSync(join(tmpdir(), 'wat-asm-'));
     try {
       writeFileSync(
         join(dir, 'macros.wat'),

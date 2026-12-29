@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0
- * Velox TTS - Deterministic SIMD128 math & Radix-4 FFT kernels for WebAssembly.
+ * WASM SIMD TTS - Deterministic SIMD128 math & Radix-4 FFT kernels for WebAssembly.
  * Bit-for-bit compatible with Kanti Tiny's deterministic IEEE-754 float math.
  */
-#ifndef VELOX_MATH_H
-#define VELOX_MATH_H
+#ifndef TTS_MATH_H
+#define TTS_MATH_H
 
 #include <stdint.h>
 #include <string.h>
@@ -361,4 +361,4 @@ static void fft4_simd(v128_t *re, v128_t *im) {
     }
 }
 
-#endif /* VELOX_MATH_H */
+#endif /* TTS_MATH_H */

@@ -1,5 +1,5 @@
 ;; SPDX-License-Identifier: Apache-2.0
-;; Velox TTS - Standard SIMD128 Panel-Packed 4x2 GEMM & Fused Up-Projection + Exact GELU
+;; WASM SIMD TTS - Standard SIMD128 Panel-Packed 4x2 GEMM & Fused Up-Projection + Exact GELU
 ;; Uses `i32x4.dot_i16x8_s` on panel-packed int16 weights with strict <=13 v128
 ;; live-register budgets (zero XMM spills in V8 TurboFan).
 

@@ -1,20 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
-// Velox TTS - Minimalist Pure-Black & Hot-Pink Scrubbable Neural Speech Demo
+// Interactive Scrubbable Speech Demo App (built on top of core speech engine + AudioPlayer)
 
 import './style.css';
 import {
-  VeloxAudioPlayer,
-  VeloxEngine,
-  VeloxScrubber,
-  VeloxWorkerClient,
+  AudioPlayer,
+  SpeechEngine,
+  WorkerClient,
   detectCapabilities,
-  segmentDocument,
   type BackendKind,
-  type ScrubberVisualState,
-  type SegmentedDocument,
   type StreamingSynthesizer,
-} from 'velox-tts';
+} from 'warp-tts';
+import { APP_META } from './meta.ts';
 import { PASSAGES } from './passages.ts';
+import { SpeechScrubber, type ScrubberVisualState } from './scrubber.ts';
+import { segmentDocument, type SegmentedDocument } from './segmenter.ts';
 
 interface WordBox {
   x: number;
@@ -34,8 +33,8 @@ const isCoarsePointer =
 const wasmBaseUrl = new URL(`${import.meta.env.BASE_URL}wasm/`, window.location.href).href;
 
 let synth: StreamingSynthesizer | null = null;
-let workerClient: VeloxWorkerClient | null = null;
-let scrubber: VeloxScrubber | null = null;
+let workerClient: WorkerClient | null = null;
+let scrubber: SpeechScrubber | null = null;
 let currentBackend: BackendKind = 'auto';
 let speedIdx = 3; // 1.5x default
 let baseRate: number = SPEED_PRESETS[speedIdx];
@@ -62,7 +61,7 @@ let lastSeenSynthSeq = 0;
 let lastLiveLatencyMs: number | null = null;
 let synthPulseTimer: ReturnType<typeof setTimeout> | null = null;
 
-const player = new VeloxAudioPlayer({
+const player = new AudioPlayer({
   onStateChange: ({ playing }) => {
     if (!playing) {
       statusDot.classList.remove('speaking', 'warping');
@@ -71,13 +70,16 @@ const player = new VeloxAudioPlayer({
   },
 });
 
+document.title = APP_META.title;
+
 // ---- Minimalist Pure-Black DOM ----
 const app = document.querySelector<HTMLDivElement>('#app')!;
 app.innerHTML = `
   <header class="bar">
     <div class="bar-inner">
       <div class="bar-left">
-        <span class="wordmark">Velox</span>
+        <span class="brand-mark" aria-hidden="true">${APP_META.logoSvg}</span>
+        <span class="wordmark">${APP_META.title}</span>
         <span class="dot" id="status-dot"></span>
         <button id="status-btn" class="status-btn needs-start" type="button">
           ${isCoarsePointer ? 'Tap any word' : 'Click any word'}
@@ -118,9 +120,9 @@ app.innerHTML = `
     </div>
 
     <footer class="foot">
-      <a href="https://github.com/chuanqisun/velox-tts" target="_blank" rel="noreferrer">GitHub</a>
+      <a href="${APP_META.repoUrl}" target="_blank" rel="noreferrer">GitHub</a>
       <span>·</span>
-      <span>Apache-2.0</span>
+      <span>${APP_META.license}</span>
       <span>·</span>
       <span>Weights &amp; lexicon from <a href="https://github.com/kantiai/kanti-tts" target="_blank" rel="noreferrer">Kanti AI</a> &amp; <a href="https://github.com/cmusphinx/cmudict" target="_blank" rel="noreferrer">CMUdict</a></span>
     </footer>
@@ -510,7 +512,7 @@ function attachScrubber(): void {
     scrubber.syncPlayer();
     return;
   }
-  scrubber = new VeloxScrubber(synth, player, {
+  scrubber = new SpeechScrubber(synth, player, {
     baseRate,
     elasticCatchUp: true,
     cacheMode: 'single-sentence',
@@ -531,7 +533,7 @@ async function initEngine(backend: BackendKind): Promise<void> {
 
   try {
     if (caps.webWorker) {
-      const client = await VeloxWorkerClient.create({
+      const client = await WorkerClient.create({
         backend,
         wasmBaseUrl,
         createWorker: () =>
@@ -540,13 +542,13 @@ async function initEngine(backend: BackendKind): Promise<void> {
       workerClient = client;
       synth = client;
     } else {
-      synth = await VeloxEngine.create({ backend, wasmBaseUrl });
+      synth = await SpeechEngine.create({ backend, wasmBaseUrl });
     }
     attachScrubber();
     updateStatusIdle();
   } catch {
     try {
-      synth = await VeloxEngine.create({ backend, wasmBaseUrl });
+      synth = await SpeechEngine.create({ backend, wasmBaseUrl });
       attachScrubber();
       updateStatusIdle();
     } catch (fatal) {
@@ -781,7 +783,7 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-const TAB_LABELS = ['Velox', 'Voyager', 'Prosody'];
+const TAB_LABELS = PASSAGES.map((p) => p.label.split(' ')[0]);
 
 function updatePassageTabState(): void {
   const buttons = passageTabs.querySelectorAll<HTMLButtonElement>('button');

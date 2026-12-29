@@ -1,9 +1,36 @@
 {
-  "name": "velox-tts",
+  "name": "warp-tts",
+  "displayName": "Warp",
   "version": "0.1.0",
-  "description": "High-performance, duplex-streaming WebAssembly SIMD128 & Relaxed SIMD TTS engine for the modern web",
+  "description": "Faster-than-light speech synthesis for the web",
   "license": "Apache-2.0",
+  "homepage": "https://github.com/chuanqisun/warp-tts",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/chuanqisun/warp-tts.git"
+  },
+  "keywords": [
+    "tts",
+    "text-to-speech",
+    "webassembly",
+    "wasm",
+    "simd",
+    "speech-synthesis",
+    "audioworklet",
+    "streaming"
+  ],
   "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "dist-wasm",
+    "LICENSE",
+    "NOTICE",
+    "CMUDICT-LICENSE"
+  ],
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",

@@ -1,5 +1,5 @@
-Velox TTS
-Web-optimized SIMD WebAssembly text-to-speech engine.
+Warp
+Faster-than-light speech synthesis for the web.
 
 This project reuses the Apache-2.0 licensed voice model weights and English
 grapheme-to-phoneme (G2P) lexicon/rules from Kanti Tiny (https://github.com/kantiai/kanti-tts),

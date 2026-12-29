@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
-// Velox TTS - Unified Lossless-Feel Elastic & Hyper-Warp Speech Scrubber
+// Demo App: Real-Time Elastic and Live Single-Sentence Speech Scrubber
 //
-// Combines whole-document background pre-warming (~180 ms for a full passage at 300x RT),
-// exact WASM host word timestamps, acoustic-valley onset snapping, and an on-thread
-// AudioWorklet continuous document timeline with pitch-preserving WSOLA elastic catch-up
-// and bounded-horizon hyper-warp across multi-line & whole-document leaps.
+// Built strictly on top of the core speech engine and AudioPlayer APIs.
 
-import type { ClipPosition, LoadClipOptions, TimelinePosition } from './audio-player.js';
-import { segmentDocument, type SegmentedDocument } from './segmenter.js';
 import {
   DEFAULT_SEED,
   SAMPLE_RATE,
-  type SentenceSegment,
+  type ClipPosition,
+  type LoadClipOptions,
   type StreamingSynthesizer,
+  type TimelinePosition,
   type WordTiming,
-} from './types.js';
+} from 'warp-tts';
+import {
+  segmentDocument,
+  type SegmentedDocument,
+  type SentenceSegment,
+} from './segmenter.ts';
 
 export interface MappedWordTiming {
   /** Global `wordIndex` from `Intl.Segmenter`. */
@@ -37,7 +39,7 @@ export interface ScrubPlayerTarget {
   stopClip(fadeMs?: number): void;
   onClipPosition(listener: (pos: ClipPosition) => void): () => void;
   onClipEnded(listener: (clipId: number) => void): () => void;
-  // Optional unified continuous document timeline methods (implemented by VeloxAudioPlayer)
+  // Optional unified continuous document timeline methods (implemented by AudioPlayer)
   resetTimeline?(
     timelineId: number,
     sentenceCount: number,
@@ -116,7 +118,7 @@ export interface PrewarmProgress {
   totalComputeMs: number;
 }
 
-export interface VeloxScrubberOptions {
+export interface ScrubberOptions {
   /** Base natural reading speed (`0.45..4.50`, default `1.0`). */
   baseRate?: number;
   /** Enable elastic WSOLA catch-up & continuous hyper-warp on hover/drag (default `true`). */
@@ -372,14 +374,14 @@ export function computeElasticRate(
 /**
  * Unified lossless-feeling speech scrubber.
  *
- * When backed by `VeloxAudioPlayer` (timeline-capable):
+ * When backed by `AudioPlayer` (timeline-capable):
  * - Pre-warms the whole passage silently in the background (~180 ms total at 300x RT)
  * - Feeds all sentences into one continuous AudioWorklet document timeline
  * - Glides elastically (1.14x..2.5x WSOLA) for 1..4 words ahead and hyper-warps across
  *   multi-line, backward, or first-to-last-word leaps in <=210 ms with forward-oriented
  *   pitch-intact voice glimpses and crisp equal-power onset landing!
  */
-export class VeloxScrubber {
+export class SpeechScrubber {
   private synth: StreamingSynthesizer;
   private readonly player: ScrubPlayerTarget;
   private readonly useTimeline: boolean;
@@ -457,7 +459,7 @@ export class VeloxScrubber {
   constructor(
     synth: StreamingSynthesizer,
     player: ScrubPlayerTarget,
-    options: VeloxScrubberOptions = {},
+    options: ScrubberOptions = {},
   ) {
     this.synth = synth;
     this.player = player;

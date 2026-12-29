@@ -1,35 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
-// Velox TTS - Core Universal WebAssembly Engine (WAT SIMD128/Relaxed & C23 SIMD128/Relaxed)
+// Core Universal WebAssembly Speech Engine (WAT SIMD128/Relaxed and C23 SIMD128/Relaxed)
 
 import { resolveBackend } from './capabilities.js';
-import { VeloxDuplexSession } from './duplex.js';
+import { DuplexSession } from './duplex.js';
 import {
   DEFAULT_SEED,
   SAMPLE_RATE,
   type AudioChunk,
   type DuplexOptions,
+  type EngineOptions,
   type ResolvedBackend,
   type StreamingSynthesizer,
   type SynthesizeOptions,
   type SynthesizeResult,
-  type VeloxEngineOptions,
   type WasmBinaryLoader,
   type WordTiming,
 } from './types.js';
 
-interface VeloxWasmExports {
+interface TtsWasmExports {
   memory: WebAssembly.Memory;
-  velox_init(): void;
-  velox_text_ptr(): number;
-  velox_pcm_ptr(): number;
-  velox_word_count(): number;
-  velox_word_timings_ptr(): number;
-  velox_total_samples(): number;
-  velox_piece_index(): number;
-  velox_begin(textLen: number, seed: number): number;
-  velox_step(): number;
-  velox_cancel(): void;
-  velox_checksum(textLen: number, seed: number, outSamplesPtr: number): number;
+  tts_init(): void;
+  tts_text_ptr(): number;
+  tts_pcm_ptr(): number;
+  tts_word_count(): number;
+  tts_word_timings_ptr(): number;
+  tts_total_samples(): number;
+  tts_piece_index(): number;
+  tts_begin(textLen: number, seed: number): number;
+  tts_step(): number;
+  tts_cancel(): void;
+  tts_checksum(textLen: number, seed: number, outSamplesPtr: number): number;
 }
 
 const WAT_MEMORY_PAGES = 48; // 3 MB linear memory (satisfies SIMD128=46 & Relaxed=37 page requirements)
@@ -38,15 +38,15 @@ const INV_I16 = 1 / 32768;
 
 const BACKEND_FILES: Record<ResolvedBackend, { host: string; kernels?: string }> = {
   'wat-relaxed': {
-    host: 'velox_wat_host_relaxed.wasm',
+    host: 'tts_wat_host_relaxed.wasm',
     kernels: 'wat_kernels_relaxed.wasm',
   },
   'wat-simd128': {
-    host: 'velox_wat_host_simd128.wasm',
+    host: 'tts_wat_host_simd128.wasm',
     kernels: 'wat_kernels_simd128.wasm',
   },
-  'c-relaxed': { host: 'velox_c_relaxed.wasm' },
-  'c-simd128': { host: 'velox_c_simd128.wasm' },
+  'c-relaxed': { host: 'tts_c_relaxed.wasm' },
+  'c-simd128': { host: 'tts_c_simd128.wasm' },
 };
 
 function nowMs(): number {
@@ -99,7 +99,7 @@ async function defaultLoadWasm(
   }
   const resp = await fetch(url);
   if (!resp.ok) {
-    throw new Error(`Failed to fetch Velox WASM binary ${url.href}: HTTP ${resp.status}`);
+    throw new Error(`Failed to fetch WASM binary ${url.href}: HTTP ${resp.status}`);
   }
   return new Uint8Array(await resp.arrayBuffer());
 }
@@ -122,11 +122,11 @@ function buildUtf8ByteToCharMap(text: string, utf8Len: number): Int32Array {
   return map;
 }
 
-export class VeloxEngine implements StreamingSynthesizer {
+export class SpeechEngine implements StreamingSynthesizer {
   readonly backend: ResolvedBackend;
   readonly initMs: number;
 
-  private readonly exports: VeloxWasmExports;
+  private readonly exports: TtsWasmExports;
   private readonly encoder = new TextEncoder();
   private readonly textPtr: number;
   private readonly pcmPtr: number;
@@ -135,28 +135,28 @@ export class VeloxEngine implements StreamingSynthesizer {
 
   private constructor(
     backend: ResolvedBackend,
-    exports: VeloxWasmExports,
+    exports: TtsWasmExports,
     initMs: number,
   ) {
     this.backend = backend;
     this.exports = exports;
     this.initMs = initMs;
-    this.textPtr = exports.velox_text_ptr();
-    this.pcmPtr = exports.velox_pcm_ptr();
-    this.timingsPtr = exports.velox_word_timings_ptr();
+    this.textPtr = exports.tts_text_ptr();
+    this.pcmPtr = exports.tts_pcm_ptr();
+    this.timingsPtr = exports.tts_word_timings_ptr();
   }
 
   /**
-   * Instantiate and initialize a Velox TTS WebAssembly engine.
+   * Instantiate and initialize a WebAssembly neural speech engine.
    */
-  static async create(options: VeloxEngineOptions = {}): Promise<VeloxEngine> {
+  static async create(options: EngineOptions = {}): Promise<SpeechEngine> {
     const t0 = nowMs();
     const backend = resolveBackend(options.backend ?? 'auto');
     const files = BACKEND_FILES[backend];
     const loader: WasmBinaryLoader =
       options.loadWasm ?? ((file) => defaultLoadWasm(file, options.wasmBaseUrl));
 
-    let exports: VeloxWasmExports;
+    let exports: TtsWasmExports;
 
     if (files.kernels) {
       // Approach 1: Hand-written WAT SIMD kernels linked via shared WebAssembly.Memory
@@ -172,16 +172,16 @@ export class VeloxEngine implements StreamingSynthesizer {
         env: { memory },
         wat: kernelResult.instance.exports as WebAssembly.ModuleImports,
       });
-      exports = hostResult.instance.exports as unknown as VeloxWasmExports;
+      exports = hostResult.instance.exports as unknown as TtsWasmExports;
     } else {
       // Approach 2: Modern C23 single-module WASM SIMD build
       const bytes = await loader(files.host);
       const result = await WebAssembly.instantiate(bytes, {});
-      exports = result.instance.exports as unknown as VeloxWasmExports;
+      exports = result.instance.exports as unknown as TtsWasmExports;
     }
 
-    exports.velox_init();
-    return new VeloxEngine(backend, exports, nowMs() - t0);
+    exports.tts_init();
+    return new SpeechEngine(backend, exports, nowMs() - t0);
   }
 
   /**
@@ -200,7 +200,7 @@ export class VeloxEngine implements StreamingSynthesizer {
   }
 
   private readWordTimings(text: string, utf8Len: number): WordTiming[] {
-    const count = this.exports.velox_word_count();
+    const count = this.exports.tts_word_count();
     if (count <= 0) return [];
     const raw = new Int32Array(this.exports.memory.buffer, this.timingsPtr, count * 4);
     const isAscii = utf8Len === text.length;
@@ -235,7 +235,7 @@ export class VeloxEngine implements StreamingSynthesizer {
    * Immediately abort any active synthesis inside WASM.
    */
   cancel(): void {
-    this.exports.velox_cancel();
+    this.exports.tts_cancel();
   }
 
   /**
@@ -259,7 +259,7 @@ export class VeloxEngine implements StreamingSynthesizer {
     const seed = (options.seed ?? DEFAULT_SEED) >>> 0;
     const t0 = nowMs();
     const len = this.writeText(trimmed);
-    const rc = this.exports.velox_begin(len, seed);
+    const rc = this.exports.tts_begin(len, seed);
     if (rc < 0) {
       return {
         pcm: new Float32Array(0),
@@ -278,10 +278,10 @@ export class VeloxEngine implements StreamingSynthesizer {
 
     while (true) {
       if (options.signal?.aborted) {
-        this.exports.velox_cancel();
+        this.exports.tts_cancel();
         break;
       }
-      const n = this.exports.velox_step();
+      const n = this.exports.tts_step();
       if (n <= 0) break;
       const view = new Int16Array(this.exports.memory.buffer, this.pcmPtr, n);
       chunks.push(view.slice());
@@ -333,7 +333,7 @@ export class VeloxEngine implements StreamingSynthesizer {
     const tStart = nowMs();
 
     const len = this.writeText(trimmed);
-    const rc = this.exports.velox_begin(len, seed);
+    const rc = this.exports.tts_begin(len, seed);
     if (rc < 0) return;
 
     let lastPieceIdx = 0;
@@ -346,7 +346,7 @@ export class VeloxEngine implements StreamingSynthesizer {
       expectedTotalSamples?: number;
     } | null => {
       const tStep = nowMs();
-      const n = this.exports.velox_step();
+      const n = this.exports.tts_step();
       const computeMs = nowMs() - tStep;
       if (n <= 0) return null;
       const view = new Int16Array(this.exports.memory.buffer, this.pcmPtr, n);
@@ -355,13 +355,13 @@ export class VeloxEngine implements StreamingSynthesizer {
       for (let i = 0; i < n; i++) {
         pcm[i] = pcm16[i] * INV_I16;
       }
-      const pieceIdx = this.exports.velox_piece_index();
+      const pieceIdx = this.exports.tts_piece_index();
       let timings: WordTiming[] | undefined;
       let expectedTotalSamples: number | undefined;
       if (pieceIdx !== lastPieceIdx) {
         lastPieceIdx = pieceIdx;
         timings = this.readWordTimings(trimmed, len);
-        expectedTotalSamples = this.exports.velox_total_samples();
+        expectedTotalSamples = this.exports.tts_total_samples();
       }
       return { pcm16, pcm, computeMs, timings, expectedTotalSamples };
     };
@@ -374,7 +374,7 @@ export class VeloxEngine implements StreamingSynthesizer {
 
       while (current) {
         if (signal?.aborted) {
-          this.exports.velox_cancel();
+          this.exports.tts_cancel();
           return;
         }
         // Peek one tile ahead (~0.2 ms compute) to provide an exact `isFinal` flag
@@ -405,7 +405,7 @@ export class VeloxEngine implements StreamingSynthesizer {
       }
     } finally {
       if (signal?.aborted) {
-        this.exports.velox_cancel();
+        this.exports.tts_cancel();
       }
     }
   }
@@ -418,7 +418,7 @@ export class VeloxEngine implements StreamingSynthesizer {
     const len = this.writeText(text);
     // Reuse scratch tail of g_pcm_out for the 4-byte out_samples pointer
     const outSamplesPtr = this.pcmPtr;
-    const hash = this.exports.velox_checksum(len, seed >>> 0, outSamplesPtr) >>> 0;
+    const hash = this.exports.tts_checksum(len, seed >>> 0, outSamplesPtr) >>> 0;
     const samples = new Int32Array(this.exports.memory.buffer, outSamplesPtr, 1)[0];
     return { samples, hash };
   }
@@ -426,7 +426,11 @@ export class VeloxEngine implements StreamingSynthesizer {
   /**
    * Create a two-way (duplex) streaming session backed by this engine.
    */
-  createDuplexStream(options?: DuplexOptions): VeloxDuplexSession {
-    return new VeloxDuplexSession(this, options);
+  createDuplexStream(options?: DuplexOptions): DuplexSession {
+    return new DuplexSession(this, options);
   }
+}
+
+export function createEngine(options?: EngineOptions): Promise<SpeechEngine> {
+  return SpeechEngine.create(options);
 }

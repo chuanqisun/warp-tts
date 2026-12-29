@@ -1,5 +1,5 @@
 ;; SPDX-License-Identifier: Apache-2.0
-;; Velox TTS - Vocoder Spectral Synthesis & Voiced Source Excitation Kernels
+;; WASM SIMD TTS - Vocoder Spectral Synthesis & Voiced Source Excitation Kernels
 ;; Shared across Standard SIMD128 and Relaxed SIMD builds.
 
 (func (export "spectral_unvoiced")

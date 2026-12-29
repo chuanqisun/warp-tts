@@ -1,5 +1,5 @@
 ;; SPDX-License-Identifier: Apache-2.0
-;; Velox TTS - 1024-Point Radix-4 SIMD FFTs (Horizontal `fftn` & 4-Wide SOA `fft4`)
+;; WASM SIMD TTS - 1024-Point Radix-4 SIMD FFTs (Horizontal `fftn` & 4-Wide SOA `fft4`)
 ;; Shared across Standard SIMD128 and Relaxed SIMD builds.
 
 ;; Horizontal f32x4 Radix-4 1024-pt SIMD FFT

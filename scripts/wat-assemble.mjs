@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: Apache-2.0
-// Velox TTS - Zero-Overhead WebAssembly Text (WAT) Module & Macro Assembler
+// WASM SIMD TTS - Zero-Overhead WebAssembly Text (WAT) Module & Macro Assembler
 //
 // Assembles modular `.wat` source files into a single flat standard `.wat` document
 // fed directly into `wasm-tools parse`, preserving exact hand-tuned instruction order

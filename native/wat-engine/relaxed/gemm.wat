@@ -1,5 +1,5 @@
 ;; SPDX-License-Identifier: Apache-2.0
-;; Velox TTS - Relaxed SIMD Panel-Packed 4x2 GEMM & Fused Up-Projection + Exact GELU
+;; WASM SIMD TTS - Relaxed SIMD Panel-Packed 4x2 GEMM & Fused Up-Projection + Exact GELU
 ;; Uses `i32x4.relaxed_dot_i8x16_i7x16_add_s` (16 int8 MACs/instr) with strict <=13 v128
 ;; live-register budgets (zero XMM spills in V8 TurboFan).
 

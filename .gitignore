@@ -5,3 +5,6 @@ dist/
 *.wav
 demo/node_modules/
 demo/dist/
+
+
+.env

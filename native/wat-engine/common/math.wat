@@ -1,5 +1,5 @@
 ;; SPDX-License-Identifier: Apache-2.0
-;; Velox TTS - Shared Cold Math Helpers (called once per frame, never in inner hot loops)
+;; WASM SIMD TTS - Shared Cold Math Helpers (called once per frame, never in inner hot loops)
 
 (func $hsum_i32x4 (param $v v128) (result i32)
   (local.set $v (i32x4.add (local.get $v) (i8x16.shuffle 8 9 10 11 12 13 14 15 0 1 2 3 4 5 6 7 (local.get $v) (local.get $v))))

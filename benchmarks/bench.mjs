@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: Apache-2.0
-// Velox TTS - Comprehensive Benchmark Suite
-// Compares all 4 Velox WASM engines (WAT Relaxed, WAT SIMD128, C23 Relaxed, C23 SIMD128)
-// against original kanti-tts (shipped -Oz scalar WASM) and sam-js (<5 MB browser formant synth).
+// Benchmark Suite comparing all 4 WASM SIMD backends against upstream kanti-tts and sam-js
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,10 +11,12 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 
 import { stream as kantiStream } from 'kanti-tts';
 import SamJs from 'sam-js';
-import { DEFAULT_SEED, SAMPLE_RATE, VeloxEngine, detectCapabilities } from '../dist/index.js';
+import { DEFAULT_SEED, SAMPLE_RATE, SpeechEngine, detectCapabilities } from '../dist/index.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST_WASM = path.join(ROOT, 'dist-wasm');
+const PKG = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+const BRAND = PKG.displayName || PKG.name;
 
 const sentences = fs
   .readFileSync(path.join(ROOT, 'tests/fixtures/sentences.txt'), 'utf8')
@@ -82,9 +82,9 @@ function fnv1aInt16Array(pcm16) {
   return h;
 }
 
-async function benchVelox(backend, label, files) {
+async function benchEngine(backend, label, files) {
   const size = measureFiles(files.map((f) => path.join(DIST_WASM, f)));
-  const engine = await VeloxEngine.create({ backend });
+  const engine = await SpeechEngine.create({ backend });
 
   // 1. Parity verification across all 50 official sentences
   let exact = 0;
@@ -270,7 +270,7 @@ function benchSamJs() {
 async function main() {
   const caps = detectCapabilities();
   const cpu = os.cpus()[0]?.model ?? 'unknown CPU';
-  console.log(`\nVelox TTS Benchmark Suite`);
+  console.log(`\n${BRAND} Benchmark Suite`);
   console.log(`Runtime : Node ${process.version} (${process.platform} ${process.arch})`);
   console.log(`CPU     : ${cpu}`);
   console.log(`WASM    : SIMD128=${caps.simd128}, RelaxedSIMD=${caps.relaxedSimd}`);
@@ -280,23 +280,23 @@ async function main() {
 
   if (caps.relaxedSimd) {
     results.push(
-      await benchVelox('wat-relaxed', 'Velox WAT Relaxed SIMD', [
-        'velox_wat_host_relaxed.wasm',
+      await benchEngine('wat-relaxed', `${BRAND} WAT Relaxed SIMD`, [
+        'tts_wat_host_relaxed.wasm',
         'wat_kernels_relaxed.wasm',
       ]),
     );
     results.push(
-      await benchVelox('c-relaxed', 'Velox C23 Relaxed SIMD', ['velox_c_relaxed.wasm']),
+      await benchEngine('c-relaxed', `${BRAND} C23 Relaxed SIMD`, ['tts_c_relaxed.wasm']),
     );
   }
   results.push(
-    await benchVelox('wat-simd128', 'Velox WAT Standard SIMD128', [
-      'velox_wat_host_simd128.wasm',
+    await benchEngine('wat-simd128', `${BRAND} WAT Standard SIMD128`, [
+      'tts_wat_host_simd128.wasm',
       'wat_kernels_simd128.wasm',
     ]),
   );
   results.push(
-    await benchVelox('c-simd128', 'Velox C23 Standard SIMD128', ['velox_c_simd128.wasm']),
+    await benchEngine('c-simd128', `${BRAND} C23 Standard SIMD128`, ['tts_c_simd128.wasm']),
   );
 
   const kanti = await benchKanti();
@@ -340,10 +340,10 @@ async function main() {
   }
 
   console.log('\nNotes:');
-  console.log('- Velox JS SDK overhead (dist/index.js) is only 8.8 KB gzipped.');
-  console.log('- TTFA med = median Time-To-First-Audio chunk across 10 short hover-scrubbing phrases.');
+  console.log(`- ${BRAND} JS SDK (dist/index.js) stays compact with zero runtime dependencies.`);
+  console.log('- TTFA med = median Time-To-First-Audio chunk across 10 short scrubbing phrases.');
   console.log('- Other evaluated browser TTS systems excluded for size/packaging (>5 MB or legacy non-ESM):');
-  console.log('  espeak-ng WASM (~19–25 MB), Piper ONNX voices (~15–65 MB), Kokoro ONNX (~80+ MB), mespeak (legacy 2016 GPL global script).');
+  console.log('  espeak-ng WASM (~19 to 25 MB), Piper ONNX voices (~15 to 65 MB), Kokoro ONNX (~80+ MB), mespeak (legacy 2016 GPL global script).');
 }
 
 main().catch((err) => {

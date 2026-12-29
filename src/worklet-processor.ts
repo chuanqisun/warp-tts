@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-// Velox TTS - Self-contained AudioWorkletProcessor:
+// Self-contained AudioWorkletProcessor:
 //   Mode 1: Lock-free Ring Buffer (`push` / `clear`) for duplex streaming
 //   Mode 2: Single Addressable Clip (`loadClip` / `seek` / `setRate`)
 //   Mode 3: Unified Continuous Document Timeline (`timeline*`) with multi-regime WSOLA,
 //           bounded-horizon hyper-warp across multi-line & whole-document leaps,
 //           forward-grain reverse scrubbing, silence skipping, and equal-power crossfades.
 
-export const VELOX_WORKLET_NAME = 'velox-pcm-ring-processor';
+export const PCM_WORKLET_NAME = 'pcm-ring-processor';
 
-export const VELOX_WORKLET_CODE = /* js */ `
-class VeloxPcmRingProcessor extends AudioWorkletProcessor {
+export const PCM_WORKLET_CODE = /* js */ `
+class PcmRingProcessor extends AudioWorkletProcessor {
   constructor(options) {
     super();
     const opts = (options && options.processorOptions) || {};
@@ -1272,5 +1272,5 @@ class VeloxPcmRingProcessor extends AudioWorkletProcessor {
   }
 }
 
-registerProcessor('${VELOX_WORKLET_NAME}', VeloxPcmRingProcessor);
+registerProcessor('${PCM_WORKLET_NAME}', PcmRingProcessor);
 `;

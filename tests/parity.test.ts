@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Velox TTS - Bit-Exact 50-Sentence Parity Tests Across All 4 WASM Engines
+// Bit-Exact 50-Sentence Parity Tests Across All 4 WASM Engines
 
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_SEED,
   SAMPLE_RATE,
-  VeloxEngine,
+  SpeechEngine,
   detectCapabilities,
   resolveBackend,
   type ResolvedBackend,
@@ -68,7 +68,7 @@ describe('50-sentence bit-exact parity vs upstream reference', () => {
     const runner = needsRelaxed && !caps.relaxedSimd ? it.skip : it;
 
     runner(`${backend}: matches all 50 reference FNV-1a checksums bit-for-bit`, async () => {
-      const engine = await VeloxEngine.create({ backend });
+      const engine = await SpeechEngine.create({ backend });
       expect(engine.backend).toBe(backend);
       expect(engine.initMs).toBeGreaterThanOrEqual(0);
 
@@ -80,7 +80,7 @@ describe('50-sentence bit-exact parity vs upstream reference', () => {
     });
 
     runner(`${backend}: streaming synthesizeStream() matches reference PCM bit-for-bit`, async () => {
-      const engine = await VeloxEngine.create({ backend });
+      const engine = await SpeechEngine.create({ backend });
 
       // Spot-check short, medium, and long utterances via tile-by-tile streaming
       for (const i of [0, 7, 19, 34, 49]) {
@@ -116,7 +116,7 @@ describe('50-sentence bit-exact parity vs upstream reference', () => {
   }
 
   it('synthesize() returns valid normalized Float32 PCM matching Int16 output', async () => {
-    const engine = await VeloxEngine.create({ backend: 'auto' });
+    const engine = await SpeechEngine.create({ backend: 'auto' });
     const res = engine.synthesize(sentences[0], { seed: DEFAULT_SEED });
     expect(res.sampleRate).toBe(SAMPLE_RATE);
     expect(res.pcm.length).toBe(expected[0].samples);

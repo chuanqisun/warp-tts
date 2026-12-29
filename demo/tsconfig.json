@@ -8,12 +8,13 @@
 
     /* Bundler mode */
     "moduleResolution": "bundler",
+    "resolveJsonModule": true,
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
     "moduleDetection": "force",
     "noEmit": true,
     "paths": {
-      "velox-tts": ["../src/index.ts"]
+      "warp-tts": ["../src/index.ts"]
     },
 
     /* Linting */
