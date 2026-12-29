@@ -13,6 +13,7 @@ import {
 import { APP_META } from './meta.ts';
 import { LiveTypeSpeaker } from './live-typer.ts';
 import { PASSAGES } from './passages.ts';
+import { segmentLiveTypeDocument } from './punctuation.ts';
 import { SpeechScrubber, type ScrubberVisualState } from './scrubber.ts';
 import { segmentDocument, type SegmentedDocument } from './segmenter.ts';
 
@@ -118,7 +119,7 @@ app.innerHTML = `
         class="prose editor hidden"
         id="text-editor"
         spellcheck="false"
-        placeholder="Start typing. Press Space after each word to hear Warp catch up live."
+        placeholder="Start typing. Words and punctuation speak live as you go."
         aria-label="Live type to speak"
       ></textarea>
     </div>
@@ -498,7 +499,9 @@ function enterTypeMode(): void {
   typeBtn.textContent = 'Done';
   typeBtn.classList.add('accent');
 
-  const nextDoc = liveTyper ? liveTyper.start(initialText) : segmentDocument(initialText, 'en');
+  const nextDoc = liveTyper
+    ? liveTyper.start(initialText)
+    : segmentLiveTypeDocument(initialText, 'en');
   rebuildWordSpans(nextDoc, initialText, false);
   measureWordBoxes();
   syncEditorHeight();
@@ -830,7 +833,9 @@ textEditor.addEventListener('input', () => {
   const caret = textEditor.selectionStart ?? val.length;
   activeText = val;
   void ensureAudioUnlocked();
-  const nextDoc = liveTyper ? liveTyper.updateText(val, caret) : segmentDocument(val, 'en');
+  const nextDoc = liveTyper
+    ? liveTyper.updateText(val, caret)
+    : segmentLiveTypeDocument(val, 'en');
   rebuildWordSpans(nextDoc, val, true);
   measureWordBoxes();
   syncEditorHeight();

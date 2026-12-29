@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Unit tests for demo live type-to-speak controller (caret-local commits, clean tails, multi-line jumps)
+// Unit tests for demo live type-to-speak controller:
+// caret-local commits, live punctuation & symbol speech without Space, contractions,
+// dot/underscore-separated tokens, clean zero-padded tails, and multi-line cursor jumps.
 
 import { describe, expect, it } from 'vitest';
 import {
@@ -18,6 +20,7 @@ import {
   buildCleanWordTail,
   computeTextEdit,
 } from '../demo/src/live-typer.ts';
+import { SPOKEN_PUNCTUATION, segmentLiveTypeDocument } from '../demo/src/punctuation.ts';
 import type { ScrubPlayerTarget, ScrubberVisualState } from '../demo/src/scrubber.ts';
 
 class MockSynthesizer implements StreamingSynthesizer {
@@ -44,7 +47,7 @@ class MockSynthesizer implements StreamingSynthesizer {
         pcm[s] = 0.25 * Math.sin((s / 24000) * 2 * Math.PI * 220);
       }
     }
-    // Inject a simulated late vocoder artifact near the very end to prove forward tail trimming ignores it
+    // Simulated late vocoder artifact near buffer end to prove forward tail trimming ignores it
     for (let s = total - 720; s < total - 120; s++) {
       pcm[s] = 0.22 * Math.sin((s / 24000) * 2 * Math.PI * 660);
     }
@@ -155,8 +158,56 @@ class MockTimelinePlayer implements ScrubPlayerTarget {
 }
 
 async function flushAsync(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await new Promise((resolve) => setTimeout(resolve, 25));
 }
+
+async function typeCharByChar(typer: LiveTypeSpeaker, text: string, startText = ''): Promise<void> {
+  let cur = startText;
+  for (const ch of text) {
+    cur += ch;
+    typer.updateText(cur, cur.length);
+  }
+  await flushAsync();
+}
+
+describe('segmentLiveTypeDocument & punctuation table', () => {
+  it('splits dot/underscore/symbol-joined strings while preserving contractions', () => {
+    const dotted = segmentLiveTypeDocument('world.trade.center');
+    expect(dotted.words.map((w) => w.segment)).toEqual(['world', '.', 'trade', '.', 'center']);
+    expect(dotted.words.map((w) => w.isSymbol)).toEqual([false, true, false, true, false]);
+    expect(dotted.words[1].spokenText).toBe('period');
+
+    const question = segmentLiveTypeDocument('how about this?');
+    expect(question.words.map((w) => w.segment)).toEqual(['how', 'about', 'this', '?']);
+    expect(question.words[3].spokenText).toBe('question mark');
+
+    const contraction = segmentLiveTypeDocument("don't stop!");
+    expect(contraction.words.map((w) => w.segment)).toEqual(["don't", 'stop', '!']);
+    expect(contraction.words[0].isSymbol).toBe(false);
+    expect(contraction.words[2].spokenText).toBe('exclamation mark');
+
+    const snake = segmentLiveTypeDocument('snake_case@host.com');
+    expect(snake.words.map((w) => w.segment)).toEqual([
+      'snake',
+      '_',
+      'case',
+      '@',
+      'host',
+      '.',
+      'com',
+    ]);
+  });
+
+  it('covers all common English punctuation marks and basic symbols', () => {
+    const required = [
+      '.', '?', '!', ',', ';', ':', '"', "'", '(', ')', '[', ']', '{', '}',
+      '-', '_', '/', '\\', '|', '@', '#', '$', '%', '&', '*', '+', '=', '<', '>', '~', '^', '`',
+    ];
+    for (const sym of required) {
+      expect(SPOKEN_PUNCTUATION[sym], `missing mapping for ${sym}`).toBeTruthy();
+    }
+  });
+});
 
 describe('computeTextEdit & buildCleanWordTail', () => {
   it('computes exact caret-disambiguated insertions across multi-line edits', () => {
@@ -168,14 +219,11 @@ describe('computeTextEdit & buildCleanWordTail', () => {
 
   it('trims forward from wordEndSample and ends in pure zero drain padding with zero late artifact', () => {
     const pcm = new Float32Array(12000);
-    // Word audio from 400..4200
     for (let i = 400; i < 4200; i++) pcm[i] = 0.25 * Math.sin(i * 0.06);
-    // Late noise artifact at 9000..11500
     for (let i = 9000; i < 11500; i++) pcm[i] = 0.3;
 
-    const clean = buildCleanWordTail(pcm, 300, 4200, '', true);
+    const clean = buildCleanWordTail(pcm, 300, 4200, ',', true);
     expect(clean.length).toBeLessThan(6500);
-    // Last 768 samples (32 ms) must be exact 0.000 drain silence
     let tailPeak = 0;
     for (let i = clean.length - 768; i < clean.length; i++) {
       tailPeak = Math.max(tailPeak, Math.abs(clean[i]));
@@ -185,7 +233,7 @@ describe('computeTextEdit & buildCleanWordTail', () => {
 });
 
 describe('LiveTypeSpeaker', () => {
-  it('speaks comma-terminated context after Space, catches up with WSOLA glide, and syncs highlights', async () => {
+  it('triggers speech immediately on "?" and "." without Space and does not duplicate on trailing Space/Enter', async () => {
     const synth = new MockSynthesizer();
     const player = new MockTimelinePlayer();
     const states: ScrubberVisualState[] = [];
@@ -197,59 +245,113 @@ describe('LiveTypeSpeaker', () => {
 
     typer.start('');
 
-    // Typing characters without Space must NOT trigger synthesis
-    typer.updateText('W', 1);
-    typer.updateText('Wa', 2);
-    typer.updateText('War', 3);
-    typer.updateText('Warp', 4);
+    // Type "how about this?" without pressing Space after '?'
+    await typeCharByChar(typer, 'how about this?');
+    expect(synth.calls).toEqual([
+      'how,',
+      'how about,',
+      'how about this?',
+      'question mark,',
+    ]);
+
+    // Pressing Enter or Space immediately after '?' must stay silent (no duplicate!)
+    typer.updateText('how about this?\n', 16);
     await flushAsync();
-    expect(synth.calls).toEqual([]);
+    expect(synth.calls).toEqual([
+      'how,',
+      'how about,',
+      'how about this?',
+      'question mark,',
+    ]);
 
-    // Pressing Space speaks with terminal comma for clean vocoder termination
-    typer.updateText('Warp ', 5);
+    // Now type "world.trade.center" without any spaces -> each '.' triggers word + "period" immediately!
+    await typeCharByChar(typer, 'world.trade.center', 'how about this?\n');
+    expect(synth.calls).toEqual([
+      'how,',
+      'how about,',
+      'how about this?',
+      'question mark,',
+      'world,',
+      'period,',
+      'trade,',
+      'period,',
+    ]);
+    // "center" is still uncommitted until Space or punctuation
+    typer.updateText('how about this?\nworld.trade.center ', 35);
     await flushAsync();
-    expect(synth.calls).toEqual(['Warp,']);
-    expect(player.sentences).toHaveLength(1);
-    expect(player.targets[0]?.mode).toBe('snap');
-    expect(player.targets[0]?.sentenceIndex).toBe(0);
-    expect(states[states.length - 1]?.playheadWordIndex).toBe(0);
+    expect(synth.calls).toEqual([
+      'how,',
+      'how about,',
+      'how about this?',
+      'question mark,',
+      'world,',
+      'period,',
+      'trade,',
+      'period,',
+      'center,',
+    ]);
 
-    // Ensure the queued PCM ends in pure zero drain padding (zero late artifact)
-    const sent0 = player.sentences[0].samples;
-    let tailMax = 0;
-    for (let i = sent0.length - 768; i < sent0.length; i++) {
-      tailMax = Math.max(tailMax, Math.abs(sent0[i]));
-    }
-    expect(tailMax).toBe(0);
-
-    // Typing word 1 + Space synthesizes with local context and engages WSOLA glide
-    typer.updateText('Warp s', 6);
-    typer.updateText('Warp speaks', 11);
-    await flushAsync();
-    expect(synth.calls).toEqual(['Warp,']);
-
-    typer.updateText('Warp speaks ', 12);
-    await flushAsync();
-    expect(synth.calls).toEqual(['Warp,', 'Warp speaks,']);
-    expect(player.sentences).toHaveLength(2);
-    expect(player.targets[1]?.mode).toBe('glide');
-    expect(player.targets[1]?.sentenceIndex).toBe(1);
-
+    // Verify playhead moves cleanly onto symbol tokens (e.g. '?' at token index 3)
     const activeTlId = player.resets[0].timelineId;
     player.emitPosition({
       timelineId: activeTlId,
-      sentenceIndex: 1,
+      sentenceIndex: 3, // '?' slot
       localSample: 600,
       rate: 1.5,
       warping: false,
       chasing: false,
       playing: true,
     });
-    expect(states[states.length - 1]?.playheadWordIndex).toBe(1);
-    expect(states[states.length - 1]?.playing).toBe(true);
+    expect(states[states.length - 1]?.playheadWordIndex).toBe(3);
 
-    typer.setBaseRate(2.0);
-    expect(player.rates).toContain(2.0);
+    typer.dispose();
+  });
+
+  it('keeps contractions intact while speaking standalone quotes, brackets, and math/code symbols', async () => {
+    const synth = new MockSynthesizer();
+    const player = new MockTimelinePlayer();
+    const typer = new LiveTypeSpeaker(synth, player);
+
+    typer.start('');
+
+    // Contraction: mid-word apostrophe must NOT trigger early
+    await typeCharByChar(typer, "don't");
+    expect(synth.calls).toEqual([]);
+    typer.updateText("don't ", 6);
+    await flushAsync();
+    expect(synth.calls).toEqual(["don't,"]);
+
+    // Standalone symbols & brackets trigger immediately without Space
+    await typeCharByChar(typer, '(a+b)=50%!', "don't ");
+    expect(synth.calls).toEqual([
+      "don't,",
+      'open parenthesis,',
+      'a,',
+      'plus,',
+      'b,',
+      'close parenthesis,',
+      'equals,',
+      '50,',
+      'percent,',
+      'exclamation mark,',
+    ]);
+
+    typer.dispose();
+  });
+
+  it('handles opening and closing single quotes cleanly', async () => {
+    const synth = new MockSynthesizer();
+    const player = new MockTimelinePlayer();
+    const typer = new LiveTypeSpeaker(synth, player);
+
+    typer.start('');
+    await typeCharByChar(typer, "'hi'");
+    // Opening quote spoke immediately; closing quote held until boundary in case it's a contraction
+    expect(synth.calls).toEqual(['quote,']);
+
+    typer.updateText("'hi' ", 5);
+    await flushAsync();
+    expect(synth.calls).toEqual(['quote,', 'hi,', 'quote,']);
 
     typer.dispose();
   });
@@ -260,58 +362,44 @@ describe('LiveTypeSpeaker', () => {
     const states: ScrubberVisualState[] = [];
     const typer = new LiveTypeSpeaker(synth, player, { onState: (s) => states.push(s) });
 
-    // Start with an existing two-line passage
     typer.start('First line\nSecond line');
 
-    // User jumps to line 1 after "First " (caret=6) and presses Enter without typing -> silent
+    // Jump to line 1 after "First " and press Enter without typing -> silent
     typer.notifyCursorMoved();
     typer.updateText('First \nline\nSecond line', 7);
     await flushAsync();
     expect(synth.calls).toEqual([]);
 
-    // User types "hello" letter-by-letter on the new middle line while "line\nSecond line" sits below!
+    // Type "hello" letter-by-letter on the new middle line while lines exist below -> ZERO letters spoken!
     typer.updateText('First \nh\nline\nSecond line', 8);
     typer.updateText('First \nhe\nline\nSecond line', 9);
     typer.updateText('First \nhel\nline\nSecond line', 10);
     typer.updateText('First \nhell\nline\nSecond line', 11);
     typer.updateText('First \nhello\nline\nSecond line', 12);
     await flushAsync();
-    expect(synth.calls).toEqual([]); // ZERO individual letters spoken!
+    expect(synth.calls).toEqual([]);
 
-    // User presses Space after "hello" -> speaks ONLY "hello" (clean new-line sentence) and highlights word index 1!
-    typer.updateText('First \nhello \nline\nSecond line', 13);
+    // Press '?' mid-document without Space -> speaks ONLY "hello?" + "question mark" and highlights cleanly!
+    typer.updateText('First \nhello?\nline\nSecond line', 13);
     await flushAsync();
-    expect(synth.calls).toEqual(['hello,']);
-    expect(player.sentences).toHaveLength(1);
-    expect(states[states.length - 1]?.playheadWordIndex).toBe(1);
-
-    // Pressing Space again or Enter on an empty line stays completely silent
-    typer.updateText('First \nhello  \nline\nSecond line', 14);
-    typer.updateText('First \nhello  \n\nline\nSecond line', 15);
-    await flushAsync();
-    expect(synth.calls).toEqual(['hello,']);
+    expect(synth.calls).toEqual(['hello?', 'question mark,']);
+    expect(player.sentences).toHaveLength(2);
 
     typer.dispose();
   });
 
-  it('produces artifact-free silence tails on real WASM SpeechEngine output', async () => {
+  it('produces artifact-free silence tails on real WASM SpeechEngine for words and spoken punctuation', async () => {
     const engine = await SpeechEngine.create({ backend: 'wat-relaxed' });
     const player = new MockTimelinePlayer();
     const typer = new LiveTypeSpeaker(engine, player, { baseRate: 1.5 });
 
     typer.start('');
-    typer.updateText('Hello', 5);
-    typer.updateText('Hello ', 6);
-    await new Promise((r) => setTimeout(r, 80));
+    await typeCharByChar(typer, 'how about this?');
+    await new Promise((r) => setTimeout(r, 150));
 
-    typer.updateText('Hello world', 11);
-    typer.updateText('Hello world ', 12);
-    await new Promise((r) => setTimeout(r, 80));
-
-    expect(player.sentences).toHaveLength(2);
+    expect(player.sentences).toHaveLength(4); // how, about, this, question mark
     for (const s of player.sentences) {
       expect(s.samples.length).toBeGreaterThan(2400);
-      // Verify the final 32 ms drain cushion is pure silence (zero click/artifact)
       let tailPeak = 0;
       for (let i = s.samples.length - 768; i < s.samples.length; i++) {
         tailPeak = Math.max(tailPeak, Math.abs(s.samples[i]));

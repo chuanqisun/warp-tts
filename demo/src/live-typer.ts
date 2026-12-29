@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Demo App: Live Type-to-Speak Controller
 //
-// Triggers strictly on caret-local word-boundary insertions (Space, Enter, or pasted phrases),
-// never re-speaks later lines or individual keystrokes during mid-document edits, terminates
-// live synthesis with punctuation + forward-anchored tail trimming to eliminate vocoder tail
-// artifacts, and keeps the floating focus highlight pill synchronized with every spoken word.
+// Triggers strictly on caret-local word boundaries (Space, Enter) and live punctuation/symbols
+// (e.g. `?` -> "question mark", `.` -> "period", `,` -> "comma", `@` -> "at", etc.) without
+// requiring a trailing space, while keeping contractions (`don't`, `Warp's`) intact, eliminating
+// vocoder tail artifacts via punctuated synthesis + zero-padded drain tails, and synchronizing
+// every spoken word and symbol with the floating focus highlight pill.
 
 import {
   DEFAULT_SEED,
@@ -14,20 +15,28 @@ import {
   type WordTiming,
 } from 'warp-tts';
 import {
+  getSpokenSymbol,
+  isApostropheChar,
+  isContractionApostrophe,
+  isTriggerSymbolChar,
+  segmentLiveTypeDocument,
+  type LiveTypeDocument,
+  type LiveTypeSegment,
+} from './punctuation.ts';
+import {
   mapTimingsToWords,
   refineSeekOnsets,
   type MappedWordTiming,
   type ScrubPlayerTarget,
   type ScrubberVisualState,
 } from './scrubber.ts';
-import { segmentDocument, type SegmentedDocument, type WordSegment } from './segmenter.ts';
 
 export interface LiveTyperOptions {
   baseRate?: number;
   seed?: number;
   locale?: string;
   crossfadeMs?: number;
-  /** Preceding words from the same sentence included as prosodic context (default 6). */
+  /** Preceding contiguous words in the same clause included as prosodic context (default 6). */
   contextWords?: number;
   onState?: (state: ScrubberVisualState) => void;
 }
@@ -40,20 +49,34 @@ export interface TextEditDiff {
 }
 
 export interface QueuedWordBatch {
+  kind: 'words';
   sentenceIndex: number;
   /** Exact text passed to the synthesizer (always punctuated for clean vocoder termination). */
   synthText: string;
   /** Character start of `synthText` (excluding any appended virtual comma) in `doc`. */
   sliceStartChar: number;
-  /** Context + newly committed words aligned to `synthText`. */
-  ctxWords: WordSegment[];
+  /** Context + newly committed word tokens aligned to `synthText`. */
+  ctxWords: LiveTypeSegment[];
   /** Offset into `ctxWords` where newly committed words begin. */
   newOffset: number;
-  /** Trailing punctuation actually present in the user's text (e.g. '.', '?', ','). */
-  userPunct: string;
+  /** Prosodic punctuation hint (e.g. '?', '!', '.', ','). */
+  prosodyPunct: string;
   /** Timestamp when the boundary keystroke happened (for live latency readout). */
   triggerMs: number;
 }
+
+export interface QueuedSymbolBatch {
+  kind: 'symbol';
+  sentenceIndex: number;
+  /** Token `wordIndex` of the punctuation/symbol span in `#text-wall` so it highlights live. */
+  tokenIndex: number;
+  /** Spoken name synthesized for this symbol (e.g. `"question mark"`, `"period"`). */
+  spokenName: string;
+  /** Timestamp when the symbol keystroke happened. */
+  triggerMs: number;
+}
+
+export type QueuedLiveBatch = QueuedWordBatch | QueuedSymbolBatch;
 
 const MAX_LIVE_SLOTS = 512;
 const FADE_IN_SAMPLES = Math.round(SAMPLE_RATE * 0.004); // 4 ms click-free onset
@@ -64,6 +87,7 @@ const ZERO_DRAIN_PAD_SAMPLES = 768; // 32 ms at 24 kHz
 const SILENCE_RMS = 0.008;
 const SCAN_STEP = 96; // 4 ms stride at 24 kHz
 const MAX_FORWARD_RELEASE_SAMPLES = Math.round(SAMPLE_RATE * 0.12); // 120 ms plosive release cap
+const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
 
 function nowMs(): number {
   return typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -96,8 +120,7 @@ function concatFloat32(parts: Float32Array[], totalLen: number): Float32Array {
 
 /**
  * Compute the exact minimal single-region diff between `prevText` and `nextText`,
- * using `caretPos` (the post-edit `selectionStart`) to disambiguate repeated characters
- * such as repeated spaces or newlines.
+ * using `caretPos` (the post-edit `selectionStart`) to disambiguate repeated characters.
  */
 export function computeTextEdit(
   prevText: string,
@@ -124,8 +147,6 @@ export function computeTextEdit(
     suffixLen++;
   }
 
-  // When caretPos is known and the insertion occurred just before caretPos, pull prefixLen
-  // left if repeated characters caused the diff window to sit right of the caret.
   if (caretPos !== undefined && caretPos >= 0 && caretPos <= nextText.length) {
     const diffEnd = nextText.length - suffixLen;
     if (caretPos < diffEnd && caretPos >= prefixLen) {
@@ -146,34 +167,16 @@ export function computeTextEdit(
 }
 
 /**
- * Extract trailing punctuation directly attached to `word` before whitespace (e.g. `,`, `.`, `?`, `!`).
- */
-function trailingPunctuation(text: string, word: WordSegment): string {
-  let i = word.end;
-  let out = '';
-  while (i < text.length && !/\s/.test(text[i])) {
-    const ch = text[i];
-    if (/[.!?,;:]/.test(ch)) {
-      out += ch;
-      i++;
-    } else {
-      break;
-    }
-  }
-  return out;
-}
-
-/**
- * Find the exact clean end sample for the final word in a synthesized utterance by scanning
+ * Find the exact clean end sample for the final word/symbol in a synthesized utterance by scanning
  * FORWARD from the host CTC `wordEndSample` (never backward from `pcm.length`, which avoids
- * any late neural-vocoder tail artifacts), preserving final plosive releases, applying a smooth
+ * late neural-vocoder tail artifacts), preserving final plosive releases, applying a smooth
  * cosine fade-out, and appending pure zero drain padding so the AudioWorklet stops click-free.
  */
 export function buildCleanWordTail(
   fullPcm: Float32Array,
   startSample: number,
   wordEndSample: number,
-  userPunct: string,
+  prosodyPunct: string,
   fadeIn: boolean,
 ): Float32Array {
   const n = fullPcm.length;
@@ -181,7 +184,6 @@ export function buildCleanWordTail(
   const anchorEnd = Math.max(s0 + 240, Math.min(n, wordEndSample));
   const maxScan = Math.min(n, anchorEnd + MAX_FORWARD_RELEASE_SAMPLES);
 
-  // Follow voiced/plosive energy forward from wordEndSample until 20 ms of quiet floor
   let speechEnd = anchorEnd;
   let quietRun = 0;
   for (let s = anchorEnd; s < maxScan; s += SCAN_STEP) {
@@ -190,21 +192,17 @@ export function buildCleanWordTail(
       quietRun = 0;
     } else {
       quietRun += SCAN_STEP;
-      if (quietRun >= 480) break; // 20 ms of quiet confirms word release is finished
+      if (quietRun >= 480) break;
     }
   }
 
-  // Smooth fade-out right after natural word release
   const voicedEnd = Math.min(n, Math.max(s0 + 240, speechEnd + 240));
   const voicedLen = voicedEnd - s0;
   if (voicedLen < 160) return new Float32Array(0);
 
-  // Natural rhythmic gap after punctuated words plus guaranteed zero drain cushion
-  const punctPad = /[.!?]/.test(userPunct)
-    ? Math.round(SAMPLE_RATE * 0.11)
-    : /[,;:]/.test(userPunct)
-      ? Math.round(SAMPLE_RATE * 0.06)
-      : 0;
+  const punctPad = /[.!?]/.test(prosodyPunct)
+    ? Math.round(SAMPLE_RATE * 0.06)
+    : 0;
   const tailZeros = Math.max(ZERO_DRAIN_PAD_SAMPLES, punctPad + ZERO_DRAIN_PAD_SAMPLES);
 
   const out = new Float32Array(voicedLen + tailZeros);
@@ -231,14 +229,17 @@ interface SlotWordMapping {
 }
 
 /**
- * Live type-to-speak orchestrator built on top of `StreamingSynthesizer` and `AudioPlayer`.
+ * Live type-to-speak orchestrator built strictly inside the demo app on top of
+ * `StreamingSynthesizer` and `AudioPlayer`.
  *
  * Key invariants:
- * - Typing non-whitespace letters anywhere in a multi-line document NEVER triggers speech.
- * - Moving the cursor and pressing Space/Enter on already-existing text NEVER re-speaks old words.
- * - Pressing Space (or Enter) right after typing a word speaks ONLY that newly finished word
- *   (with local same-sentence prosodic context and terminal punctuation so the vocoder produces
- *   zero trailing noise artifacts), catching up smoothly via WSOLA when typing fast.
+ * - Typing letters anywhere in a multi-line document NEVER triggers speech.
+ * - Pressing Space or Enter after editing a word speaks ONLY that newly completed word.
+ * - Typing any punctuation mark or basic symbol (`.`, `?`, `!`, `,`, `:`, `;`, `-`, `_`,
+ *   `/`, `@`, `#`, `$`, `%`, `&`, `*`, `+`, `=`, brackets, quotes, etc.) commits any
+ *   preceding freshly typed word AND immediately speaks the symbol's English name
+ *   (e.g. `"question mark"`, `"period"`) without waiting for Space.
+ * - Mid-word apostrophes (`don't`, `it's`, `Warp's`) stay silent so contractions flow naturally.
  */
 export class LiveTypeSpeaker {
   private synth: StreamingSynthesizer;
@@ -256,10 +257,10 @@ export class LiveTypeSpeaker {
 
   // Document & caret-local dirty tracking
   private currentText = '';
-  private doc: SegmentedDocument = segmentDocument('', 'en');
-  /** True only while the user has actively typed/edited characters into the word at the caret. */
+  private doc: LiveTypeDocument = segmentLiveTypeDocument('', 'en');
+  /** True while the user has actively typed/edited characters into an uncommitted word at the caret. */
   private dirtyWord = false;
-  private readonly pendingBatches: QueuedWordBatch[] = [];
+  private readonly pendingBatches: QueuedLiveBatch[] = [];
 
   // Timeline slot tracking
   private timelineId = 10000;
@@ -330,14 +331,11 @@ export class LiveTypeSpeaker {
     this.dirtyWord = false;
   }
 
-  /**
-   * Enter live typing mode initialized with `initialText`.
-   */
-  start(initialText: string): SegmentedDocument {
+  start(initialText: string): LiveTypeDocument {
     this.stopAudioOnly();
     this.active = true;
     this.currentText = initialText;
-    this.doc = segmentDocument(initialText, this.locale);
+    this.doc = segmentLiveTypeDocument(initialText, this.locale);
     this.dirtyWord = false;
     this.pendingBatches.length = 0;
     this.resetTimelineState();
@@ -345,9 +343,6 @@ export class LiveTypeSpeaker {
     return this.doc;
   }
 
-  /**
-   * Stop speech and silence audio while staying in live typing mode.
-   */
   stopSpeech(): void {
     this.stopAudioOnly();
     this.dirtyWord = false;
@@ -356,9 +351,6 @@ export class LiveTypeSpeaker {
     this.emitState();
   }
 
-  /**
-   * Exit live typing mode completely and release playback ownership back to the scrubber.
-   */
   deactivate(): void {
     this.stopAudioOnly();
     this.active = false;
@@ -370,12 +362,12 @@ export class LiveTypeSpeaker {
 
   /**
    * Process a live textarea edit using the exact caret position (`selectionStart`).
-   * Returns the updated `SegmentedDocument` so the mirrored text wall stays in lockstep.
+   * Returns the updated `LiveTypeDocument` so `#text-wall` spans stay pixel-synchronized.
    */
-  updateText(nextText: string, caretPos?: number): SegmentedDocument {
+  updateText(nextText: string, caretPos?: number): LiveTypeDocument {
     const prevText = this.currentText;
     const prevDoc = this.doc;
-    const nextDoc = segmentDocument(nextText, this.locale);
+    const nextDoc = segmentLiveTypeDocument(nextText, this.locale);
 
     this.currentText = nextText;
     this.doc = nextDoc;
@@ -387,12 +379,8 @@ export class LiveTypeSpeaker {
     const diff = computeTextEdit(prevText, nextText, caretPos);
     this.remapActiveWordIndices(prevDoc, nextDoc, diff.prefixLen);
 
-    // Pure deletion (Backspace / Delete / Cut): never trigger speech!
+    // Pure deletion (Backspace / Delete / Cut): never trigger speech
     if (diff.inserted.length === 0) {
-      if (diff.deleted.length > 0 && !/\s/.test(diff.deleted)) {
-        // User is editing characters inside a word; keep dirtyWord false until they type new chars
-        // or commit a newly edited word.
-      }
       if (nextDoc.words.length === 0) {
         this.stopAudioOnly();
         this.pendingBatches.length = 0;
@@ -402,36 +390,32 @@ export class LiveTypeSpeaker {
       return nextDoc;
     }
 
-    const hasWhitespace = /\s/.test(diff.inserted);
-    const hasWordChar = /[\p{L}\p{N}]/u.test(diff.inserted);
+    // Check if the inserted text contains any boundary (whitespace or triggering symbol)
+    const lastBoundaryRel = findLastTriggerIndex(nextText, diff.prefixLen, diff.inserted);
 
-    // Typing ordinary letters/punctuation without pressing Space or Enter: NEVER speak!
-    if (!hasWhitespace) {
-      if (hasWordChar) {
+    if (lastBoundaryRel < 0) {
+      // Pure word characters or word-internal contraction apostrophe (e.g. `don'`) -> stay silent!
+      if (WORD_CHAR_RE.test(diff.inserted)) {
         this.dirtyWord = true;
       }
       return nextDoc;
     }
 
-    // Inserted text contains whitespace (Space, Enter, Tab, or multi-word paste).
-    // Determine which exact words inside/immediately before this edit were just committed.
-    const commitBatches = this.extractCommittedBatches(nextText, nextDoc, diff, hasWordChar);
+    const commitBatches = this.extractCommittedBatches(nextText, nextDoc, diff, lastBoundaryRel);
 
-    // If trailing characters after the last inserted whitespace contain word chars (e.g. paste
-    // ending mid-word "hello wor"), mark dirtyWord=true; otherwise clear it.
-    const lastWsInInserted = findLastWhitespaceIndex(diff.inserted);
-    const trailingAfterWs = diff.inserted.slice(lastWsInInserted + 1);
-    this.dirtyWord = /[\p{L}\p{N}]/u.test(trailingAfterWs);
+    // Track whether uncommitted word characters remain after the last boundary inside this edit
+    const trailingAfterBoundary = diff.inserted.slice(lastBoundaryRel + 1);
+    this.dirtyWord = WORD_CHAR_RE.test(trailingAfterBoundary);
 
     if (commitBatches.length > 0) {
       for (const batch of commitBatches) {
         this.pendingBatches.push(batch);
       }
       const lastBatch = commitBatches[commitBatches.length - 1];
-      const lastWord = lastBatch.ctxWords[lastBatch.ctxWords.length - 1];
-      if (lastWord) {
-        this.targetWordIndex = lastWord.wordIndex;
-      }
+      this.targetWordIndex =
+        lastBatch.kind === 'symbol'
+          ? lastBatch.tokenIndex
+          : lastBatch.ctxWords[lastBatch.ctxWords.length - 1].wordIndex;
       void this.drainQueue();
     }
 
@@ -445,137 +429,204 @@ export class LiveTypeSpeaker {
     this.unsubAudioState?.();
   }
 
-  // ---- Caret-Local Word Commit Extraction ----
+  // ---- Caret-Local Word & Punctuation Commit Extraction ----
 
   private extractCommittedBatches(
     text: string,
-    doc: SegmentedDocument,
+    doc: LiveTypeDocument,
     diff: TextEditDiff,
-    insertedHasWordChars: boolean,
-  ): QueuedWordBatch[] {
-    const lastWsRel = findLastWhitespaceIndex(diff.inserted);
-    if (lastWsRel < 0) return [];
-
-    const commitBoundaryChar = diff.prefixLen + lastWsRel;
+    lastBoundaryRel: number,
+  ): QueuedLiveBatch[] {
     const triggerMs = nowMs();
+    const boundaryEndAbs = diff.prefixLen + lastBoundaryRel + 1;
 
-    // Case A: Pure whitespace keystroke (Space / Enter / Tab)
-    if (!insertedHasWordChars) {
-      // Only speak if the user actively typed/edited the word right before this whitespace
-      // AND the character immediately preceding the whitespace is not itself whitespace.
-      if (!this.dirtyWord || diff.prefixLen === 0) return [];
-      if (/\s/.test(text[diff.prefixLen - 1])) return [];
+    // Collect every token that was newly committed by this edit:
+    // 1. If dirtyWord was true before this edit, include the word ending right at diff.prefixLen
+    //    (plus any held trailing closing apostrophe right before Space, e.g. `'hello' `).
+    // 2. Include every token inside [diff.prefixLen, boundaryEndAbs) that finishes at or before
+    //    a whitespace/symbol boundary (or IS a triggering symbol itself).
+    const committedTokens: LiveTypeSegment[] = [];
+    const seen = new Set<number>();
 
-      // Locate the single word ending immediately before diff.prefixLen (allowing attached punct)
-      const wordIdx = findWordEndingBefore(text, doc.words, diff.prefixLen);
-      if (wordIdx < 0) return [];
+    const pushToken = (tok: LiveTypeSegment) => {
+      if (seen.has(tok.wordIndex)) return;
+      seen.add(tok.wordIndex);
+      committedTokens.push(tok);
+    };
 
-      const batch = this.buildBatchForWordRange(text, doc, wordIdx, wordIdx, triggerMs);
-      return batch ? [batch] : [];
+    const insertedStartsWithBoundary = isBoundaryAt(text, diff.prefixLen);
+    if (this.dirtyWord && diff.prefixLen > 0) {
+      // Check if a closing single quote sits immediately before the newly inserted whitespace
+      // (e.g. user typed `'hello'` -> held `'`, then pressed Space -> `'hello' `).
+      const prevTok = findTokenEndingAt(doc.words, diff.prefixLen);
+      if (
+        prevTok &&
+        prevTok.isSymbol &&
+        isApostropheChar(prevTok.segment) &&
+        insertedStartsWithBoundary
+      ) {
+        const wordBeforeQuote = doc.words[prevTok.wordIndex - 1];
+        if (wordBeforeQuote && !wordBeforeQuote.isSymbol && wordBeforeQuote.end === prevTok.index) {
+          pushToken(wordBeforeQuote);
+        }
+        pushToken(prevTok);
+      } else if (insertedStartsWithBoundary) {
+        // Word completed immediately by Space, Enter, or a triggering symbol (`this?`, `world.`)
+        const wordTok = findTokenEndingAt(doc.words, diff.prefixLen);
+        if (wordTok && !wordTok.isSymbol) {
+          pushToken(wordTok);
+        }
+      } else {
+        // Paste started mid-word (`hel` + `lo world `)
+        const spanning = findTokenCovering(doc.words, diff.prefixLen);
+        if (spanning && !spanning.isSymbol && spanning.end <= boundaryEndAbs) {
+          pushToken(spanning);
+        }
+      }
     }
 
-    // Case B: Pasted or IME-committed text containing both word characters and whitespace.
-    // Find all words intersecting [diff.prefixLen, commitBoundaryChar] that end <= commitBoundaryChar.
-    let firstIdx = -1;
-    let lastIdx = -1;
+    // Add all newly inserted words and symbols up through boundaryEndAbs
     for (let i = 0; i < doc.words.length; i++) {
-      const w = doc.words[i];
-      if (w.end <= diff.prefixLen) continue;
-      if (w.end > commitBoundaryChar) break;
-      if (firstIdx < 0) firstIdx = i;
-      lastIdx = i;
+      const tok = doc.words[i];
+      if (tok.end <= diff.prefixLen) continue;
+      if (tok.index >= boundaryEndAbs) break;
+      if (tok.end > boundaryEndAbs) break;
+      // Only include a word token if it is actually closed by whitespace or a symbol <= boundaryEndAbs
+      if (!tok.isSymbol && tok.end === boundaryEndAbs) continue;
+      pushToken(tok);
     }
 
-    // Also include a word completed across the left boundary if the paste started mid-word
-    // (e.g. user typed "hel" then pasted "lo world ").
-    if (diff.prefixLen > 0 && !/\s/.test(text[diff.prefixLen - 1])) {
-      const boundaryWord = findWordContainingOrEndingAt(doc.words, diff.prefixLen);
-      if (boundaryWord >= 0 && doc.words[boundaryWord].end <= commitBoundaryChar) {
-        if (firstIdx < 0 || boundaryWord < firstIdx) firstIdx = boundaryWord;
-        if (lastIdx < boundaryWord) lastIdx = boundaryWord;
-      }
-    }
+    if (committedTokens.length === 0) return [];
 
-    if (firstIdx < 0 || lastIdx < firstIdx) return [];
-
-    // Group pasted words by sentence so prosody stays natural across sentence boundaries
-    const batches: QueuedWordBatch[] = [];
-    let curStart = firstIdx;
-    while (curStart <= lastIdx) {
-      const sentIdx = doc.wordToSentence[curStart] ?? 0;
-      let curEnd = curStart;
-      while (curEnd + 1 <= lastIdx && (doc.wordToSentence[curEnd + 1] ?? 0) === sentIdx) {
-        curEnd++;
+    // Group contiguous word runs into natural prosodic batches, emitting each symbol as its own
+    // crisp spoken-name batch so highlights glide from word -> symbol cleanly.
+    const batches: QueuedLiveBatch[] = [];
+    let i = 0;
+    while (i < committedTokens.length) {
+      const tok = committedTokens[i];
+      if (tok.isSymbol) {
+        const spokenName = tok.spokenText ?? getSpokenSymbol(tok.segment);
+        if (spokenName) {
+          batches.push({
+            kind: 'symbol',
+            sentenceIndex: doc.wordToSentence[tok.wordIndex] ?? 0,
+            tokenIndex: tok.wordIndex,
+            spokenName,
+            triggerMs,
+          });
+        }
+        i++;
+        continue;
       }
-      const batch = this.buildBatchForWordRange(text, doc, curStart, curEnd, triggerMs);
+
+      // Contiguous run of plain words within the same sentence (separated only by spaces)
+      const startRun = i;
+      const sentIdx = doc.wordToSentence[tok.wordIndex] ?? 0;
+      let endRun = i;
+      while (
+        endRun + 1 < committedTokens.length &&
+        !committedTokens[endRun + 1].isSymbol &&
+        (doc.wordToSentence[committedTokens[endRun + 1].wordIndex] ?? 0) === sentIdx &&
+        committedTokens[endRun + 1].wordIndex === committedTokens[endRun].wordIndex + 1
+      ) {
+        endRun++;
+      }
+
+      // Peek whether the immediately following token in the document is `?` or `!` so the word
+      // gets natural rising question / exclamation inflection right before saying "question mark"!
+      const lastWordTok = committedTokens[endRun];
+      const nextDocTok = doc.words[lastWordTok.wordIndex + 1];
+      const prosodyPunct =
+        nextDocTok &&
+        nextDocTok.isSymbol &&
+        nextDocTok.index === lastWordTok.end &&
+        /[?!]/.test(nextDocTok.segment)
+          ? nextDocTok.segment
+          : ',';
+
+      const batch = this.buildWordBatch(
+        text,
+        doc,
+        committedTokens[startRun].wordIndex,
+        lastWordTok.wordIndex,
+        prosodyPunct,
+        triggerMs,
+      );
       if (batch) batches.push(batch);
-      curStart = curEnd + 1;
+      i = endRun + 1;
     }
+
     return batches;
   }
 
-  private buildBatchForWordRange(
+  private buildWordBatch(
     text: string,
-    doc: SegmentedDocument,
+    doc: LiveTypeDocument,
     startWordIdx: number,
     endWordIdx: number,
+    prosodyPunct: string,
     triggerMs: number,
   ): QueuedWordBatch | null {
     const sentIdx = doc.wordToSentence[startWordIdx] ?? 0;
-    const sentence = doc.sentences[sentIdx];
-    if (!sentence) return null;
 
-    const ctxStartIdx = Math.max(sentence.firstWordIndex, startWordIdx - this.contextWords);
+    // Gather up to `contextWords` immediately preceding plain words in the same space-separated
+    // clause (stopping at any punctuation/symbol or newline so `world.trade` never glues across `.`).
+    let ctxStartIdx = startWordIdx;
+    let steps = 0;
+    while (ctxStartIdx > 0 && steps < this.contextWords) {
+      const prev = doc.words[ctxStartIdx - 1];
+      const cur = doc.words[ctxStartIdx];
+      if (!prev || prev.isSymbol) break;
+      if ((doc.wordToSentence[prev.wordIndex] ?? 0) !== sentIdx) break;
+      const gap = text.slice(prev.end, cur.index);
+      if (gap.includes('\n')) break;
+      ctxStartIdx--;
+      steps++;
+    }
+
     const firstWord = doc.words[ctxStartIdx];
     const lastWord = doc.words[endWordIdx];
     if (!firstWord || !lastWord) return null;
 
-    const userPunct = trailingPunctuation(text, lastWord);
-    const sliceStartChar = firstWord.index;
-    const sliceEndChar = lastWord.end + userPunct.length;
-    const rawSlice = text.slice(sliceStartChar, sliceEndChar).trim();
+    const rawSlice = text.slice(firstWord.index, lastWord.end).trim();
     if (!rawSlice) return null;
 
-    // Always terminate live synthesis with punctuation (',' for mid-sentence words, preserving
-    // user punctuation otherwise). Without terminal punctuation, the neural vocoder emits a
-    // late end-of-buffer noise burst ~150 ms after the word finishes.
-    const hasTerminalPunct = /[.!?,;:]$/.test(rawSlice);
-    const synthText = hasTerminalPunct ? rawSlice : `${rawSlice},`;
-
+    const synthText = `${rawSlice}${prosodyPunct}`;
     return {
+      kind: 'words',
       sentenceIndex: sentIdx,
       synthText,
-      sliceStartChar,
+      sliceStartChar: firstWord.index,
       ctxWords: doc.words.slice(ctxStartIdx, endWordIdx + 1),
       newOffset: startWordIdx - ctxStartIdx,
-      userPunct,
+      prosodyPunct,
       triggerMs,
     };
   }
 
   /**
-   * Keep active highlight slot word indices accurate if the user inserts or deletes text
-   * earlier in the document while a later word is still finishing playback.
+   * Keep active highlight slot token indices accurate when edits shift token positions earlier
+   * in the document while a word or symbol is still finishing playback.
    */
   private remapActiveWordIndices(
-    prevDoc: SegmentedDocument,
-    nextDoc: SegmentedDocument,
+    prevDoc: LiveTypeDocument,
+    nextDoc: LiveTypeDocument,
     editCharOffset: number,
   ): void {
-    const deltaWords = nextDoc.words.length - prevDoc.words.length;
-    if (deltaWords === 0) return;
+    const deltaTokens = nextDoc.words.length - prevDoc.words.length;
+    if (deltaTokens === 0) return;
 
-    let editWordIdx = prevDoc.words.length;
+    let editTokenIdx = prevDoc.words.length;
     for (let i = 0; i < prevDoc.words.length; i++) {
       if (prevDoc.words[i].end >= editCharOffset) {
-        editWordIdx = i;
+        editTokenIdx = i;
         break;
       }
     }
 
-    const remap = (wIdx: number): number => {
-      if (wIdx < 0) return -1;
-      const shifted = wIdx >= editWordIdx ? wIdx + deltaWords : wIdx;
+    const remap = (idx: number): number => {
+      if (idx < 0) return -1;
+      const shifted = idx >= editTokenIdx ? idx + deltaTokens : idx;
       return shifted >= 0 && shifted < nextDoc.words.length ? shifted : -1;
     };
 
@@ -653,15 +704,7 @@ export class LiveTypeSpeaker {
     try {
       while (this.active && this.pendingBatches.length > 0) {
         const batch = this.pendingBatches.shift()!;
-        const syntheticSentence = {
-          sentenceIndex: batch.sentenceIndex,
-          text: batch.synthText,
-          charStart: batch.sliceStartChar,
-          charEnd: batch.sliceStartChar + batch.synthText.length,
-          firstWordIndex: batch.ctxWords[0].wordIndex,
-          lastWordIndex: batch.ctxWords[batch.ctxWords.length - 1].wordIndex,
-          words: batch.ctxWords,
-        };
+        const synthText = batch.kind === 'symbol' ? `${batch.spokenName},` : batch.synthText;
 
         const abort = new AbortController();
         this.synthAbort = abort;
@@ -670,7 +713,7 @@ export class LiveTypeSpeaker {
         let hostTimings: WordTiming[] = [];
 
         try {
-          for await (const chunk of this.synth.synthesizeStream(batch.synthText, {
+          for await (const chunk of this.synth.synthesizeStream(synthText, {
             seed: this.seed,
             signal: abort.signal,
           })) {
@@ -693,44 +736,75 @@ export class LiveTypeSpeaker {
         if (!this.active || totalSamples === 0) continue;
 
         const fullPcm = concatFloat32(pcmParts, totalSamples);
-        const mapped: MappedWordTiming[] = mapTimingsToWords(
-          syntheticSentence,
-          hostTimings,
-          totalSamples,
-        );
-        refineSeekOnsets(fullPcm, mapped);
-
         const wordSlices: Array<{ wordIndex: number; pcm: Float32Array }> = [];
-        for (let i = batch.newOffset; i < mapped.length; i++) {
-          const cur = mapped[i];
-          const isFirstNew = i === batch.newOffset;
-          const isLast = i === mapped.length - 1;
-          const s0 = Math.max(0, Math.min(totalSamples - 1, cur.seekSample));
 
-          let slice: Float32Array;
-          if (isLast) {
-            // Forward-anchored clean tail with fade-out and pure zero drain cushion
-            slice = buildCleanWordTail(
-              fullPcm,
-              s0,
-              cur.endSample,
-              batch.userPunct,
-              isFirstNew,
-            );
-          } else {
-            const s1 = Math.max(s0, Math.min(totalSamples, mapped[i + 1].seekSample));
-            if (s1 - s0 < 160) continue;
-            slice = fullPcm.slice(s0, s1);
-            if (isFirstNew) {
-              const fi = Math.min(FADE_IN_SAMPLES, Math.floor(slice.length / 3));
-              for (let k = 0; k < fi; k++) {
-                slice[k] *= Math.sin((k / fi) * Math.PI * 0.5);
-              }
+        if (batch.kind === 'symbol') {
+          // Speak the full symbol name (e.g. "question mark", "period") as one clean highlightable slot
+          const firstStart = hostTimings.length > 0 ? hostTimings[0].startSample : 0;
+          const lastEnd =
+            hostTimings.length > 0
+              ? hostTimings[hostTimings.length - 1].endSample
+              : totalSamples;
+          // Scan slightly back from firstStart for crisp consonant onset
+          let s0 = Math.max(0, firstStart - Math.round(SAMPLE_RATE * 0.01));
+          for (let s = firstStart; s >= 0; s -= SCAN_STEP) {
+            if (frameRms(fullPcm, s) >= SILENCE_RMS) {
+              s0 = Math.max(0, s - Math.round(SAMPLE_RATE * 0.008));
+            } else if (s < firstStart - 384) {
+              break;
             }
           }
-
+          const slice = buildCleanWordTail(fullPcm, s0, lastEnd, ',', true);
           if (slice.length >= 160) {
-            wordSlices.push({ wordIndex: cur.wordIndex, pcm: slice });
+            wordSlices.push({ wordIndex: batch.tokenIndex, pcm: slice });
+          }
+        } else {
+          const syntheticSentence = {
+            sentenceIndex: batch.sentenceIndex,
+            text: batch.synthText,
+            charStart: batch.sliceStartChar,
+            charEnd: batch.sliceStartChar + batch.synthText.length,
+            firstWordIndex: batch.ctxWords[0].wordIndex,
+            lastWordIndex: batch.ctxWords[batch.ctxWords.length - 1].wordIndex,
+            words: batch.ctxWords,
+          };
+          const mapped: MappedWordTiming[] = mapTimingsToWords(
+            syntheticSentence,
+            hostTimings,
+            totalSamples,
+          );
+          refineSeekOnsets(fullPcm, mapped);
+
+          for (let i = batch.newOffset; i < mapped.length; i++) {
+            const cur = mapped[i];
+            const isFirstNew = i === batch.newOffset;
+            const isLast = i === mapped.length - 1;
+            const s0 = Math.max(0, Math.min(totalSamples - 1, cur.seekSample));
+
+            let slice: Float32Array;
+            if (isLast) {
+              slice = buildCleanWordTail(
+                fullPcm,
+                s0,
+                cur.endSample,
+                batch.prosodyPunct,
+                isFirstNew,
+              );
+            } else {
+              const s1 = Math.max(s0, Math.min(totalSamples, mapped[i + 1].seekSample));
+              if (s1 - s0 < 160) continue;
+              slice = fullPcm.slice(s0, s1);
+              if (isFirstNew) {
+                const fi = Math.min(FADE_IN_SAMPLES, Math.floor(slice.length / 3));
+                for (let k = 0; k < fi; k++) {
+                  slice[k] *= Math.sin((k / fi) * Math.PI * 0.5);
+                }
+              }
+            }
+
+            if (slice.length >= 160) {
+              wordSlices.push({ wordIndex: cur.wordIndex, pcm: slice });
+            }
           }
         }
 
@@ -816,7 +890,6 @@ export class LiveTypeSpeaker {
       this.targetWordIndex = -1;
     }
 
-    // Account for the pure zero drain cushion at the end of the final slot
     const isLastSlot = pos.sentenceIndex >= this.nextSlot - 1;
     const slotLen = this.slotLengths[pos.sentenceIndex] ?? 0;
     if (isLastSlot && slotLen > 0 && pos.localSample >= slotLen - ZERO_DRAIN_PAD_SAMPLES) {
@@ -876,38 +949,40 @@ export class LiveTypeSpeaker {
   }
 }
 
-function findLastWhitespaceIndex(str: string): number {
-  for (let i = str.length - 1; i >= 0; i--) {
-    if (/\s/.test(str[i])) return i;
+function isBoundaryAt(text: string, absIndex: number): boolean {
+  const ch = text[absIndex];
+  if (!ch) return false;
+  if (/\s/.test(ch)) return true;
+  if (!isTriggerSymbolChar(ch)) return false;
+  if (isApostropheChar(ch) && isContractionApostrophe(text, absIndex, true)) return false;
+  return true;
+}
+
+function findLastTriggerIndex(text: string, prefixLen: number, inserted: string): number {
+  for (let i = inserted.length - 1; i >= 0; i--) {
+    if (isBoundaryAt(text, prefixLen + i)) return i;
   }
   return -1;
 }
 
-function findWordEndingBefore(
-  text: string,
-  words: readonly WordSegment[],
-  boundaryChar: number,
-): number {
-  for (let i = words.length - 1; i >= 0; i--) {
-    const w = words[i];
-    if (w.end > boundaryChar) continue;
-    const between = text.slice(w.end, boundaryChar);
-    if (/^[.!?,;:'’")\]”]*$/.test(between)) {
-      return i;
-    }
-    break;
+function findTokenEndingAt(
+  tokens: readonly LiveTypeSegment[],
+  endChar: number,
+): LiveTypeSegment | null {
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    if (tokens[i].end === endChar) return tokens[i];
+    if (tokens[i].end < endChar) break;
   }
-  return -1;
+  return null;
 }
 
-function findWordContainingOrEndingAt(
-  words: readonly WordSegment[],
+function findTokenCovering(
+  tokens: readonly LiveTypeSegment[],
   charPos: number,
-): number {
-  for (let i = words.length - 1; i >= 0; i--) {
-    const w = words[i];
-    if (w.index < charPos && w.end >= charPos) return i;
-    if (w.end < charPos) break;
+): LiveTypeSegment | null {
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    if (tokens[i].index < charPos && tokens[i].end >= charPos) return tokens[i];
+    if (tokens[i].end < charPos) break;
   }
-  return -1;
+  return null;
 }
