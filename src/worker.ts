@@ -43,8 +43,12 @@ function yieldMacrotask(): Promise<void> {
   });
 }
 
+interface WorkerSelfScope {
+  postMessage(message: unknown, transfer?: Transferable[]): void;
+}
+
 function post(msg: WorkerResponse, transfer: Transferable[] = []): void {
-  (self as unknown as DedicatedWorkerGlobalScope).postMessage(msg, transfer);
+  (self as unknown as WorkerSelfScope).postMessage(msg, transfer);
 }
 
 self.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
