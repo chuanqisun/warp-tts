@@ -1,0 +1,17 @@
+Velox TTS
+Web-optimized SIMD WebAssembly text-to-speech engine.
+
+This project reuses the Apache-2.0 licensed voice model weights and English
+grapheme-to-phoneme (G2P) lexicon/rules from Kanti Tiny (https://github.com/kantiai/kanti-tts),
+and does not use the Kanti name or logo.
+
+--- Original Upstream NOTICE ---
+
+Kanti Tiny
+Copyright 2026 Kanti AI (https://kantiai.com)
+
+The pronunciation dictionary in native/common/g2p_words_data.h is made from the CMU Pronouncing Dictionary,
+Copyright (C) 1993-2015 Carnegie Mellon University. Its licence is in CMUDICT-LICENSE and must travel with every copy.
+
+The voice was trained on speech made by Ming-3.0-tts-0.5B (MIT, Copyright (c) 2025 inclusionAI).
+Kokoro 82M (Apache-2.0) was used to time the training clips. No code or weights of either are included.
