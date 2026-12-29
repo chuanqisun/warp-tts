@@ -56,7 +56,7 @@ WAT_IMP(gemm_4x2) extern void wat_gemm_4x2(
 WAT_IMP(gemm_up_gelu_max) extern void wat_gemm_up_gelu_max(
     const void *w_panel, const void *xq, const float *sx, const int32_t *sumx,
     const float *sc, const float *bi, float *Y, float *out_max,
-    const float *gelu_tbl, const float *gelu_diff,
+    const float *gelu_pair,
     int out_pad, int J, int st, int ys, int w_bias);
 WAT_IMP(quant) extern void wat_quant(
     const float *X, const float *known_max, void *xq, float *sx, int32_t *sumx,
@@ -73,6 +73,10 @@ WAT_IMP(spectral_voiced) extern void wat_spectral_voiced(
 WAT_IMP(spectral_unvoiced) extern void wat_spectral_unvoiced(
     const float *aN, const float *s2, const float *s3,
     float *yr, float *yi, int nb);
+WAT_IMP(source_hop_voiced) extern int wat_source_hop_voiced(
+    int16_t *r_sh, int16_t *r_sn, const float *hop_tbl, const float *sin_tbl,
+    uint32_t *ph_rs, int s, int s1, int wi, int K,
+    float rK, float f0, float df, float u0, float du);
 #endif
 
 /* ---- One-time range decoder (unpacks kt_z -> kt_ram -> panel-packed pools) ---- */
@@ -402,14 +406,14 @@ static void lin_exec(const velox_lin *restrict l, const float *restrict X, const
 #ifdef VELOX_WAT_KERNELS
     if (use_rel) {
         if (fuse_gelu)
-            wat_gemm_up_gelu_max(l->w7_panel, g_xq8, g_sx, g_sumx, l->sc, l->bi, Y, out_max, g_gelu, g_gelu_d, opad, J, st, ys, l->w_bias);
+            wat_gemm_up_gelu_max(l->w7_panel, g_xq8, g_sx, g_sumx, l->sc, l->bi, Y, out_max, g_gelu_pair, opad, J, st, ys, l->w_bias);
         else
             wat_gemm_4x2(l->w7_panel, g_xq8, g_sx, g_sumx, l->sc, l->bi, Y, opad, J, st, ys, l->w_bias);
         return;
     }
     #ifndef VELOX_RELAXED
     if (fuse_gelu)
-        wat_gemm_up_gelu_max(l->w16_panel, g_xq16, g_sx, g_sumx, l->sc, l->bi, Y, out_max, g_gelu, g_gelu_d, opad, J, st, ys, 0);
+        wat_gemm_up_gelu_max(l->w16_panel, g_xq16, g_sx, g_sumx, l->sc, l->bi, Y, out_max, g_gelu_pair, opad, J, st, ys, 0);
     else
         wat_gemm_4x2(l->w16_panel, g_xq16, g_sx, g_sumx, l->sc, l->bi, Y, opad, J, st, ys, 0);
     return;
@@ -769,6 +773,13 @@ static void source_hop(int i0, int i1, int s0, int s1) {
     int s = s0;
     if (K_lo == K_hi) {
         if (K_lo != Q.K) { Q.K = K_lo; Q.rK = f_rsqrt((float)K_lo) * SRC; }
+#ifdef VELOX_WAT_KERNELS
+        uint32_t ph_rs[2] = { ph, rs };
+        int s_new = wat_source_hop_voiced(r_sh, r_sn, g_hop, g_sin, ph_rs, s, s1, wi, K_lo, Q.rK, f0, df, (float)u0, (float)(u1 - u0));
+        wi = (wi + (s_new - s)) % HOP;
+        s = s_new;
+        ph = ph_rs[0]; rs = ph_rs[1];
+#else
         const uint32_t Ku = (uint32_t)K_lo;
         const v128_t vK = wasm_i32x4_splat((int32_t)Ku);
         const v128_t vK1 = wasm_i32x4_splat((int32_t)(Ku + 1));
@@ -783,19 +794,19 @@ static void source_hop(int i0, int i1, int s0, int s1) {
         const v128_t vhalf = wasm_f32x4_splat(0.5f);
         const v128_t vmagic = wasm_f32x4_splat(12582912.0f);
         const v128_t vmoff  = wasm_i32x4_splat(0x4B400000);
+        const v128_t vzero  = wasm_i32x4_splat(0);
 
-        /* Fast 4-sample SIMD loop while wi+4 <= HOP and (s&4095)+4 <= 4096 */
+        /* Fast 4-sample SIMD loop while wi+4 <= HOP */
         while (s + 4 <= s1 && wi + 4 <= HOP) {
             v128_t vw = wasm_v128_load(g_hop + wi);
             wi += 4; if (wi == HOP) wi = 0;
             v128_t vf = wasm_f32x4_pmax(v40, wasm_f32x4_add(vf0, wasm_f32x4_mul(vdf, vw)));
             v128_t dph = wasm_i32x4_shl(wasm_i32x4_sub(wasm_f32x4_add(wasm_f32x4_mul(vf, vphc), vmagic), vmoff), 6);
-            uint32_t p0 = ph + (uint32_t)wasm_i32x4_extract_lane(dph, 0);
-            uint32_t p1 = p0 + (uint32_t)wasm_i32x4_extract_lane(dph, 1);
-            uint32_t p2 = p1 + (uint32_t)wasm_i32x4_extract_lane(dph, 2);
-            uint32_t p3 = p2 + (uint32_t)wasm_i32x4_extract_lane(dph, 3);
-            ph = p3;
-            v128_t vph = wasm_i32x4_make((int32_t)p0, (int32_t)p1, (int32_t)p2, (int32_t)p3);
+            /* SIMD prefix sum of dph: 2 shuffles + 3 adds instead of 4 extracts + 3 inserts */
+            v128_t psum = wasm_i32x4_add(dph, wasm_i32x4_shuffle(vzero, dph, 0, 4, 5, 6));
+            psum = wasm_i32x4_add(psum, wasm_i32x4_shuffle(vzero, psum, 0, 1, 4, 5));
+            v128_t vph = wasm_i32x4_add(wasm_i32x4_splat((int32_t)ph), psum);
+            ph = (uint32_t)wasm_i32x4_extract_lane(vph, 3);
             /* Q.ph is ALWAYS a multiple of 64 -> ((uint64_t)ph * K) >> 1 === (ph >> 1) * K (exact 32-bit!) */
             v128_t vh = wasm_u32x4_shr(vph, 1);
             v128_t vd = s32_4(vh);
@@ -806,16 +817,32 @@ static void source_hop(int i0, int i1, int s0, int s1) {
             v128_t gain = wasm_f32x4_mul(vrK, wasm_f32x4_add(vu0, wasm_f32x4_mul(vdu, vw)));
             v128_t outf = wasm_f32x4_mul(wasm_f32x4_mul(va, gain), vhalf);
             v128_t outi = wasm_i32x4_sub(wasm_f32x4_add(outf, vmagic), vmoff);
-            r_sh[(s + 0) & 4095] = (int16_t)wasm_i32x4_extract_lane(outi, 0);
-            r_sh[(s + 1) & 4095] = (int16_t)wasm_i32x4_extract_lane(outi, 1);
-            r_sh[(s + 2) & 4095] = (int16_t)wasm_i32x4_extract_lane(outi, 2);
-            r_sh[(s + 3) & 4095] = (int16_t)wasm_i32x4_extract_lane(outi, 3);
-            rs = rs * 1664525u + 1013904223u; r_sn[(s + 0) & 4095] = (int16_t)((int32_t)rs >> 16);
-            rs = rs * 1664525u + 1013904223u; r_sn[(s + 1) & 4095] = (int16_t)((int32_t)rs >> 16);
-            rs = rs * 1664525u + 1013904223u; r_sn[(s + 2) & 4095] = (int16_t)((int32_t)rs >> 16);
-            rs = rs * 1664525u + 1013904223u; r_sn[(s + 3) & 4095] = (int16_t)((int32_t)rs >> 16);
+            const int idx = s & 4095;
+            if (idx + 4 <= 4096) {
+                wasm_v128_store64_lane(r_sh + idx, wasm_i16x8_narrow_i32x4(outi, outi), 0);
+                uint32_t r0 = rs * 1664525u + 1013904223u;
+                uint32_t r1 = r0 * 1664525u + 1013904223u;
+                uint32_t r2 = r1 * 1664525u + 1013904223u;
+                uint32_t r3 = r2 * 1664525u + 1013904223u;
+                rs = r3;
+                uint64_t sn4 = ((uint64_t)(uint16_t)(r0 >> 16))
+                             | ((uint64_t)(uint16_t)(r1 >> 16) << 16)
+                             | ((uint64_t)(uint16_t)(r2 >> 16) << 32)
+                             | ((uint64_t)(uint16_t)(r3 >> 16) << 48);
+                memcpy(r_sn + idx, &sn4, 8);
+            } else {
+                r_sh[(s + 0) & 4095] = (int16_t)wasm_i32x4_extract_lane(outi, 0);
+                r_sh[(s + 1) & 4095] = (int16_t)wasm_i32x4_extract_lane(outi, 1);
+                r_sh[(s + 2) & 4095] = (int16_t)wasm_i32x4_extract_lane(outi, 2);
+                r_sh[(s + 3) & 4095] = (int16_t)wasm_i32x4_extract_lane(outi, 3);
+                rs = rs * 1664525u + 1013904223u; r_sn[(s + 0) & 4095] = (int16_t)((int32_t)rs >> 16);
+                rs = rs * 1664525u + 1013904223u; r_sn[(s + 1) & 4095] = (int16_t)((int32_t)rs >> 16);
+                rs = rs * 1664525u + 1013904223u; r_sn[(s + 2) & 4095] = (int16_t)((int32_t)rs >> 16);
+                rs = rs * 1664525u + 1013904223u; r_sn[(s + 3) & 4095] = (int16_t)((int32_t)rs >> 16);
+            }
             s += 4;
         }
+#endif
     }
     Q.ph = ph; Q.rs = rs;
     for (; s < s1; s++) {
@@ -863,11 +890,8 @@ static int check_any_voiced(const int16_t *r, int j) {
     return any != 0;
 }
 
-static void fill_simd(const int16_t *r, int j, float g, float *dst) {
+static void fill_win_simd(const int16_t *r, int j, float g, float *dst) {
     int t = j * HOP - WIN / 2;
-    memset(dst, 0, ((NFFT - WIN) / 2) * sizeof(float));
-    memset(dst + (NFFT + WIN) / 2, 0, ((NFFT - WIN) / 2) * sizeof(float));
-    dst += (NFFT - WIN) / 2;
     if (t >= 0 && t + WIN <= Q.n && (t & 4095) + WIN <= 4096) {
         const int16_t *src = r + (t & 4095);
         const v128_t vg = wasm_f32x4_splat(g);
@@ -889,6 +913,12 @@ static void fill_simd(const int16_t *r, int j, float g, float *dst) {
     }
 }
 
+static void fill_simd(const int16_t *r, int j, float g, float *dst) {
+    memset(dst, 0, ((NFFT - WIN) / 2) * sizeof(float));
+    memset(dst + (NFFT + WIN) / 2, 0, ((NFFT - WIN) / 2) * sizeof(float));
+    fill_win_simd(r, j, g, dst + (NFFT - WIN) / 2);
+}
+
 static inline void call_fftn(float *re, float *im) {
 #ifdef VELOX_WAT_KERNELS
     wat_fftn(re, im, g_rv, g_tw);
@@ -905,12 +935,46 @@ static inline void call_fft4(v128_t *re, v128_t *im) {
 #endif
 }
 
-static void split2_buf(const float *fr, const float *fi, float *Ar, float *Ai, float *Br, float *Bi) {
-    for (int k = 0; k < NB; k++) {
-        const int m = (NFFT - k) & (NFFT - 1);
-        const float zr = fr[k], zi = fi[k], cr = fr[m], ci = -fi[m];
-        if (Ar) { Ar[k] = 0.5f * (zr + cr); Br[k] = 0.5f * (zi - ci); }
-        Ai[k] = 0.5f * (zi + ci); Bi[k] = -0.5f * (zr - cr);
+static void split2_buf(const float *restrict fr, const float *restrict fi,
+                       float *restrict Ar, float *restrict Ai,
+                       float *restrict Br, float *restrict Bi) {
+    /* Bin k = 0 (m = 0) */
+    {
+        const float zr = fr[0], zi = fi[0];
+        if (Ar) { Ar[0] = zr; Br[0] = zi; }
+        Ai[0] = 0.0f; Bi[0] = 0.0f;
+    }
+    /* Bins k = 1..508 (4-wide SIMD, reversed mirror m = 1023..516) */
+    const v128_t half = wasm_f32x4_splat(0.5f), mhalf = wasm_f32x4_splat(-0.5f);
+    if (Ar) {
+        for (int k = 1; k + 4 <= NB; k += 4) {
+            const int m = NFFT - k - 3;
+            v128_t zr = wasm_v128_load(fr + k), zi = wasm_v128_load(fi + k);
+            v128_t vr = wasm_v128_load(fr + m), vi = wasm_v128_load(fi + m);
+            v128_t cr = wasm_i32x4_shuffle(vr, vr, 3, 2, 1, 0);
+            v128_t ci = wasm_f32x4_neg(wasm_i32x4_shuffle(vi, vi, 3, 2, 1, 0));
+            wasm_v128_store(Ar + k, wasm_f32x4_mul(half,  wasm_f32x4_add(zr, cr)));
+            wasm_v128_store(Br + k, wasm_f32x4_mul(half,  wasm_f32x4_sub(zi, ci)));
+            wasm_v128_store(Ai + k, wasm_f32x4_mul(half,  wasm_f32x4_add(zi, ci)));
+            wasm_v128_store(Bi + k, wasm_f32x4_mul(mhalf, wasm_f32x4_sub(zr, cr)));
+        }
+    } else {
+        for (int k = 1; k + 4 <= NB; k += 4) {
+            const int m = NFFT - k - 3;
+            v128_t zr = wasm_v128_load(fr + k), zi = wasm_v128_load(fi + k);
+            v128_t vr = wasm_v128_load(fr + m), vi = wasm_v128_load(fi + m);
+            v128_t cr = wasm_i32x4_shuffle(vr, vr, 3, 2, 1, 0);
+            v128_t ci = wasm_f32x4_neg(wasm_i32x4_shuffle(vi, vi, 3, 2, 1, 0));
+            wasm_v128_store(Ai + k, wasm_f32x4_mul(half,  wasm_f32x4_add(zi, ci)));
+            wasm_v128_store(Bi + k, wasm_f32x4_mul(mhalf, wasm_f32x4_sub(zr, cr)));
+        }
+    }
+    /* Tail bin k = 512 (NB - 1) */
+    {
+        const int k = NB - 1;
+        const float zr = fr[k], zi = fi[k];
+        if (Ar) { Ar[k] = zr; Br[k] = zi; }
+        Ai[k] = 0.0f; Bi[k] = 0.0f;
     }
 }
 
@@ -1024,38 +1088,61 @@ static void synth_tile(int j0, const float *C, int n, int is_last) {
     }
 
     if (nvp > 0) {
-        static float tmpH[KW][NB_PAD] __attribute__((aligned(16)));
-        static float tmpP[KW][NPH_PAD] __attribute__((aligned(16)));
-        lin_exec(&vl_BH, xv, NULL, nvframes, KT_NC, tmpH[0], NB_PAD, 0, NULL);
-        lin_exec(&vl_BP, xv + KT_RH + KT_RN, NULL, nvframes, KT_NC, tmpP[0], NPH_PAD, 0, NULL);
-        for (int r = 0; r < nvframes; r++) {
-            for (int b = 0; b < NB; b += 4)
-                wasm_v128_store(tmpH[r] + b, wasm_f32x4_pmax(vm12, wasm_f32x4_pmin(v6, wasm_f32x4_add(wasm_v128_load(tmpH[r] + b), wasm_v128_load(g_meanH + b)))));
-        }
-        for (int pi = 0; pi < nvp; pi++) {
-            const int p = vpairs[pi], r0 = 2 * p, two = (r0 + 1 < n);
-            memcpy(g_aH[r0], tmpH[vmap[r0]], NB * sizeof(float));
-            memcpy(g_rp[r0], tmpP[vmap[r0]], KT_NPH * sizeof(float));
-            if (two) {
-                memcpy(g_aH[r0 + 1], tmpH[vmap[r0 + 1]], NB * sizeof(float));
-                memcpy(g_rp[r0 + 1], tmpP[vmap[r0 + 1]], KT_NPH * sizeof(float));
-            } else {
-                memset(g_aH[r0 + 1], 0, NB * sizeof(float));
+        if (nvp == 4 && nvframes == 8) {
+            /* Fast path (majority of tiles): write BH & BP directly into g_aH & g_rp with zero copies! */
+            lin_exec(&vl_BH, x, NULL, 8, KT_NC, g_aH[0], NB_PAD, 0, NULL);
+            lin_exec(&vl_BP, x + KT_RH + KT_RN, NULL, 8, KT_NC, g_rp[0], NPH_PAD, 0, NULL);
+            for (int r = 0; r < 8; r++) {
+                for (int b = 0; b < NB; b += 4)
+                    wasm_v128_store(g_aH[r] + b, wasm_f32x4_pmax(vm12, wasm_f32x4_pmin(v6, wasm_f32x4_add(wasm_v128_load(g_aH[r] + b), wasm_v128_load(g_meanH + b)))));
+            }
+        } else {
+            static float tmpH[KW][NB_PAD] __attribute__((aligned(16)));
+            static float tmpP[KW][NPH_PAD] __attribute__((aligned(16)));
+            lin_exec(&vl_BH, xv, NULL, nvframes, KT_NC, tmpH[0], NB_PAD, 0, NULL);
+            lin_exec(&vl_BP, xv + KT_RH + KT_RN, NULL, nvframes, KT_NC, tmpP[0], NPH_PAD, 0, NULL);
+            for (int r = 0; r < nvframes; r++) {
+                for (int b = 0; b < NB; b += 4)
+                    wasm_v128_store(tmpH[r] + b, wasm_f32x4_pmax(vm12, wasm_f32x4_pmin(v6, wasm_f32x4_add(wasm_v128_load(tmpH[r] + b), wasm_v128_load(g_meanH + b)))));
+            }
+            for (int pi = 0; pi < nvp; pi++) {
+                const int p = vpairs[pi], r0 = 2 * p, two = (r0 + 1 < n);
+                memcpy(g_aH[r0], tmpH[vmap[r0]], NB * sizeof(float));
+                memcpy(g_rp[r0], tmpP[vmap[r0]], KT_NPH * sizeof(float));
+                if (two) {
+                    memcpy(g_aH[r0 + 1], tmpH[vmap[r0 + 1]], NB * sizeof(float));
+                    memcpy(g_rp[r0 + 1], tmpP[vmap[r0 + 1]], KT_NPH * sizeof(float));
+                } else {
+                    memset(g_aH[r0 + 1], 0, NB * sizeof(float));
+                }
             }
         }
 
         /* 5. Min-phase Hilbert FFTs: use 4-wide SOA fft4 when nvp == 4, else single fftn_simd */
         if (nvp == 4) {
-            /* Pack 4 pairs into g_f4r, g_f4i (remember join2 passes (g_fi, g_fr) to fft!) */
-            for (int k = 0; k < NFFT; k++) {
-                const int m = k < NB ? k : NFFT - k;
-                g_f4r[k] = wasm_f32x4_make(g_aH[0][m], g_aH[2][m], g_aH[4][m], g_aH[6][m]);
-                g_f4i[k] = wasm_f32x4_make(g_aH[1][m], g_aH[3][m], g_aH[5][m], g_aH[7][m]);
+            /* Pack 4 symmetric pairs into g_f4r, g_f4i using 4x4 SIMD transpose (half the loads!) */
+            g_f4r[0] = wasm_f32x4_make(g_aH[0][0], g_aH[2][0], g_aH[4][0], g_aH[6][0]);
+            g_f4i[0] = wasm_f32x4_make(g_aH[1][0], g_aH[3][0], g_aH[5][0], g_aH[7][0]);
+            for (int k = 1; k + 4 <= NB; k += 4) {
+                v128_t c0, c1, c2, c3;
+                transpose4x4_f32(wasm_v128_load(g_aH[0] + k), wasm_v128_load(g_aH[2] + k),
+                                 wasm_v128_load(g_aH[4] + k), wasm_v128_load(g_aH[6] + k), &c0, &c1, &c2, &c3);
+                g_f4r[k]     = g_f4r[NFFT - k]     = c0;
+                g_f4r[k + 1] = g_f4r[NFFT - k - 1] = c1;
+                g_f4r[k + 2] = g_f4r[NFFT - k - 2] = c2;
+                g_f4r[k + 3] = g_f4r[NFFT - k - 3] = c3;
+                transpose4x4_f32(wasm_v128_load(g_aH[1] + k), wasm_v128_load(g_aH[3] + k),
+                                 wasm_v128_load(g_aH[5] + k), wasm_v128_load(g_aH[7] + k), &c0, &c1, &c2, &c3);
+                g_f4i[k]     = g_f4i[NFFT - k]     = c0;
+                g_f4i[k + 1] = g_f4i[NFFT - k - 1] = c1;
+                g_f4i[k + 2] = g_f4i[NFFT - k - 2] = c2;
+                g_f4i[k + 3] = g_f4i[NFFT - k - 3] = c3;
             }
+            g_f4r[512] = wasm_f32x4_make(g_aH[0][512], g_aH[2][512], g_aH[4][512], g_aH[6][512]);
+            g_f4i[512] = wasm_f32x4_make(g_aH[1][512], g_aH[3][512], g_aH[5][512], g_aH[7][512]);
             call_fft4(g_f4i, g_f4r); /* inverse: swapped args */
             const v128_t w1 = wasm_f32x4_splat(1.0f / NFFT);
             const v128_t w2 = wasm_f32x4_splat(2.0f / NFFT);
-            const v128_t z0 = wasm_f32x4_splat(0.0f);
             g_f4r[0] = wasm_f32x4_mul(g_f4r[0], w1); g_f4i[0] = wasm_f32x4_mul(g_f4i[0], w1);
             for (int i = 1; i < NFFT / 2; i++) {
                 g_f4r[i] = wasm_f32x4_mul(g_f4r[i], w2);
@@ -1063,19 +1150,29 @@ static void synth_tile(int j0, const float *C, int n, int is_last) {
             }
             g_f4r[NFFT / 2] = wasm_f32x4_mul(g_f4r[NFFT / 2], w1);
             g_f4i[NFFT / 2] = wasm_f32x4_mul(g_f4i[NFFT / 2], w1);
-            for (int i = NFFT / 2 + 1; i < NFFT; i++) { g_f4r[i] = z0; g_f4i[i] = z0; }
+            memset(g_f4r + NFFT / 2 + 1, 0, (NFFT / 2 - 1) * sizeof(v128_t));
+            memset(g_f4i + NFFT / 2 + 1, 0, (NFFT / 2 - 1) * sizeof(v128_t));
             call_fft4(g_f4r, g_f4i);
             const v128_t half = wasm_f32x4_splat(0.5f), mhalf = wasm_f32x4_splat(-0.5f);
-            for (int k = 0; k < NB; k++) {
-                const int m = (NFFT - k) & (NFFT - 1);
-                /* split2(NULL, ph0, NULL, ph1): Ai = 0.5*(zi - fi[m]), Bi = -0.5*(zr - fr[m]) */
-                v128_t ai = wasm_f32x4_mul(half,  wasm_f32x4_sub(g_f4i[k], g_f4i[m]));
-                v128_t bi = wasm_f32x4_mul(mhalf, wasm_f32x4_sub(g_f4r[k], g_f4r[m]));
-                g_ph[0][k] = wasm_f32x4_extract_lane(ai, 0); g_ph[1][k] = wasm_f32x4_extract_lane(bi, 0);
-                g_ph[2][k] = wasm_f32x4_extract_lane(ai, 1); g_ph[3][k] = wasm_f32x4_extract_lane(bi, 1);
-                g_ph[4][k] = wasm_f32x4_extract_lane(ai, 2); g_ph[5][k] = wasm_f32x4_extract_lane(bi, 2);
-                g_ph[6][k] = wasm_f32x4_extract_lane(ai, 3); g_ph[7][k] = wasm_f32x4_extract_lane(bi, 3);
+            for (int r = 0; r < 8; r++) g_ph[r][0] = 0.0f;
+            for (int k = 1; k + 4 <= NB; k += 4) {
+                v128_t a0 = wasm_f32x4_mul(half,  wasm_f32x4_sub(g_f4i[k],     g_f4i[NFFT - k]));
+                v128_t a1 = wasm_f32x4_mul(half,  wasm_f32x4_sub(g_f4i[k + 1], g_f4i[NFFT - k - 1]));
+                v128_t a2 = wasm_f32x4_mul(half,  wasm_f32x4_sub(g_f4i[k + 2], g_f4i[NFFT - k - 2]));
+                v128_t a3 = wasm_f32x4_mul(half,  wasm_f32x4_sub(g_f4i[k + 3], g_f4i[NFFT - k - 3]));
+                v128_t b0 = wasm_f32x4_mul(mhalf, wasm_f32x4_sub(g_f4r[k],     g_f4r[NFFT - k]));
+                v128_t b1 = wasm_f32x4_mul(mhalf, wasm_f32x4_sub(g_f4r[k + 1], g_f4r[NFFT - k - 1]));
+                v128_t b2 = wasm_f32x4_mul(mhalf, wasm_f32x4_sub(g_f4r[k + 2], g_f4r[NFFT - k - 2]));
+                v128_t b3 = wasm_f32x4_mul(mhalf, wasm_f32x4_sub(g_f4r[k + 3], g_f4r[NFFT - k - 3]));
+                v128_t c0, c1, c2, c3;
+                transpose4x4_f32(a0, a1, a2, a3, &c0, &c1, &c2, &c3);
+                wasm_v128_store(g_ph[0] + k, c0); wasm_v128_store(g_ph[2] + k, c1);
+                wasm_v128_store(g_ph[4] + k, c2); wasm_v128_store(g_ph[6] + k, c3);
+                transpose4x4_f32(b0, b1, b2, b3, &c0, &c1, &c2, &c3);
+                wasm_v128_store(g_ph[1] + k, c0); wasm_v128_store(g_ph[3] + k, c1);
+                wasm_v128_store(g_ph[5] + k, c2); wasm_v128_store(g_ph[7] + k, c3);
             }
+            for (int r = 0; r < 8; r++) g_ph[r][512] = 0.0f;
         } else {
             for (int pi = 0; pi < nvp; pi++) {
                 const int p = vpairs[pi], r0 = 2 * p;
@@ -1089,12 +1186,17 @@ static void synth_tile(int j0, const float *C, int n, int is_last) {
                 split2_buf(g_fr, g_fi, NULL, g_ph[r0], NULL, g_ph[r0 + 1]);
             }
         }
-        /* Apply phase affine + learned residual below 4 kHz */
+        /* Apply phase affine + learned residual below 4 kHz (SIMD vectorized!) */
         for (int pi = 0; pi < nvp; pi++) {
             const int p = vpairs[pi], r0 = 2 * p, nr = (r0 + 1 < n) ? 2 : 1;
             for (int r = r0; r < r0 + nr; r++) {
-                for (int b = 0; b < KT_NPH; b++) g_ph[r][b] = g_ph[r][b] * g_pha[b] + g_phb[b] + g_rp[r][b];
-                for (int b = KT_NPH; b < NB; b++) g_ph[r][b] = g_ph[r][b] * g_pha[b] + g_phb[b];
+                int b = 0;
+                for (; b + 4 <= KT_NPH; b += 4)
+                    wasm_v128_store(g_ph[r] + b, wasm_f32x4_add(wasm_f32x4_add(wasm_f32x4_mul(wasm_v128_load(g_ph[r] + b), wasm_v128_load(g_pha + b)), wasm_v128_load(g_phb + b)), wasm_v128_load(g_rp[r] + b)));
+                for (; b < KT_NPH; b++) g_ph[r][b] = g_ph[r][b] * g_pha[b] + g_phb[b] + g_rp[r][b];
+                for (; b < ((KT_NPH + 3) & ~3); b++) g_ph[r][b] = g_ph[r][b] * g_pha[b] + g_phb[b];
+                for (; b < NB; b += 4)
+                    wasm_v128_store(g_ph[r] + b, wasm_f32x4_add(wasm_f32x4_mul(wasm_v128_load(g_ph[r] + b), wasm_v128_load(g_pha + b)), wasm_v128_load(g_phb + b)));
             }
         }
     }
@@ -1104,59 +1206,127 @@ static void synth_tile(int j0, const float *C, int n, int is_last) {
     static float tmp_fr[4][NFFT] __attribute__((aligned(16)));
     static float tmp_fi[4][NFFT] __attribute__((aligned(16)));
     for (; r + 4 <= n; r += 4) {
-        for (int l = 0; l < 4; l++) {
-            if (vflag[r + l]) fill_simd(r_sh, j0 + r + l, 2.0f / (SRC * 256.0f), tmp_fr[l]);
-            else memset(tmp_fr[l], 0, NFFT * sizeof(float));
-            fill_simd(r_sn, j0 + r + l, 1.0f / (32768.0f * 256.0f), tmp_fi[l]);
-        }
-        for (int i = 0; i < NFFT; i += 4) {
-            transpose4x4_f32(wasm_v128_load(tmp_fr[0] + i), wasm_v128_load(tmp_fr[1] + i),
-                             wasm_v128_load(tmp_fr[2] + i), wasm_v128_load(tmp_fr[3] + i),
-                             &g_f4r[i], &g_f4r[i + 1], &g_f4r[i + 2], &g_f4r[i + 3]);
+        const int pad = (NFFT - WIN) / 2;
+        const int any_v4 = vflag[r] | vflag[r + 1] | vflag[r + 2] | vflag[r + 3];
+        memset(g_f4i, 0, pad * sizeof(v128_t));
+        memset(g_f4i + pad + WIN, 0, pad * sizeof(v128_t));
+        for (int l = 0; l < 4; l++)
+            fill_win_simd(r_sn, j0 + r + l, 1.0f / (32768.0f * 256.0f), tmp_fi[l]);
+        for (int i = 0; i < WIN; i += 4) {
             transpose4x4_f32(wasm_v128_load(tmp_fi[0] + i), wasm_v128_load(tmp_fi[1] + i),
                              wasm_v128_load(tmp_fi[2] + i), wasm_v128_load(tmp_fi[3] + i),
-                             &g_f4i[i], &g_f4i[i + 1], &g_f4i[i + 2], &g_f4i[i + 3]);
+                             &g_f4i[pad + i], &g_f4i[pad + i + 1], &g_f4i[pad + i + 2], &g_f4i[pad + i + 3]);
+        }
+        if (any_v4) {
+            memset(g_f4r, 0, pad * sizeof(v128_t));
+            memset(g_f4r + pad + WIN, 0, pad * sizeof(v128_t));
+            for (int l = 0; l < 4; l++) {
+                if (vflag[r + l]) fill_win_simd(r_sh, j0 + r + l, 2.0f / (SRC * 256.0f), tmp_fr[l]);
+                else memset(tmp_fr[l], 0, WIN * sizeof(float));
+            }
+            for (int i = 0; i < WIN; i += 4) {
+                transpose4x4_f32(wasm_v128_load(tmp_fr[0] + i), wasm_v128_load(tmp_fr[1] + i),
+                                 wasm_v128_load(tmp_fr[2] + i), wasm_v128_load(tmp_fr[3] + i),
+                                 &g_f4r[pad + i], &g_f4r[pad + i + 1], &g_f4r[pad + i + 2], &g_f4r[pad + i + 3]);
+            }
+        } else {
+            memset(g_f4r, 0, NFFT * sizeof(v128_t));
         }
         call_fft4(g_f4r, g_f4i);
-        /* Unpack 4 spectra using 4x4 SIMD transpose */
-        for (int i = 0; i < NFFT; i += 4) {
-            v128_t c0, c1, c2, c3;
-            transpose4x4_f32(g_f4r[i], g_f4r[i + 1], g_f4r[i + 2], g_f4r[i + 3], &c0, &c1, &c2, &c3);
-            wasm_v128_store(tmp_fr[0] + i, c0); wasm_v128_store(tmp_fr[1] + i, c1);
-            wasm_v128_store(tmp_fr[2] + i, c2); wasm_v128_store(tmp_fr[3] + i, c3);
-            transpose4x4_f32(g_f4i[i], g_f4i[i + 1], g_f4i[i + 2], g_f4i[i + 3], &c0, &c1, &c2, &c3);
-            wasm_v128_store(tmp_fi[0] + i, c0); wasm_v128_store(tmp_fi[1] + i, c1);
-            wasm_v128_store(tmp_fi[2] + i, c2); wasm_v128_store(tmp_fi[3] + i, c3);
-        }
-        for (int l = 0; l < 4; l++) {
-            const int fr_idx = r + l;
-            split2_buf(tmp_fr[l], tmp_fi[l], g_S[0], g_S[1], g_S[2], g_S[3]);
-            float *yr = g_Y[2 * fr_idx], *yi = g_Y[2 * fr_idx + 1];
-#ifdef VELOX_WAT_KERNELS
-            if (!vflag[fr_idx]) wat_spectral_unvoiced(g_aN[fr_idx], g_S[2], g_S[3], yr, yi, NB);
-            else wat_spectral_voiced(g_aN[fr_idx], g_aH[fr_idx], g_ph[fr_idx], g_S[0], g_S[1], g_S[2], g_S[3], yr, yi, g_sin, NB);
-#else
-            if (!vflag[fr_idx]) {
-                for (int b = 0; b < NB; b += 4) {
-                    v128_t mn = f_exp4(wasm_v128_load(g_aN[fr_idx] + b));
-                    wasm_v128_store(yr + b, wasm_f32x4_mul(mn, wasm_v128_load(g_S[2] + b)));
-                    wasm_v128_store(yi + b, wasm_f32x4_mul(mn, wasm_v128_load(g_S[3] + b)));
+        /* Vectorized SOA split2 + 4x4 transpose directly into per-frame S[0..3] (only NB=513 bins!) */
+        {
+            static float S4[4][4][NB_PAD] __attribute__((aligned(16)));
+            const v128_t half = wasm_f32x4_splat(0.5f), mhalf = wasm_f32x4_splat(-0.5f);
+            for (int l = 0; l < 4; l++) {
+                S4[l][0][0] = ((const float *)&g_f4r[0])[l];
+                S4[l][1][0] = 0.0f;
+                S4[l][2][0] = ((const float *)&g_f4i[0])[l];
+                S4[l][3][0] = 0.0f;
+                S4[l][0][512] = ((const float *)&g_f4r[512])[l];
+                S4[l][1][512] = 0.0f;
+                S4[l][2][512] = ((const float *)&g_f4i[512])[l];
+                S4[l][3][512] = 0.0f;
+            }
+            if (any_v4) {
+                for (int k = 1; k + 4 <= NB; k += 4) {
+                    v128_t s0_0 = wasm_f32x4_mul(half,  wasm_f32x4_add(g_f4r[k],     g_f4r[NFFT - k]));
+                    v128_t s0_1 = wasm_f32x4_mul(half,  wasm_f32x4_add(g_f4r[k + 1], g_f4r[NFFT - k - 1]));
+                    v128_t s0_2 = wasm_f32x4_mul(half,  wasm_f32x4_add(g_f4r[k + 2], g_f4r[NFFT - k - 2]));
+                    v128_t s0_3 = wasm_f32x4_mul(half,  wasm_f32x4_add(g_f4r[k + 3], g_f4r[NFFT - k - 3]));
+                    v128_t s1_0 = wasm_f32x4_mul(half,  wasm_f32x4_sub(g_f4i[k],     g_f4i[NFFT - k]));
+                    v128_t s1_1 = wasm_f32x4_mul(half,  wasm_f32x4_sub(g_f4i[k + 1], g_f4i[NFFT - k - 1]));
+                    v128_t s1_2 = wasm_f32x4_mul(half,  wasm_f32x4_sub(g_f4i[k + 2], g_f4i[NFFT - k - 2]));
+                    v128_t s1_3 = wasm_f32x4_mul(half,  wasm_f32x4_sub(g_f4i[k + 3], g_f4i[NFFT - k - 3]));
+                    v128_t s2_0 = wasm_f32x4_mul(half,  wasm_f32x4_add(g_f4i[k],     g_f4i[NFFT - k]));
+                    v128_t s2_1 = wasm_f32x4_mul(half,  wasm_f32x4_add(g_f4i[k + 1], g_f4i[NFFT - k - 1]));
+                    v128_t s2_2 = wasm_f32x4_mul(half,  wasm_f32x4_add(g_f4i[k + 2], g_f4i[NFFT - k - 2]));
+                    v128_t s2_3 = wasm_f32x4_mul(half,  wasm_f32x4_add(g_f4i[k + 3], g_f4i[NFFT - k - 3]));
+                    v128_t s3_0 = wasm_f32x4_mul(mhalf, wasm_f32x4_sub(g_f4r[k],     g_f4r[NFFT - k]));
+                    v128_t s3_1 = wasm_f32x4_mul(mhalf, wasm_f32x4_sub(g_f4r[k + 1], g_f4r[NFFT - k - 1]));
+                    v128_t s3_2 = wasm_f32x4_mul(mhalf, wasm_f32x4_sub(g_f4r[k + 2], g_f4r[NFFT - k - 2]));
+                    v128_t s3_3 = wasm_f32x4_mul(mhalf, wasm_f32x4_sub(g_f4r[k + 3], g_f4r[NFFT - k - 3]));
+                    v128_t c0, c1, c2, c3;
+                    transpose4x4_f32(s0_0, s0_1, s0_2, s0_3, &c0, &c1, &c2, &c3);
+                    wasm_v128_store(S4[0][0] + k, c0); wasm_v128_store(S4[1][0] + k, c1);
+                    wasm_v128_store(S4[2][0] + k, c2); wasm_v128_store(S4[3][0] + k, c3);
+                    transpose4x4_f32(s1_0, s1_1, s1_2, s1_3, &c0, &c1, &c2, &c3);
+                    wasm_v128_store(S4[0][1] + k, c0); wasm_v128_store(S4[1][1] + k, c1);
+                    wasm_v128_store(S4[2][1] + k, c2); wasm_v128_store(S4[3][1] + k, c3);
+                    transpose4x4_f32(s2_0, s2_1, s2_2, s2_3, &c0, &c1, &c2, &c3);
+                    wasm_v128_store(S4[0][2] + k, c0); wasm_v128_store(S4[1][2] + k, c1);
+                    wasm_v128_store(S4[2][2] + k, c2); wasm_v128_store(S4[3][2] + k, c3);
+                    transpose4x4_f32(s3_0, s3_1, s3_2, s3_3, &c0, &c1, &c2, &c3);
+                    wasm_v128_store(S4[0][3] + k, c0); wasm_v128_store(S4[1][3] + k, c1);
+                    wasm_v128_store(S4[2][3] + k, c2); wasm_v128_store(S4[3][3] + k, c3);
                 }
             } else {
-                for (int b = 0; b < NB; b += 4) {
-                    v128_t mn = f_exp4(wasm_v128_load(g_aN[fr_idx] + b));
-                    v128_t mh = f_exp4(wasm_v128_load(g_aH[fr_idx] + b));
-                    v128_t vs, vc;
-                    f_sincos4_exact(wasm_v128_load(g_ph[fr_idx] + b), &vs, &vc);
-                    vs = wasm_f32x4_mul(vs, mh); vc = wasm_f32x4_mul(vc, mh);
-                    v128_t s0 = wasm_v128_load(g_S[0] + b), s1 = wasm_v128_load(g_S[1] + b);
-                    v128_t re = wasm_f32x4_add(wasm_f32x4_mul(mn, wasm_v128_load(g_S[2] + b)), wasm_f32x4_sub(wasm_f32x4_mul(vc, s0), wasm_f32x4_mul(vs, s1)));
-                    v128_t im = wasm_f32x4_add(wasm_f32x4_mul(mn, wasm_v128_load(g_S[3] + b)), wasm_f32x4_add(wasm_f32x4_mul(vc, s1), wasm_f32x4_mul(vs, s0)));
-                    wasm_v128_store(yr + b, re);
-                    wasm_v128_store(yi + b, im);
+                for (int k = 1; k + 4 <= NB; k += 4) {
+                    v128_t s2_0 = wasm_f32x4_mul(half,  wasm_f32x4_add(g_f4i[k],     g_f4i[NFFT - k]));
+                    v128_t s2_1 = wasm_f32x4_mul(half,  wasm_f32x4_add(g_f4i[k + 1], g_f4i[NFFT - k - 1]));
+                    v128_t s2_2 = wasm_f32x4_mul(half,  wasm_f32x4_add(g_f4i[k + 2], g_f4i[NFFT - k - 2]));
+                    v128_t s2_3 = wasm_f32x4_mul(half,  wasm_f32x4_add(g_f4i[k + 3], g_f4i[NFFT - k - 3]));
+                    v128_t s3_0 = wasm_f32x4_mul(mhalf, wasm_f32x4_sub(g_f4r[k],     g_f4r[NFFT - k]));
+                    v128_t s3_1 = wasm_f32x4_mul(mhalf, wasm_f32x4_sub(g_f4r[k + 1], g_f4r[NFFT - k - 1]));
+                    v128_t s3_2 = wasm_f32x4_mul(mhalf, wasm_f32x4_sub(g_f4r[k + 2], g_f4r[NFFT - k - 2]));
+                    v128_t s3_3 = wasm_f32x4_mul(mhalf, wasm_f32x4_sub(g_f4r[k + 3], g_f4r[NFFT - k - 3]));
+                    v128_t c0, c1, c2, c3;
+                    transpose4x4_f32(s2_0, s2_1, s2_2, s2_3, &c0, &c1, &c2, &c3);
+                    wasm_v128_store(S4[0][2] + k, c0); wasm_v128_store(S4[1][2] + k, c1);
+                    wasm_v128_store(S4[2][2] + k, c2); wasm_v128_store(S4[3][2] + k, c3);
+                    transpose4x4_f32(s3_0, s3_1, s3_2, s3_3, &c0, &c1, &c2, &c3);
+                    wasm_v128_store(S4[0][3] + k, c0); wasm_v128_store(S4[1][3] + k, c1);
+                    wasm_v128_store(S4[2][3] + k, c2); wasm_v128_store(S4[3][3] + k, c3);
                 }
             }
+            for (int l = 0; l < 4; l++) {
+                const int fr_idx = r + l;
+                float *yr = g_Y[2 * fr_idx], *yi = g_Y[2 * fr_idx + 1];
+#ifdef VELOX_WAT_KERNELS
+                if (!vflag[fr_idx]) wat_spectral_unvoiced(g_aN[fr_idx], S4[l][2], S4[l][3], yr, yi, NB);
+                else wat_spectral_voiced(g_aN[fr_idx], g_aH[fr_idx], g_ph[fr_idx], S4[l][0], S4[l][1], S4[l][2], S4[l][3], yr, yi, g_sin, NB);
+#else
+                if (!vflag[fr_idx]) {
+                    for (int b = 0; b < NB; b += 4) {
+                        v128_t mn = f_exp4(wasm_v128_load(g_aN[fr_idx] + b));
+                        wasm_v128_store(yr + b, wasm_f32x4_mul(mn, wasm_v128_load(S4[l][2] + b)));
+                        wasm_v128_store(yi + b, wasm_f32x4_mul(mn, wasm_v128_load(S4[l][3] + b)));
+                    }
+                } else {
+                    for (int b = 0; b < NB; b += 4) {
+                        v128_t mn = f_exp4(wasm_v128_load(g_aN[fr_idx] + b));
+                        v128_t mh = f_exp4(wasm_v128_load(g_aH[fr_idx] + b));
+                        v128_t vs, vc;
+                        f_sincos4_exact(wasm_v128_load(g_ph[fr_idx] + b), &vs, &vc);
+                        vs = wasm_f32x4_mul(vs, mh); vc = wasm_f32x4_mul(vc, mh);
+                        v128_t s0 = wasm_v128_load(S4[l][0] + b), s1 = wasm_v128_load(S4[l][1] + b);
+                        v128_t re = wasm_f32x4_add(wasm_f32x4_mul(mn, wasm_v128_load(S4[l][2] + b)), wasm_f32x4_sub(wasm_f32x4_mul(vc, s0), wasm_f32x4_mul(vs, s1)));
+                        v128_t im = wasm_f32x4_add(wasm_f32x4_mul(mn, wasm_v128_load(S4[l][3] + b)), wasm_f32x4_add(wasm_f32x4_mul(vc, s1), wasm_f32x4_mul(vs, s0)));
+                        wasm_v128_store(yr + b, re);
+                        wasm_v128_store(yi + b, im);
+                    }
+                }
 #endif
+            }
         }
     }
     for (; r < n; r++) {
@@ -1196,21 +1366,31 @@ static void synth_tile(int j0, const float *C, int n, int is_last) {
     /* 7. Synthesis IFFTs + OLA + emit (4-wide SOA fft4 when npairs == 4!) */
     const v128_t vinvN = wasm_f32x4_splat(1.0f / NFFT);
     if (n == 8) {
-        for (int k = 0; k < NFFT; k++) {
-            const int m = k < NB ? k : NFFT - k;
-            if (m && m < NB - 1) {
-                if (k < NB) {
-                    g_f4r[k] = wasm_f32x4_make(g_Y[0][m] - g_Y[3][m], g_Y[4][m] - g_Y[7][m], g_Y[8][m] - g_Y[11][m], g_Y[12][m] - g_Y[15][m]);
-                    g_f4i[k] = wasm_f32x4_make(g_Y[1][m] + g_Y[2][m], g_Y[5][m] + g_Y[6][m], g_Y[9][m] + g_Y[10][m], g_Y[13][m] + g_Y[14][m]);
-                } else {
-                    g_f4r[k] = wasm_f32x4_make(g_Y[0][m] + g_Y[3][m], g_Y[4][m] + g_Y[7][m], g_Y[8][m] + g_Y[11][m], g_Y[12][m] + g_Y[15][m]);
-                    g_f4i[k] = wasm_f32x4_make(g_Y[2][m] - g_Y[1][m], g_Y[6][m] - g_Y[5][m], g_Y[10][m] - g_Y[9][m], g_Y[14][m] - g_Y[13][m]);
-                }
-            } else {
-                g_f4r[k] = wasm_f32x4_make(g_Y[0][m], g_Y[4][m], g_Y[8][m], g_Y[12][m]);
-                g_f4i[k] = wasm_f32x4_make(g_Y[2][m], g_Y[6][m], g_Y[10][m], g_Y[14][m]);
-            }
+        /* Branchless SIMD 4x4-transposed conjugate packing of 4 complex pairs! */
+        g_f4r[0] = wasm_f32x4_make(g_Y[0][0], g_Y[4][0], g_Y[8][0], g_Y[12][0]);
+        g_f4i[0] = wasm_f32x4_make(g_Y[2][0], g_Y[6][0], g_Y[10][0], g_Y[14][0]);
+        for (int k = 1; k + 4 <= NB; k += 4) {
+            v128_t ar0, ar1, ar2, ar3, ai0, ai1, ai2, ai3;
+            v128_t br0, br1, br2, br3, bi0, bi1, bi2, bi3;
+            transpose4x4_f32(wasm_v128_load(g_Y[0] + k), wasm_v128_load(g_Y[4] + k),
+                             wasm_v128_load(g_Y[8] + k), wasm_v128_load(g_Y[12] + k), &ar0, &ar1, &ar2, &ar3);
+            transpose4x4_f32(wasm_v128_load(g_Y[1] + k), wasm_v128_load(g_Y[5] + k),
+                             wasm_v128_load(g_Y[9] + k), wasm_v128_load(g_Y[13] + k), &ai0, &ai1, &ai2, &ai3);
+            transpose4x4_f32(wasm_v128_load(g_Y[2] + k), wasm_v128_load(g_Y[6] + k),
+                             wasm_v128_load(g_Y[10] + k), wasm_v128_load(g_Y[14] + k), &br0, &br1, &br2, &br3);
+            transpose4x4_f32(wasm_v128_load(g_Y[3] + k), wasm_v128_load(g_Y[7] + k),
+                             wasm_v128_load(g_Y[11] + k), wasm_v128_load(g_Y[15] + k), &bi0, &bi1, &bi2, &bi3);
+            g_f4r[k]     = wasm_f32x4_sub(ar0, bi0); g_f4r[NFFT - k]     = wasm_f32x4_add(ar0, bi0);
+            g_f4i[k]     = wasm_f32x4_add(ai0, br0); g_f4i[NFFT - k]     = wasm_f32x4_sub(br0, ai0);
+            g_f4r[k + 1] = wasm_f32x4_sub(ar1, bi1); g_f4r[NFFT - k - 1] = wasm_f32x4_add(ar1, bi1);
+            g_f4i[k + 1] = wasm_f32x4_add(ai1, br1); g_f4i[NFFT - k - 1] = wasm_f32x4_sub(br1, ai1);
+            g_f4r[k + 2] = wasm_f32x4_sub(ar2, bi2); g_f4r[NFFT - k - 2] = wasm_f32x4_add(ar2, bi2);
+            g_f4i[k + 2] = wasm_f32x4_add(ai2, br2); g_f4i[NFFT - k - 2] = wasm_f32x4_sub(br2, ai2);
+            g_f4r[k + 3] = wasm_f32x4_sub(ar3, bi3); g_f4r[NFFT - k - 3] = wasm_f32x4_add(ar3, bi3);
+            g_f4i[k + 3] = wasm_f32x4_add(ai3, br3); g_f4i[NFFT - k - 3] = wasm_f32x4_sub(br3, ai3);
         }
+        g_f4r[512] = wasm_f32x4_make(g_Y[0][512], g_Y[4][512], g_Y[8][512], g_Y[12][512]);
+        g_f4i[512] = wasm_f32x4_make(g_Y[2][512], g_Y[6][512], g_Y[10][512], g_Y[14][512]);
         call_fft4(g_f4i, g_f4r); /* inverse: swapped args */
         const int off = (NFFT - WIN) / 2;
         for (int i = 0; i < WIN; i += 4) {

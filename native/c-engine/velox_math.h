@@ -66,8 +66,9 @@ static inline float f_log(float x) {
 static float g_sin[1024 + 257] __attribute__((aligned(16)));
 static float g_win[WIN]        __attribute__((aligned(16)));
 static float g_hop[HOP]        __attribute__((aligned(16)));
-static float g_gelu[GELU_N + 2]  __attribute__((aligned(16)));
-static float g_gelu_d[GELU_N + 2] __attribute__((aligned(16)));
+static float g_gelu[GELU_N + 2]       __attribute__((aligned(16)));
+static float g_gelu_d[GELU_N + 2]     __attribute__((aligned(16)));
+static float g_gelu_pair[2 * (GELU_N + 2)] __attribute__((aligned(16)));
 static uint16_t g_rv[NFFT]     __attribute__((aligned(16)));
 static float g_tw[1024 * 6]    __attribute__((aligned(16)));
 
@@ -119,6 +120,10 @@ static void init_math_tables(void) {
     for (int i = 0; i < GELU_N; i++) g_gelu_d[i] = g_gelu[i + 1] - g_gelu[i];
     g_gelu_d[GELU_N] = 0.0f;
     g_gelu_d[GELU_N + 1] = 0.0f;
+    for (int i = 0; i < GELU_N + 2; i++) {
+        g_gelu_pair[2 * i]     = g_gelu[i];
+        g_gelu_pair[2 * i + 1] = g_gelu_d[i];
+    }
 
     for (int i = 0; i < NFFT; i++) {
         int j = 0, v = i;
@@ -179,7 +184,7 @@ static inline v128_t f_exp4(v128_t x) {
     return wasm_f32x4_mul(p, pow2);
 }
 
-/* 100% bit-exact branchless 4-wide GELU using pmin/pmax and L1 {val, diff} tables */
+/* 100% bit-exact branchless 4-wide GELU using pmin/pmax and interleaved {val, diff} 64-bit loads */
 static inline v128_t f_gelu4_exact(v128_t u) {
     const v128_t v6  = wasm_f32x4_splat(6.0f);
     const v128_t vm6 = wasm_f32x4_splat(-6.0f);
@@ -194,14 +199,16 @@ static inline v128_t f_gelu4_exact(v128_t u) {
     int i1 = wasm_i32x4_extract_lane(idx, 1);
     int i2 = wasm_i32x4_extract_lane(idx, 2);
     int i3 = wasm_i32x4_extract_lane(idx, 3);
-    v128_t a = wasm_f32x4_make(g_gelu[i0], g_gelu[i1], g_gelu[i2], g_gelu[i3]);
-    v128_t d = wasm_f32x4_make(g_gelu_d[i0], g_gelu_d[i1], g_gelu_d[i2], g_gelu_d[i3]);
+    v128_t p01 = wasm_v128_load64_lane(g_gelu_pair + (i1 << 1), wasm_v128_load64_zero(g_gelu_pair + (i0 << 1)), 1);
+    v128_t p23 = wasm_v128_load64_lane(g_gelu_pair + (i3 << 1), wasm_v128_load64_zero(g_gelu_pair + (i2 << 1)), 1);
+    v128_t a = wasm_i32x4_shuffle(p01, p23, 0, 2, 4, 6);
+    v128_t d = wasm_i32x4_shuffle(p01, p23, 1, 3, 5, 7);
     v128_t res = wasm_f32x4_add(a, wasm_f32x4_mul(frac, d));
     res = wasm_v128_andnot(res, le6);
     return wasm_v128_bitselect(u, res, ge6);
 }
 
-/* 100% bit-exact 4-wide s32 & sincos */
+/* 100% bit-exact 4-wide s32 & sincos using 64-bit paired table loads */
 static inline v128_t s32_4(v128_t p) {
     v128_t idx  = wasm_u32x4_shr(p, 22);
     v128_t frac = wasm_f32x4_mul(wasm_f32x4_convert_i32x4(wasm_v128_and(p, wasm_i32x4_splat(0x3FFFFF))), wasm_f32x4_splat(2.38418579e-7f));
@@ -209,8 +216,10 @@ static inline v128_t s32_4(v128_t p) {
     int i1 = wasm_i32x4_extract_lane(idx, 1);
     int i2 = wasm_i32x4_extract_lane(idx, 2);
     int i3 = wasm_i32x4_extract_lane(idx, 3);
-    v128_t a0 = wasm_f32x4_make(g_sin[i0], g_sin[i1], g_sin[i2], g_sin[i3]);
-    v128_t a1 = wasm_f32x4_make(g_sin[i0 + 1], g_sin[i1 + 1], g_sin[i2 + 1], g_sin[i3 + 1]);
+    v128_t p01 = wasm_v128_load64_lane(g_sin + i1, wasm_v128_load64_zero(g_sin + i0), 1);
+    v128_t p23 = wasm_v128_load64_lane(g_sin + i3, wasm_v128_load64_zero(g_sin + i2), 1);
+    v128_t a0 = wasm_i32x4_shuffle(p01, p23, 0, 2, 4, 6);
+    v128_t a1 = wasm_i32x4_shuffle(p01, p23, 1, 3, 5, 7);
     return wasm_f32x4_add(a0, wasm_f32x4_mul(wasm_f32x4_sub(a1, a0), frac));
 }
 
