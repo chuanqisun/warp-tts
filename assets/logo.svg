@@ -1,5 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 96" fill="none" role="img" aria-label="Warp">
-  <polygon points="10,18 12,16 33,16 61,76 59,78 38,78" fill="#f5f5f5" />
-  <polygon points="68,16 88,16 90,18 64,68 53,45" fill="#ff2e93" />
-  <polygon points="95,16 116,16 118,18 90,78 69,78 67,76" fill="#f5f5f5" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <g stroke="#ffffff" stroke-width="4.2">
+    <circle cx="64" cy="64" r="55" />
+    <circle cx="70.5" cy="64" r="41.3" />
+    <circle cx="75.8" cy="64" r="28.8" />
+    <circle cx="79.9" cy="64" r="17.5" />
+  </g>
+  <circle cx="82.8" cy="64" r="7.2" fill="#ff2e93" />
 </svg>

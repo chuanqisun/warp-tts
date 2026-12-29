@@ -1,5 +1,8 @@
 <div align="center">
-  <img src="assets/logo.svg" alt="Warp" width="72" />
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="assets/logo-light.svg" />
+    <img src="assets/logo.svg" alt="Warp" width="76" />
+  </picture>
   <h1>Warp</h1>
   <p><strong>Faster-than-light speech synthesis for the web.</strong></p>
   <p>
