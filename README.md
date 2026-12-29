@@ -1,16 +1,16 @@
 # Velox TTS
 
-**High-performance, duplex-streaming WebAssembly SIMD128 & Relaxed SIMD text-to-speech engine for the modern web.**
+**A duplex-streaming WebAssembly SIMD128 and Relaxed SIMD neural speech engine for the browser.**
 
-Velox TTS is a greenfield, web-optimized neural TTS engine built from scratch in both **hand-written WebAssembly Text Format (`.wat`)** and **modern C23**, paired with a zero-dependency TypeScript duplex streaming SDK, dedicated Web Worker offload, lock-free `AudioWorklet` ring buffer, and an interactive `Intl.Segmenter` real-time word-scrubbing web demo.
+Browser speech synthesis usually forces a trade-off between cloud latency and heavy local runtimes. Velox TTS closes that gap with a greenfield WebAssembly engine written in both **modular WebAssembly Text Format (`.wat`)** and **modern C23**, paired with a zero-dependency TypeScript SDK, Web Worker offload, and a pitch-preserving WSOLA `AudioWorklet`.
 
-It reuses the compact Apache-2.0 voice weights and CMUdict-derived English G2P lexicon from [kantiai/kanti-tts](https://github.com/kantiai/kanti-tts) while achieving **31.9× higher throughput** (**302.5× real-time**, **0.64 ms median TTFA**) and **50/50 bit-exact PCM parity** in **261.6 KB gzipped**.
+By reusing the Apache-2.0 voice weights and CMUdict-derived English lexicon from [kantiai/kanti-tts](https://github.com/kantiai/kanti-tts), Velox preserves **50/50 bit-exact PCM parity** while compressing into **261.6 KB gzipped**. On modern CPUs, it reaches **303× real time** (**31.9× faster** than upstream `kanti-tts`) and emits the first audio tile in **0.64 ms**.
 
 ---
 
 ## Verified Benchmarks
 
-Measured via `npm run bench` on **Node v26.7.0 (V8 TurboFan)**, **AMD Ryzen AI 9 HX PRO 370 (Zen 5, x86-64 AVX-VNNI)** across the official 50-sentence parity corpus (**128.53 s** of 24 kHz mono speech, seed `0x5EED1234`, best of 5 warmed runs):
+Every backend was benchmarked via `npm run bench` on **Node v26.7.0 (V8 TurboFan)** and an **AMD Ryzen AI 9 HX PRO 370 (Zen 5, x86-64 AVX-VNNI)**. Each run synthesized the official 50-sentence parity corpus (**128.53 s** of 24 kHz mono speech, seed `0x5EED1234`), reporting the fastest of five warmed passes:
 
 | Engine | Quality | Raw Size | Gzip Size | Parity | 50-Sent Time | Speed | vs `kanti-tts` | Median TTFA |
 | :--- | :--- | ---: | ---: | :---: | ---: | ---: | ---: | ---: |
@@ -21,83 +21,81 @@ Measured via `npm run bench` on **Node v26.7.0 (V8 TurboFan)**, **AMD Ryzen AI 9
 | `kanti-tts` v1.0.0 *(upstream `-Oz` scalar)* | Neural 24 kHz | 259.0 KB | 238.4 KB | 50/50 | 13,566.6 ms | 9.5× RT | 1.0× | 43.41 ms |
 | `sam-js` v0.3.1 *(1982 retro formant JS)* | Formant 22 kHz | 20.9 KB | 10.0 KB | n/a | 147.6 ms | 1046.3× RT | non-neural | 1.44 ms |
 
-**Notes:**
-- The Velox TypeScript SDK (`dist/index.js`) adds only **8.8 KB gzipped**.
-- **Median TTFA** is the median Time-To-First-Audio chunk across 10 short hover-scrubbing words/phrases (Velox streams 64 ms audio tiles progressively; `sam-js` synthesizes full phrases synchronously).
-- Other browser TTS engines evaluated and excluded for exceeding the `<5 MB` web footprint or lacking modern ESM support: `espeak-ng` WASM (~19–25 MB), Piper ONNX voices (~15–65 MB), Kokoro ONNX (~80+ MB), and `mespeak` (legacy 2016 GPL global script).
+These figures reflect full end-to-end synthesis, including text normalization and G2P:
+- **Median TTFA** measures time to the first playable audio chunk across ten short scrubbing phrases. Velox streams 64 ms tiles progressively, whereas `sam-js` renders complete phrases synchronously.
+- **Excluded alternatives:** Other browser engines either exceed the `< 5 MB` web footprint or lack modern ESM support, including `espeak-ng` WASM (~19 to 25 MB), Piper ONNX voices (~15 to 65 MB), Kokoro ONNX (~80+ MB), and `mespeak` (legacy 2016 GPL global script).
 
 ---
 
-## Two Engine Approaches: Hand-Written WAT vs Modern C23
+## Two Engine Approaches: Hand-Written WAT vs. Modern C23
 
-Velox ships and benchmarks both approaches side-by-side with 100% bit-exact parity:
+Velox builds, tests, and benchmarks two independent kernel implementations side by side, guaranteeing bit-exact output across all four targets.
 
-### Approach 1 — Modular Hand-Written WebAssembly Text Format (`.wat`)
-- **Toolchain:** Zero-overhead macro/module assembler ([`scripts/wat-assemble.mjs`](scripts/wat-assemble.mjs)) piped directly into Bytecode Alliance [`wasm-tools` 1.264.0](https://github.com/bytecodealliance/wasm-tools) (`wasm-tools parse -` + `wasm-tools validate --features=simd[,relaxed-simd]`) — zero C middle-end or Binaryen passes on the hot kernels.
-- **Modular layout (1,495 lines across 11 small files, down from 2,725 monolithic lines):**
-  - Entry manifests: [`native/wat-engine/relaxed.wat`](native/wat-engine/relaxed.wat), [`native/wat-engine/simd128.wat`](native/wat-engine/simd128.wat) (linked over shared 48-page `WebAssembly.Memory`).
-  - Shared modules (`native/wat-engine/common/`): `macros.wat` (inline `HSUM4`, `GELU4`, `S32_4`, `QUANT_ROUND4`), `math.wat`, `dwconv.wat`, `fft.wat`, `vocoder.wat`.
-  - Target kernels: `native/wat-engine/relaxed/{gemm,quant}.wat` and `native/wat-engine/simd128/{gemm,quant}.wat`.
-- **Why hand-written WAT beats Clang 23 (+19.0% on SIMD128, +4.8% on Relaxed SIMD):**
-  1. **Zero XMM register spills in V8 TurboFan:** x86-64 exposes 15 allocatable XMM registers to V8. Keeping per-frame quantization scales (`sx0`/`sx1`) and zero-point biases (`bx0`/`bx1`) in scalar registers leaves `gemm_4x2` at strictly 11 live `v128` locals (and `gemm_up_gelu_max` at 13), completely eliminating stack spills in inner MAC loops.
-  2. **L1D-resident loop interchange (`o` outer / `j` inner) in `gemm_4x2`:** Each 640 B–2.6 KB 4-output panel stays resident in L1D across all 8 tiled decoder frames, cutting L2 traffic 4×.
-  3. **Zero-branch unrolled `K=160` decoder up-projection** with interleaved `GELU(u0)`/`GELU(u1)`, pure-SIMD table address calculation (`i32x4.add(i32x4.shl(idx, 3), splat(gpair))`), paired 64-bit `{val, diff}` table loads (`v128.load64_zero` + `v128.load64_lane`), and Relaxed SIMD instructions Clang 23 does not emit (`i32x4.relaxed_trunc_f32x4_s`, `i32x4.relaxed_laneselect`, and bit-exact power-of-two `f32x4.relaxed_madd(u, 64, 384)`).
-  4. **Fused depthwise-conv + exact-order LayerNorm:** Unrolled `k=7` convolution accumulates `mu` on the fly (eliminating an entire pass over `tp`) and vectorizes mean-subtraction/squaring while preserving exact left-to-right IEEE-754 summation order.
-  5. **Hand-inlined 4-wide SOA Radix-4 FFT & interleaved `f_exp4` spectral synthesis** avoiding V8 call-boundary overhead.
+### Approach 1: Modular Hand-Written WebAssembly Text Format (`.wat`)
 
-### Approach 2 — Modern C23 (`wasi-sdk-35.0` / Clang 23.1.6)
-- **Toolchain:** `clang --target=wasm32 -nostdlib -ffreestanding -std=c23 -O3 -flto -msimd128 [-mrelaxed-simd] -mbulk-memory -mnontrapping-fptoint -msign-ext -ffp-contract=off`.
-- **Files:** [`native/c-engine/velox_c.c`](native/c-engine/velox_c.c), [`native/c-engine/velox_math.h`](native/c-engine/velox_math.h).
-- **Shared algorithmic wins across both approaches:**
-  - 4-bit weights unpacked once at `velox_init()` into contiguous 4-row panels (`int8` biased `[0..15]` for `i32x4.relaxed_dot_i8x16_i7x16_add_s`, `int16` for `i32x4.dot_i16x8_s`).
-  - Tile-batched vocoder (`J=8` frames per tile) using 4-wide SOA Radix-4 1024-pt FFTs, 4×4 SIMD transposes, zero-border skip, and vectorized OLA emission.
-  - Pull-based streaming state machine (`velox_begin` / `velox_step` / `velox_cancel`) emitting ~64 ms PCM tiles for sub-millisecond mid-utterance cancellation.
+Hand-written `.wat` gives direct control over V8 TurboFan register allocation and SIMD instruction selection. To keep the kernels maintainable without adding runtime overhead, a tiny macro assembler ([`scripts/wat-assemble.mjs`](scripts/wat-assemble.mjs)) merges eleven focused source files (1,495 lines total, down from 2,725 monolithic lines) and pipes the result straight into Bytecode Alliance [`wasm-tools` 1.264.0](https://github.com/bytecodealliance/wasm-tools) for parsing and validation:
+
+- **Entry manifests:** [`native/wat-engine/relaxed.wat`](native/wat-engine/relaxed.wat) and [`native/wat-engine/simd128.wat`](native/wat-engine/simd128.wat), linked over a shared 48-page `WebAssembly.Memory`.
+- **Shared modules (`native/wat-engine/common/`):** `macros.wat` (inline `HSUM4`, `GELU4`, `S32_4`, `QUANT_ROUND4`), `math.wat`, `dwconv.wat`, `fft.wat`, and `vocoder.wat`.
+- **Target kernels:** `native/wat-engine/relaxed/{gemm,quant}.wat` and `native/wat-engine/simd128/{gemm,quant}.wat`.
+
+This low-level layout outperforms Clang 23 by **19.0% on Standard SIMD128** and **4.8% on Relaxed SIMD** through five optimizations:
+
+1. **Zero XMM register spills in V8 TurboFan:** Because x86-64 exposes 15 allocatable XMM registers, keeping per-frame quantization scales and zero-point biases in scalar registers holds `gemm_4x2` to 11 live `v128` locals (and `gemm_up_gelu_max` to 13), eliminating stack spills inside inner MAC loops.
+2. **L1D-resident loop interchange:** Iterating output panels on the outer loop and tiled frames on the inner loop keeps each 640 B to 2.6 KB weight panel resident in L1D across all eight decoder frames, cutting L2 traffic fourfold.
+3. **Unrolled `K=160` decoder up-projection:** Interleaving `GELU(u0)` and `GELU(u1)` with paired 64-bit `{val, diff}` lookup loads removes loop branches and exploits Relaxed SIMD instructions that Clang 23 omits (`i32x4.relaxed_trunc_f32x4_s`, `i32x4.relaxed_laneselect`, and bit-exact power-of-two `f32x4.relaxed_madd`).
+4. **Fused depthwise convolution and LayerNorm:** Unrolling the `k=7` convolution accumulates the channel mean on the fly, dropping an entire pass over the activation buffer while preserving exact left-to-right IEEE-754 summation order.
+5. **Inlined 4-wide SOA Radix-4 FFT and spectral synthesis:** Keeping the inner vocoder transforms inline removes V8 call-boundary overhead across every 8-frame tile.
+
+### Approach 2: Modern C23 (`wasi-sdk-35.0` / Clang 23.1.6)
+
+The C23 reference engine compiles [`native/c-engine/velox_c.c`](native/c-engine/velox_c.c) and [`native/c-engine/velox_math.h`](native/c-engine/velox_math.h) with freestanding flags (`-std=c23 -O3 -flto -msimd128 [-mrelaxed-simd] -mbulk-memory -mnontrapping-fptoint -msign-ext -ffp-contract=off`). Both approaches share the same algorithmic foundation:
+
+- **One-time weight unpacking:** At `velox_init()`, 4-bit weights unpack into contiguous 4-row panels (`int8` biased `[0..15]` for `i32x4.relaxed_dot_i8x16_i7x16_add_s`, or `int16` for `i32x4.dot_i16x8_s`).
+- **Tile-batched vocoder:** Each tile processes eight frames at once using 4-wide SOA Radix-4 1024-point FFTs, 4×4 SIMD transposes, zero-border skipping, and vectorized overlap-add emission.
+- **Pull-based streaming state machine:** Exporting `velox_begin`, `velox_step`, and `velox_cancel` produces ~64 ms PCM tiles and enables sub-millisecond mid-utterance cancellation.
+- **Exact cold host word timings:** Right after `encode()` predicts per-phoneme durations, four cold host exports (`velox_word_count`, `velox_word_timings_ptr`, `velox_total_samples`, `velox_piece_index`) expose every word's 24 kHz sample span with zero impact on SIMD kernel speed.
 
 ---
 
-## Duplex Streaming & Cancellation API
+## TypeScript SDK
+
+### Duplex Streaming and Instant Cancellation
+
+Applications that stream incremental text tokens can pipe words into a duplex session while consuming 24 kHz audio chunks asynchronously:
 
 ```ts
-import {
-  VeloxEngine,
-  VeloxWorkerClient,
-  VeloxAudioPlayer,
-} from 'velox-tts';
+import { VeloxEngine, VeloxAudioPlayer } from 'velox-tts';
 
-// 1. Load fastest supported backend automatically (WAT Relaxed SIMD -> WAT SIMD128)
-//    Use VeloxWorkerClient.create() in browsers to keep synthesis off the main thread.
+// Loads WAT Relaxed SIMD when supported, falling back to WAT SIMD128.
+// Use VeloxWorkerClient.create() in browsers to keep synthesis off the main thread.
 const engine = await VeloxEngine.create({ backend: 'auto' });
 const player = new VeloxAudioPlayer();
-await player.unlock(); // call inside a user gesture
+await player.unlock(); // invoke inside a user gesture
 
-// 2. Open a two-way (duplex) text -> audio stream with instant cancellation
 const duplex = engine.createDuplexStream({
-  mode: 'stream', // or 'scrub' for instant hover preemption
+  mode: 'stream', // or 'scrub' for immediate preemption
   onCancel: () => player.clear(), // click-free 4 ms AudioWorklet fade-out
 });
 
-// Consume progressive 24 kHz audio chunks (AsyncIterable or Web Streams `duplex.readable`)
 void (async () => {
   for await (const chunk of duplex) {
     player.enqueue(chunk.pcm, chunk.sampleRate, true);
   }
 })();
 
-// Push incremental words/tokens as they arrive (or pipeFrom(asyncIterable / ReadableStream))
 duplex.push('Real-time ');
 duplex.push('WebAssembly ');
 duplex.push('speech streaming.');
 
-// Cancel in-flight audio immediately (<1 ms) and jump to new text:
-duplex.replace('Instant cancellation works cleanly!');
-
-// Close cleanly when done
+// Abort in-flight audio in under 1 ms and speak new text immediately:
+duplex.replace('Instant cancellation works cleanly.');
 duplex.end();
 ```
 
-### Lossless Real-Time `Intl.Segmenter` Speech Scrubbing & Host Word Timings
+### Real-Time Scrubbable Speech (`VeloxScrubber`)
 
-Velox exports exact per-word 24 kHz sample timestamps (`WordTiming[]`) from the encoder's own duration vector with zero SIMD kernel overhead, paired with an addressable `AudioWorklet` timeline supporting **pitch-preserving WSOLA time-scaling** (`0.55×..2.15×`, bit-exact `1.0×` COLA passthrough) and **18 ms equal-power crossfade seeks**:
+For interactive reading surfaces, `VeloxScrubber` pairs native `Intl.Segmenter` sentence boundaries with exact encoder word timestamps and a continuous `AudioWorklet` document timeline. Whole passages pre-warm silently in the background, so speech glides forward with pitch-preserving WSOLA (`1.15×` to `2.6×`), skims cleanly across lines with pause compression (`2.6×` to `6.2×`), and warps across entire documents in under 300 ms:
 
 ```ts
 import { VeloxWorkerClient, VeloxAudioPlayer, VeloxScrubber } from 'velox-tts';
@@ -108,19 +106,19 @@ await player.unlock();
 
 const scrubber = new VeloxScrubber(synth, player, {
   baseRate: 1.0,
-  elasticCatchUp: true, // smoothly speeds up 1..4 words ahead without chopping syllables
+  prewarm: true,
   onState: ({ playheadWordIndex, targetWordIndex, rate, mode }) => {
-    // Sync 30 Hz spoken playhead highlight + elastic catch-up halo
+    // Drive synchronized playhead highlights at 30 to 60 Hz
   },
 });
 
-const doc = scrubber.setDocument('Hover any word to start speaking, then glide forward to scrub.');
-scrubber.scrubToWord(0);                      // Streams full sentence + prefetches next sentence
-scrubber.scrubToWord(3);                      // Elastic WSOLA catch-up (natural pitch, zero cuts)
-scrubber.scrubToWord(1, { immediate: true }); // Instant 18 ms equal-power acoustic-valley crossfade
+const doc = scrubber.setDocument('Neural speech becomes a live, scrubbable medium.');
+scrubber.syncPlayer();
+scrubber.scrubToWord(0, { immediate: true }); // Snap to word 0 with a 16 ms equal-power crossfade
+scrubber.scrubToWord(4);                      // Smoothly accelerate via pitch-preserving WSOLA
 ```
 
-Low-level `synthesize()` / `synthesizeStream()` also expose exact `timings: WordTiming[]` (available on `chunkIndex === 0` alongside `expectedTotalSamples`).
+Low-level calls to `synthesize()` and `synthesizeStream()` also expose exact `timings: WordTiming[]` (delivered immediately on `chunkIndex === 0` alongside `expectedTotalSamples`).
 
 ---
 
@@ -130,23 +128,23 @@ Low-level `synthesize()` / `synthesizeStream()` also expose exact `timings: Word
 # Install dependencies
 npm install
 
-# Run all 27 Vitest tests (4-backend 50/50 parity, host word timings, WSOLA/crossfade DSP, scrubber, duplex streaming, Intl.Segmenter, WAT assembler)
+# Run all 31 Vitest tests (4-backend parity, host word timings, WSOLA/warp DSP, scrubber, duplex, WAT assembler)
 npm test
 
-# Run full benchmark suite against original kanti-tts and sam-js
+# Benchmark against upstream kanti-tts and sam-js
 npm run bench
 
 # Build the TypeScript SDK (dist/)
 npm run build:lib
 
-# Launch the interactive Vite Vanilla TypeScript word-scrubbing web demo
+# Start the interactive Vite web demo
 npm run dev:demo
 
 # Build the production web demo (demo/dist/)
 npm run build:demo
 ```
 
-To rebuild the `.wasm` binaries from C23 and `.wat` sources (downloads prebuilt Linux x86_64 `wasi-sdk-35.0`, `wasm-tools 1.264.0`, and `binaryen` into `.tools/`):
+To recompile all four `.wasm` targets from C23 and `.wat` sources, bootstrap the prebuilt Linux x86_64 toolchain (`wasi-sdk-35.0`, `wasm-tools 1.264.0`, and `binaryen`) into `.tools/`:
 
 ```bash
 npm run setup:tools
@@ -163,23 +161,21 @@ velox-tts/
 │   ├── common/          # Apache-2.0 voice weights (kt_weights.h), CMUdict G2P, freestanding libc
 │   ├── c-engine/        # Approach 2: Modern C23 SIMD128 & Relaxed SIMD engine
 │   └── wat-engine/      # Approach 1: Modular hand-written WAT (common/, relaxed/, simd128/)
-├── dist-wasm/           # Compiled & validated .wasm artifacts (all 4 backends)
-├── src/                 # TypeScript SDK (engine, duplex, worker, AudioWorklet, Intl.Segmenter)
-├── tests/               # Vitest suites + 50-sentence reference fixtures
-├── benchmarks/          # Benchmark harness vs kanti-tts and sam-js
-├── demo/                # Vite Vanilla TypeScript real-time hover scrubbing web app
-├── scripts/             # Toolchain bootstrap, WAT macro assembler, & WASM build script
+├── dist-wasm/           # Compiled and validated .wasm artifacts (all 4 backends)
+├── src/                 # TypeScript SDK (engine, duplex, worker, AudioWorklet, scrubber, segmenter)
+├── tests/               # Vitest suites and 50-sentence parity fixtures
+├── benchmarks/          # Benchmark harness vs. kanti-tts and sam-js
+├── demo/                # Minimalist Vite Vanilla TypeScript scrubbable speech demo
+├── scripts/             # Toolchain bootstrap, WAT macro assembler, and WASM build script
 ├── LICENSE              # Apache-2.0
-├── NOTICE               # Upstream Kanti AI & CMUdict attribution
+├── NOTICE               # Upstream Kanti AI and CMUdict attribution
 └── CMUDICT-LICENSE      # CMU Pronouncing Dictionary BSD-style notice
 ```
 
 ---
 
-## License & Attribution
+## License and Attribution
 
-Velox TTS is licensed under the **Apache License 2.0** (see [`LICENSE`](LICENSE)).
+Velox TTS is released under the **Apache License 2.0** (see [`LICENSE`](LICENSE)) and hosted at [https://github.com/chuanqisun/velox-tts](https://github.com/chuanqisun/velox-tts).
 
-This project reuses the Apache-2.0 licensed voice model weights (`native/common/kt_weights.h`) and English grapheme-to-phoneme lexicon/rules (`native/common/g2p*`) from **Kanti Tiny** ([https://github.com/kantiai/kanti-tts](https://github.com/kantiai/kanti-tts), Copyright 2026 Kanti AI) without using the Kanti name or logo.
-
-The English pronunciation tables were derived from the **CMU Pronouncing Dictionary** (Copyright © 1993–2015 Carnegie Mellon University). Full attribution and required redistribution notices are preserved in [`NOTICE`](NOTICE) and [`CMUDICT-LICENSE`](CMUDICT-LICENSE).
+The project reuses the Apache-2.0 acoustic weights (`native/common/kt_weights.h`) and English grapheme-to-phoneme tables (`native/common/g2p*`) from **Kanti Tiny** ([https://github.com/kantiai/kanti-tts](https://github.com/kantiai/kanti-tts), Copyright 2026 Kanti AI) without using the Kanti name or logo. Its pronunciation tables derive from the **CMU Pronouncing Dictionary** (Copyright © 1993 to 2015 Carnegie Mellon University). Full redistribution notices appear in [`NOTICE`](NOTICE) and [`CMUDICT-LICENSE`](CMUDICT-LICENSE).
