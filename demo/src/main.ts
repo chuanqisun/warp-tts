@@ -10,7 +10,6 @@ import {
   detectCapabilities,
   segmentDocument,
   type BackendKind,
-  type ScrubberMetrics,
   type ScrubberVisualState,
   type SegmentedDocument,
   type StreamingSynthesizer,
@@ -24,13 +23,6 @@ interface WordBox {
   h: number;
   lineIdx: number;
 }
-
-const BACKEND_SHORT: Record<Exclude<BackendKind, 'auto'>, string> = {
-  'wat-relaxed': 'WAT Relaxed',
-  'wat-simd128': 'WAT SIMD128',
-  'c-relaxed': 'C23 Relaxed',
-  'c-simd128': 'C23 SIMD128',
-};
 
 const SPEED_PRESETS = [0.5, 0.75, 1, 1.5, 2, 4] as const;
 
@@ -51,7 +43,6 @@ let audioUnlocked = false;
 // Armed only after an explicit click/tap; Stop / Esc disarms so hover never restarts accidentally
 let scrubArmed = false;
 let isEditing = false;
-let lastRealtimeX = 0;
 
 let activePassageIdx = 0;
 let activeText = PASSAGES[0].body;
@@ -320,9 +311,7 @@ function idleStatusText(): string {
   if (!scrubArmed) {
     return isCoarsePointer ? 'Tap any word' : 'Click any word';
   }
-  const name = BACKEND_SHORT[synth.backend];
-  const rt = lastRealtimeX > 0 ? ` · ${lastRealtimeX.toFixed(0)}× RT` : '';
-  return `${name}${rt} · ${baseRate.toFixed(2)}×`;
+  return `${baseRate.toFixed(2)}×`;
 }
 
 function updateStatusIdle(): void {
@@ -378,14 +367,8 @@ function applyVisualState(state: ScrubberVisualState): void {
     statusBtn.textContent = `${state.rate.toFixed(2)}×`;
   } else {
     statusBtn.classList.remove('live-rate');
-    const rt = lastRealtimeX > 0 ? ` · ${lastRealtimeX.toFixed(0)}× RT` : '';
-    const name = synth ? BACKEND_SHORT[synth.backend] : 'Velox';
-    statusBtn.textContent = `${name}${rt} · ${state.rate.toFixed(2)}×`;
+    statusBtn.textContent = `${state.rate.toFixed(2)}×`;
   }
-}
-
-function applyMetrics(metrics: ScrubberMetrics): void {
-  if (metrics.xRealtime > 0) lastRealtimeX = metrics.xRealtime;
 }
 
 // ---- Stop / Disarm (Identical to Initial State) ----
@@ -507,7 +490,6 @@ function attachScrubber(): void {
     elasticCatchUp: true,
     prewarm: true,
     onState: applyVisualState,
-    onMetrics: applyMetrics,
   });
   doc = scrubber.setDocument(activeText);
   if (audioUnlocked) scrubber.syncPlayer();
