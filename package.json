@@ -13,7 +13,7 @@
   "scripts": {
     "setup:tools": "bash scripts/setup-toolchain.sh",
     "build:wasm": "bash scripts/build-wasm.sh",
-    "build:lib": "vite build",
+    "build:lib": "vite build && tsc --emitDeclarationOnly",
     "build": "npm run build:wasm && npm run build:lib",
     "test": "vitest run",
     "test:watch": "vitest",

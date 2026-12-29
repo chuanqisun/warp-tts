@@ -1,0 +1,351 @@
+// SPDX-License-Identifier: Apache-2.0
+// Velox TTS - Core Universal WebAssembly Engine (WAT SIMD128/Relaxed & C23 SIMD128/Relaxed)
+
+import { resolveBackend } from './capabilities.js';
+import { VeloxDuplexSession } from './duplex.js';
+import {
+  DEFAULT_SEED,
+  SAMPLE_RATE,
+  type AudioChunk,
+  type DuplexOptions,
+  type ResolvedBackend,
+  type StreamingSynthesizer,
+  type SynthesizeOptions,
+  type SynthesizeResult,
+  type VeloxEngineOptions,
+  type WasmBinaryLoader,
+} from './types.js';
+
+interface VeloxWasmExports {
+  memory: WebAssembly.Memory;
+  velox_init(): void;
+  velox_text_ptr(): number;
+  velox_pcm_ptr(): number;
+  velox_begin(textLen: number, seed: number): number;
+  velox_step(): number;
+  velox_cancel(): void;
+  velox_checksum(textLen: number, seed: number, outSamplesPtr: number): number;
+}
+
+const WAT_MEMORY_PAGES = 48; // 3 MB linear memory (satisfies SIMD128=46 & Relaxed=37 page requirements)
+const MAX_TEXT_BYTES = 16380;
+const INV_I16 = 1 / 32768;
+
+const BACKEND_FILES: Record<ResolvedBackend, { host: string; kernels?: string }> = {
+  'wat-relaxed': {
+    host: 'velox_wat_host_relaxed.wasm',
+    kernels: 'wat_kernels_relaxed.wasm',
+  },
+  'wat-simd128': {
+    host: 'velox_wat_host_simd128.wasm',
+    kernels: 'wat_kernels_simd128.wasm',
+  },
+  'c-relaxed': { host: 'velox_c_relaxed.wasm' },
+  'c-simd128': { host: 'velox_c_simd128.wasm' },
+};
+
+function nowMs(): number {
+  return typeof performance !== 'undefined' ? performance.now() : Date.now();
+}
+
+function isNodeRuntime(): boolean {
+  const proc = (globalThis as { process?: { versions?: { node?: string } } }).process;
+  return typeof proc?.versions?.node === 'string';
+}
+
+function resolveAssetUrl(filename: string, baseUrl?: string | URL): URL {
+  if (baseUrl instanceof URL) {
+    const normalized = baseUrl.href.endsWith('/') ? baseUrl : new URL(`${baseUrl.href}/`);
+    return new URL(filename, normalized);
+  }
+  if (typeof baseUrl === 'string') {
+    const normalized = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+    if (/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(normalized)) {
+      return new URL(filename, normalized);
+    }
+    if (typeof globalThis.location !== 'undefined' && globalThis.location.href) {
+      return new URL(`${normalized}${filename}`, globalThis.location.href);
+    }
+    return new URL(`${normalized}${filename}`, import.meta.url);
+  }
+  const defaultDir = new URL(/* @vite-ignore */ '../dist-wasm/', import.meta.url);
+  return new URL(filename, defaultDir);
+}
+
+async function defaultLoadWasm(
+  filename: string,
+  baseUrl?: string | URL,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const url = resolveAssetUrl(filename, baseUrl);
+  if (url.protocol === 'file:' && isNodeRuntime()) {
+    const fsSpec = 'node:fs/promises';
+    const urlSpec = 'node:url';
+    const [{ readFile }, { fileURLToPath }] = (await Promise.all([
+      import(/* @vite-ignore */ fsSpec),
+      import(/* @vite-ignore */ urlSpec),
+    ])) as [
+      { readFile(path: string): Promise<Uint8Array> },
+      { fileURLToPath(u: URL): string },
+    ];
+    const buf = await readFile(fileURLToPath(url));
+    const copy = new Uint8Array(buf.byteLength);
+    copy.set(buf);
+    return copy;
+  }
+  const resp = await fetch(url);
+  if (!resp.ok) {
+    throw new Error(`Failed to fetch Velox WASM binary ${url.href}: HTTP ${resp.status}`);
+  }
+  return new Uint8Array(await resp.arrayBuffer());
+}
+
+export class VeloxEngine implements StreamingSynthesizer {
+  readonly backend: ResolvedBackend;
+  readonly initMs: number;
+
+  private readonly exports: VeloxWasmExports;
+  private readonly encoder = new TextEncoder();
+  private readonly textPtr: number;
+  private readonly pcmPtr: number;
+  private utteranceCounter = 0;
+
+  private constructor(
+    backend: ResolvedBackend,
+    exports: VeloxWasmExports,
+    initMs: number,
+  ) {
+    this.backend = backend;
+    this.exports = exports;
+    this.initMs = initMs;
+    this.textPtr = exports.velox_text_ptr();
+    this.pcmPtr = exports.velox_pcm_ptr();
+  }
+
+  /**
+   * Instantiate and initialize a Velox TTS WebAssembly engine.
+   */
+  static async create(options: VeloxEngineOptions = {}): Promise<VeloxEngine> {
+    const t0 = nowMs();
+    const backend = resolveBackend(options.backend ?? 'auto');
+    const files = BACKEND_FILES[backend];
+    const loader: WasmBinaryLoader =
+      options.loadWasm ?? ((file) => defaultLoadWasm(file, options.wasmBaseUrl));
+
+    let exports: VeloxWasmExports;
+
+    if (files.kernels) {
+      // Approach 1: Hand-written WAT SIMD kernels linked via shared WebAssembly.Memory
+      const memory = new WebAssembly.Memory({ initial: WAT_MEMORY_PAGES });
+      const [kernelBytes, hostBytes] = await Promise.all([
+        loader(files.kernels),
+        loader(files.host),
+      ]);
+      const kernelResult = await WebAssembly.instantiate(kernelBytes, {
+        env: { memory },
+      });
+      const hostResult = await WebAssembly.instantiate(hostBytes, {
+        env: { memory },
+        wat: kernelResult.instance.exports as WebAssembly.ModuleImports,
+      });
+      exports = hostResult.instance.exports as unknown as VeloxWasmExports;
+    } else {
+      // Approach 2: Modern C23 single-module WASM SIMD build
+      const bytes = await loader(files.host);
+      const result = await WebAssembly.instantiate(bytes, {});
+      exports = result.instance.exports as unknown as VeloxWasmExports;
+    }
+
+    exports.velox_init();
+    return new VeloxEngine(backend, exports, nowMs() - t0);
+  }
+
+  /**
+   * Return the compiled WASM filenames required for a given backend.
+   */
+  static getBackendFiles(backend: ResolvedBackend): { host: string; kernels?: string } {
+    return BACKEND_FILES[backend];
+  }
+
+  private writeText(text: string): number {
+    const utf8 = this.encoder.encode(text);
+    const len = Math.min(utf8.length, MAX_TEXT_BYTES);
+    const mem = new Uint8Array(this.exports.memory.buffer, this.textPtr, len);
+    mem.set(len === utf8.length ? utf8 : utf8.subarray(0, len));
+    return len;
+  }
+
+  /**
+   * Immediately abort any active synthesis inside WASM.
+   */
+  cancel(): void {
+    this.exports.velox_cancel();
+  }
+
+  /**
+   * Synchronously synthesize an entire utterance to Float32 & Int16 PCM buffers.
+   */
+  synthesize(text: string, options: SynthesizeOptions = {}): SynthesizeResult {
+    const trimmed = text.trim();
+    if (!trimmed || options.signal?.aborted) {
+      return {
+        pcm: new Float32Array(0),
+        pcm16: new Int16Array(0),
+        sampleRate: SAMPLE_RATE,
+        computeMs: 0,
+        audioSec: 0,
+        rtf: 0,
+        xRealtime: 0,
+      };
+    }
+
+    const seed = (options.seed ?? DEFAULT_SEED) >>> 0;
+    const t0 = nowMs();
+    const len = this.writeText(trimmed);
+    const rc = this.exports.velox_begin(len, seed);
+    if (rc < 0) {
+      return {
+        pcm: new Float32Array(0),
+        pcm16: new Int16Array(0),
+        sampleRate: SAMPLE_RATE,
+        computeMs: nowMs() - t0,
+        audioSec: 0,
+        rtf: 0,
+        xRealtime: 0,
+      };
+    }
+
+    const chunks: Int16Array[] = [];
+    let totalSamples = 0;
+
+    while (true) {
+      if (options.signal?.aborted) {
+        this.exports.velox_cancel();
+        break;
+      }
+      const n = this.exports.velox_step();
+      if (n <= 0) break;
+      const view = new Int16Array(this.exports.memory.buffer, this.pcmPtr, n);
+      chunks.push(view.slice());
+      totalSamples += n;
+    }
+
+    const pcm16 = new Int16Array(totalSamples);
+    const pcm = new Float32Array(totalSamples);
+    let offset = 0;
+    for (const part of chunks) {
+      pcm16.set(part, offset);
+      for (let i = 0; i < part.length; i++) {
+        pcm[offset + i] = part[i] * INV_I16;
+      }
+      offset += part.length;
+    }
+
+    const computeMs = nowMs() - t0;
+    const audioSec = totalSamples / SAMPLE_RATE;
+    const rtf = audioSec > 0 ? computeMs / 1000 / audioSec : 0;
+    const xRealtime = computeMs > 0 && audioSec > 0 ? (audioSec * 1000) / computeMs : 0;
+
+    return {
+      pcm,
+      pcm16,
+      sampleRate: SAMPLE_RATE,
+      computeMs,
+      audioSec,
+      rtf,
+      xRealtime,
+    };
+  }
+
+  /**
+   * Stream synthesized audio progressively (~64 ms tiles) with sub-millisecond cancellation.
+   */
+  async *synthesizeStream(
+    text: string,
+    options: SynthesizeOptions = {},
+  ): AsyncGenerator<AudioChunk, void, void> {
+    const trimmed = text.trim();
+    const signal = options.signal;
+    if (!trimmed || signal?.aborted) return;
+
+    const utteranceId = ++this.utteranceCounter;
+    const seed = (options.seed ?? DEFAULT_SEED) >>> 0;
+    const tStart = nowMs();
+
+    const len = this.writeText(trimmed);
+    const rc = this.exports.velox_begin(len, seed);
+    if (rc < 0) return;
+
+    const pullNext = (): { pcm16: Int16Array; pcm: Float32Array; computeMs: number } | null => {
+      const tStep = nowMs();
+      const n = this.exports.velox_step();
+      const computeMs = nowMs() - tStep;
+      if (n <= 0) return null;
+      const view = new Int16Array(this.exports.memory.buffer, this.pcmPtr, n);
+      const pcm16 = view.slice();
+      const pcm = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        pcm[i] = pcm16[i] * INV_I16;
+      }
+      return { pcm16, pcm, computeMs };
+    };
+
+    try {
+      let current = pullNext();
+      if (!current) return;
+      const ttfaMs = nowMs() - tStart;
+      let chunkIndex = 0;
+
+      while (current) {
+        if (signal?.aborted) {
+          this.exports.velox_cancel();
+          return;
+        }
+        // Peek one tile ahead (~0.2 ms compute) to provide an exact `isFinal` flag
+        const next = pullNext();
+        const isFinal = next === null;
+
+        yield {
+          pcm: current.pcm,
+          pcm16: current.pcm16,
+          sampleRate: SAMPLE_RATE,
+          chunkIndex,
+          utteranceId,
+          text: trimmed,
+          isFinal,
+          computeMs: current.computeMs,
+          ...(chunkIndex === 0 ? { ttfaMs } : {}),
+        };
+
+        chunkIndex++;
+        current = next;
+
+        // Yield microtask so cancellation / AbortSignal can preempt between every 64 ms tile
+        await Promise.resolve();
+      }
+    } finally {
+      if (signal?.aborted) {
+        this.exports.velox_cancel();
+      }
+    }
+  }
+
+  /**
+   * Compute FNV-1a checksum over little-endian int16 PCM directly inside WASM
+   * (matches upstream reference parity harness).
+   */
+  checksum(text: string, seed = DEFAULT_SEED): { samples: number; hash: number } {
+    const len = this.writeText(text);
+    // Reuse scratch tail of g_pcm_out for the 4-byte out_samples pointer
+    const outSamplesPtr = this.pcmPtr;
+    const hash = this.exports.velox_checksum(len, seed >>> 0, outSamplesPtr) >>> 0;
+    const samples = new Int32Array(this.exports.memory.buffer, outSamplesPtr, 1)[0];
+    return { samples, hash };
+  }
+
+  /**
+   * Create a two-way (duplex) streaming session backed by this engine.
+   */
+  createDuplexStream(options?: DuplexOptions): VeloxDuplexSession {
+    return new VeloxDuplexSession(this, options);
+  }
+}

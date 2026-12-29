@@ -8,7 +8,11 @@ export default defineConfig({
       formats: ['es'],
       fileName: 'index',
     },
+    assetsInlineLimit: 0,
     target: 'esnext',
     sourcemap: true,
+  },
+  worker: {
+    format: 'es',
   },
 });
