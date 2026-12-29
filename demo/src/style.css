@@ -1,15 +1,15 @@
 :root {
   color-scheme: dark;
-  --bg: #0d0e10;
-  --bg-bar: rgba(13, 14, 16, 0.84);
-  --ink: #e8e6e0;
-  --ink-dim: #8b8e96;
-  --ink-faint: #555861;
+  --bg: #000000;
+  --bg-bar: rgba(16, 16, 18, 0.9);
+  --ink: #ebebea;
+  --ink-dim: #8a8a93;
+  --ink-faint: #52525b;
   --hairline: rgba(255, 255, 255, 0.08);
-  --accent: #ff7a3d;
-  --accent-glow: rgba(255, 122, 61, 0.19);
-  --accent-soft: rgba(255, 122, 61, 0.09);
-  --accent-ring: rgba(255, 122, 61, 0.45);
+  --accent: #ff2e93;
+  --accent-glow: rgba(255, 46, 147, 0.22);
+  --accent-soft: rgba(255, 46, 147, 0.11);
+  --accent-ring: rgba(255, 46, 147, 0.52);
   --ok: #3fd087;
   --mono: ui-monospace, 'SFMono-Regular', 'JetBrains Mono', Menlo, Consolas, monospace;
   --serif: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
@@ -32,7 +32,7 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-/* ---- Minimalist Sticky Hairline Bar (zero boxes, no progress bar) ---- */
+/* ---- Minimalist Off-Black Sticky Header ---- */
 .bar {
   position: sticky;
   top: 0;
@@ -89,10 +89,10 @@ body {
 
 .dot.warping {
   background: var(--accent);
-  box-shadow: 0 0 0 6px rgba(255, 122, 61, 0.34);
+  box-shadow: 0 0 0 6px rgba(255, 46, 147, 0.36);
 }
 
-/* Single inline status / one-tap audio unlock slot (zero layout shift) */
+/* Single inline status / click-to-start slot (zero layout shift) */
 .status-btn {
   appearance: none;
   border: 0;
@@ -110,14 +110,14 @@ body {
   transition: color 120ms ease, background-color 120ms ease;
 }
 
-.status-btn.needs-audio {
+.status-btn.needs-start {
   color: var(--accent);
   background: var(--accent-soft);
   padding: 3px 9px;
   margin: -3px 0;
 }
 
-.status-btn.needs-audio:hover {
+.status-btn.needs-start:hover {
   background: var(--accent-glow);
 }
 
@@ -132,7 +132,7 @@ body {
   flex-shrink: 0;
 }
 
-/* Flat minimalist ghost controls */
+/* Flat ghost controls */
 .ctl,
 .ctl-select {
   appearance: none;
@@ -184,11 +184,11 @@ body {
   flex-shrink: 0;
 }
 
-/* ---- Direct Editorial Canvas (zero boxes/cards) ---- */
+/* ---- Pure Black Direct Editorial Canvas ---- */
 .stage {
   max-width: 780px;
   margin: 0 auto;
-  padding: clamp(24px, 5vw, 52px) max(18px, env(safe-area-inset-left)) 72px
+  padding: clamp(28px, 5vw, 56px) max(18px, env(safe-area-inset-left)) 64px
     max(18px, env(safe-area-inset-right));
 }
 
@@ -202,7 +202,7 @@ body {
   color: var(--ink);
 }
 
-/* Shared grid slot: animated floating focus overlay + prose + in-place editor (0 px layout shift) */
+/* Shared grid slot: floating focus overlay + prose + in-place editor (0 px layout shift) */
 .prose-slot {
   position: relative;
   display: grid;
@@ -216,7 +216,7 @@ body {
   overflow: visible;
 }
 
-/* Single floating playhead highlight pill + animated glowing underline */
+/* Single floating hot-pink focus pill + glowing underline */
 .focus-pill,
 .focus-ghost {
   position: absolute;
@@ -238,7 +238,7 @@ body {
   height: 2px;
   border-radius: 2px;
   background: var(--accent);
-  box-shadow: 0 0 10px rgba(255, 122, 61, 0.5);
+  box-shadow: 0 0 12px rgba(255, 46, 147, 0.58);
 }
 
 .focus-pill {
@@ -253,7 +253,7 @@ body {
 }
 
 .focus-pill.warping {
-  background: rgba(255, 122, 61, 0.25);
+  background: rgba(255, 46, 147, 0.3);
 }
 
 .focus-ghost {
@@ -262,7 +262,7 @@ body {
     opacity 115ms ease;
 }
 
-/* Subtle floating cursor-target outline when catching up or hovering before unlock */
+/* Subtle floating cursor-target outline */
 .target-pill {
   position: absolute;
   top: 0;
@@ -332,7 +332,6 @@ body {
   display: none;
 }
 
-/* Words stay visually clean — single floating pill handles all box/underline animation! */
 .word {
   display: inline;
   cursor: pointer;
@@ -340,35 +339,31 @@ body {
 }
 
 .word.active-ink {
-  color: #fff;
+  color: #ffffff;
 }
 
-/* ---- Quiet Footnote ---- */
+/* ---- Minimal Single-Line Footer ---- */
 .foot {
-  margin-top: 48px;
+  margin-top: 52px;
   padding-top: 16px;
   border-top: 1px solid var(--hairline);
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   font-size: 0.76rem;
-  line-height: 1.55;
+  line-height: 1.5;
   color: var(--ink-faint);
-}
-
-.foot-hint {
-  font-family: var(--mono);
-  font-size: 0.72rem;
-  color: var(--ink-dim);
 }
 
 .foot a {
   color: var(--ink-dim);
   text-decoration: none;
+  transition: color 100ms ease;
 }
 
 .foot a:hover {
-  text-decoration: underline;
+  color: var(--accent);
 }
 
 /* ---- Compact Mobile Refinements ---- */
@@ -378,8 +373,7 @@ body {
     gap: 6px;
   }
 
-  .ctl-select,
-  .hide-mobile {
+  .ctl-select {
     display: none;
   }
 
@@ -389,6 +383,6 @@ body {
   }
 
   .stage {
-    padding-top: 22px;
+    padding-top: 24px;
   }
 }

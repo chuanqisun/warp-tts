@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Velox TTS - Minimalist Dark Lossless Scrubbing Demo
-// Single GPU-animated focus pill + underline with line-wrap handoff, audible line-to-line skim,
-// whole-document hyper-warp, zero-layout-shift in-place editing, and zero-conflict mobile touch.
+// Velox TTS - Minimalist Pure-Black & Hot-Pink Scrubbable Neural Speech Demo
 
 import './style.css';
 import {
@@ -50,7 +48,8 @@ let currentBackend: BackendKind = 'auto';
 let speedIdx = 1; // 1.0x
 let baseRate = SPEED_PRESETS[speedIdx];
 let audioUnlocked = false;
-let muted = false;
+// Armed only after an explicit click/tap; Stop / Esc disarms so hover never restarts accidentally
+let scrubArmed = false;
 let isEditing = false;
 let lastRealtimeX = 0;
 
@@ -78,7 +77,7 @@ const player = new VeloxAudioPlayer({
   },
 });
 
-// ---- Minimalist Box-Free DOM ----
+// ---- Minimalist Pure-Black DOM ----
 const app = document.querySelector<HTMLDivElement>('#app')!;
 app.innerHTML = `
   <header class="bar">
@@ -86,8 +85,8 @@ app.innerHTML = `
       <div class="bar-left">
         <span class="wordmark">Velox</span>
         <span class="dot" id="status-dot"></span>
-        <button id="status-btn" class="status-btn needs-audio" type="button">
-          ${isCoarsePointer ? 'Tap any word' : 'Click any word for audio'}
+        <button id="status-btn" class="status-btn needs-start" type="button">
+          ${isCoarsePointer ? 'Tap any word' : 'Click any word'}
         </button>
       </div>
       <div class="bar-right">
@@ -95,7 +94,6 @@ app.innerHTML = `
         <span class="sep"></span>
         <button id="speed-btn" class="ctl ctl-mono" type="button" title="Cycle reading speed">1.0×</button>
         <button id="edit-btn" class="ctl" type="button" title="Edit text in place">Edit</button>
-        <button id="mute-btn" class="ctl hide-mobile" type="button" title="Mute audio">Mute</button>
         <button id="stop-btn" class="ctl" type="button" title="Stop speech (Esc)">Stop</button>
         <select id="backend-select" class="ctl-select" aria-label="WASM Engine Backend">
           <option value="auto">Auto</option>
@@ -126,18 +124,11 @@ app.innerHTML = `
     </div>
 
     <footer class="foot">
-      <div class="foot-hint" id="foot-hint">
-        ${
-          isCoarsePointer
-            ? 'Tap any word to read · swipe vertically to scroll · slide horizontally or hold 0.2s to scrub across lines'
-            : 'Hover to glide · move down line by line to skim aloud · sweep far to hyper-warp · click to snap · Esc to stop'
-        }
-      </div>
-      <div>
-        Offline WebAssembly SIMD128 / Relaxed SIMD TTS · <code>Intl.Segmenter</code> + WSOLA AudioWorklet · Apache-2.0 ·
-        Weights &amp; lexicon from <a href="https://github.com/kantiai/kanti-tts" target="_blank" rel="noreferrer">Kanti AI</a>
-        &amp; <a href="https://github.com/cmusphinx/cmudict" target="_blank" rel="noreferrer">CMUdict</a> (see <code>NOTICE</code>).
-      </div>
+      <a href="https://github.com/chuanqisun/velox-tts" target="_blank" rel="noreferrer">GitHub</a>
+      <span>·</span>
+      <span>Apache-2.0</span>
+      <span>·</span>
+      <span>Weights &amp; lexicon from <a href="https://github.com/kantiai/kanti-tts" target="_blank" rel="noreferrer">Kanti AI</a> &amp; <a href="https://github.com/cmusphinx/cmudict" target="_blank" rel="noreferrer">CMUdict</a></span>
     </footer>
   </main>
 `;
@@ -147,7 +138,6 @@ const statusBtn = document.querySelector<HTMLButtonElement>('#status-btn')!;
 const passageTabs = document.querySelector<HTMLDivElement>('#passage-tabs')!;
 const speedBtn = document.querySelector<HTMLButtonElement>('#speed-btn')!;
 const editBtn = document.querySelector<HTMLButtonElement>('#edit-btn')!;
-const muteBtn = document.querySelector<HTMLButtonElement>('#mute-btn')!;
 const stopBtn = document.querySelector<HTMLButtonElement>('#stop-btn')!;
 const backendSelect = document.querySelector<HTMLSelectElement>('#backend-select')!;
 const passageTitle = document.querySelector<HTMLHeadingElement>('#passage-title')!;
@@ -158,7 +148,7 @@ const targetPill = document.querySelector<HTMLDivElement>('#target-pill')!;
 const textWall = document.querySelector<HTMLDivElement>('#text-wall')!;
 const textEditor = document.querySelector<HTMLTextAreaElement>('#text-editor')!;
 
-// ---- Zero-Reflow Word Box Geometry Cache (measured once per render/resize) ----
+// ---- Zero-Reflow Word Box Geometry Cache ----
 
 function measureWordBoxes(): void {
   if (isEditing || wordSpans.length === 0) return;
@@ -187,7 +177,6 @@ function measureWordBoxes(): void {
 
   wordBoxes = nextBoxes;
 
-  // Keep active floating highlights pixel-locked after resize/reflow with zero glitch
   if (focusVisible && curFocusWord >= 0 && wordBoxes[curFocusWord]) {
     curFocusBox = wordBoxes[curFocusWord];
     applyBoxStyle(focusPill, curFocusBox, true);
@@ -203,20 +192,11 @@ function applyBoxStyle(el: HTMLElement, box: WordBox, immediate: boolean, dx = 0
   el.style.width = `${box.w.toFixed(1)}px`;
   el.style.height = `${box.h.toFixed(1)}px`;
   if (immediate) {
-    // Flush transform/dimensions synchronously before re-enabling transitions
     void el.offsetWidth;
     el.classList.remove('no-anim');
   }
 }
 
-/**
- * Seamlessly animate the single floating playhead pill & glowing underline.
- * - Same line: smooth horizontal glide & underline stretch
- * - Direct vertical line-to-line movement: smooth vertical glide
- * - Reading-order line wrap (right end of line k -> left start of line k+1, or reverse):
- *   outgoing ghost slips off the old line edge while the pill enters cleanly on the new line
- *   so it never slashes diagonally across the paragraph!
- */
 function moveFocusPill(wordIdx: number, rate: number, isWarp: boolean): void {
   const box = wordIdx >= 0 ? wordBoxes[wordIdx] : undefined;
   if (!box) {
@@ -252,7 +232,6 @@ function moveFocusPill(wordIdx: number, rate: number, isWarp: boolean): void {
   const prev = curFocusBox;
   const lineChanged = box.lineIdx !== prev.lineIdx;
   const dx = box.x - prev.x;
-  // Detect genuine reading-order line wrap (far right -> far left, or far left -> far right)
   const isWrapJump =
     lineChanged &&
     ((box.lineIdx > prev.lineIdx && dx < -110) ||
@@ -260,7 +239,6 @@ function moveFocusPill(wordIdx: number, rate: number, isWarp: boolean): void {
 
   if (isWrapJump) {
     const dir = box.lineIdx > prev.lineIdx ? 1 : -1;
-    // 1. Outgoing ghost slips cleanly off the old line edge and fades out
     focusGhost.classList.add('no-anim');
     focusGhost.style.transform = `translate3d(${prev.x.toFixed(1)}px, ${prev.y.toFixed(1)}px, 0)`;
     focusGhost.style.width = `${prev.w.toFixed(1)}px`;
@@ -271,7 +249,6 @@ function moveFocusPill(wordIdx: number, rate: number, isWarp: boolean): void {
     focusGhost.style.transform = `translate3d(${(prev.x + 14 * dir).toFixed(1)}px, ${prev.y.toFixed(1)}px, 0)`;
     focusGhost.style.opacity = '0';
 
-    // 2. Primary pill emerges smoothly from the new line's leading edge
     focusPill.classList.add('no-anim');
     focusPill.style.transform = `translate3d(${(box.x - 14 * dir).toFixed(1)}px, ${box.y.toFixed(1)}px, 0)`;
     focusPill.style.width = `${box.w.toFixed(1)}px`;
@@ -282,7 +259,6 @@ function moveFocusPill(wordIdx: number, rate: number, isWarp: boolean): void {
     focusPill.style.transform = `translate3d(${box.x.toFixed(1)}px, ${box.y.toFixed(1)}px, 0)`;
     focusPill.style.opacity = '1';
   } else {
-    // Same-line glide or direct vertical line-to-line scrub: one continuous motion!
     focusPill.style.transform = `translate3d(${box.x.toFixed(1)}px, ${box.y.toFixed(1)}px, 0)`;
     focusPill.style.width = `${box.w.toFixed(1)}px`;
     focusPill.style.height = `${box.h.toFixed(1)}px`;
@@ -319,10 +295,7 @@ function moveTargetPill(wordIdx: number): void {
   }
   if (wordIdx === curTargetWord) return;
   const prev = curTargetWord >= 0 ? wordBoxes[curTargetWord] : null;
-  const wrapJump =
-    prev &&
-    box.lineIdx !== prev.lineIdx &&
-    Math.abs(box.x - prev.x) > 140;
+  const wrapJump = prev && box.lineIdx !== prev.lineIdx && Math.abs(box.x - prev.x) > 140;
   if (wrapJump) {
     applyBoxStyle(targetPill, box, true);
   } else {
@@ -343,9 +316,9 @@ function hideTargetPill(): void {
 // ---- Status & Visual Sync ----
 
 function idleStatusText(): string {
-  if (!synth) return 'Loading WASM…';
-  if (!audioUnlocked) {
-    return isCoarsePointer ? 'Tap any word' : 'Click any word for audio';
+  if (!synth) return 'Loading…';
+  if (!scrubArmed) {
+    return isCoarsePointer ? 'Tap any word' : 'Click any word';
   }
   const name = BACKEND_SHORT[synth.backend];
   const rt = lastRealtimeX > 0 ? ` · ${lastRealtimeX.toFixed(0)}× RT` : '';
@@ -355,7 +328,7 @@ function idleStatusText(): string {
 function updateStatusIdle(): void {
   statusDot.classList.remove('speaking', 'warping');
   if (synth) statusDot.classList.add('ready');
-  statusBtn.classList.toggle('needs-audio', !audioUnlocked);
+  statusBtn.classList.toggle('needs-start', !scrubArmed);
   statusBtn.classList.remove('live-rate');
   statusBtn.textContent = idleStatusText();
 }
@@ -380,10 +353,14 @@ function applyVisualState(state: ScrubberVisualState): void {
       ? state.targetWordIndex
       : -1;
   if (nextTarget >= 0) moveTargetPill(nextTarget);
-  else hideTargetPill();
+  else if (scrubArmed) hideTargetPill();
 
-  if (!audioUnlocked) return;
-  statusBtn.classList.remove('needs-audio');
+  if (!scrubArmed) {
+    updateStatusIdle();
+    return;
+  }
+
+  statusBtn.classList.remove('needs-start');
 
   if (!state.playing) {
     statusBtn.classList.remove('live-rate');
@@ -395,11 +372,10 @@ function applyVisualState(state: ScrubberVisualState): void {
     const absRate = Math.abs(state.rate);
     const dir = state.rate < 0 ? '« ' : '» ';
     statusBtn.classList.add('live-rate');
-    statusBtn.textContent = `${dir}${absRate.toFixed(1)}× warp`;
+    statusBtn.textContent = `${dir}${absRate.toFixed(1)}×`;
   } else if (isElastic && state.rate > baseRate + 0.05) {
     statusBtn.classList.add('live-rate');
-    const tag = state.rate >= 2.6 ? 'skim' : 'elastic';
-    statusBtn.textContent = `${state.rate.toFixed(2)}× ${tag}`;
+    statusBtn.textContent = `${state.rate.toFixed(2)}×`;
   } else {
     statusBtn.classList.remove('live-rate');
     const rt = lastRealtimeX > 0 ? ` · ${lastRealtimeX.toFixed(0)}× RT` : '';
@@ -412,11 +388,23 @@ function applyMetrics(metrics: ScrubberMetrics): void {
   if (metrics.xRealtime > 0) lastRealtimeX = metrics.xRealtime;
 }
 
+// ---- Stop / Disarm (Identical to Initial State) ----
+
+function stopAndDisarm(): void {
+  scrubArmed = false;
+  scrubber?.stop();
+  hideFocusPill();
+  hideTargetPill();
+  lastScrubbedWord = -1;
+  updateStatusIdle();
+}
+
 // ---- Passage Rendering & Zero-Layout-Shift In-Place Editing ----
 
 function renderTextWall(title: string, text: string): void {
   activeText = text;
   passageTitle.textContent = title;
+  scrubArmed = false;
   hideFocusPill();
   hideTargetPill();
   lastScrubbedWord = -1;
@@ -438,6 +426,7 @@ function renderTextWall(title: string, text: string): void {
     }
   }
   textWall.replaceChildren(frag);
+  updateStatusIdle();
   requestAnimationFrame(measureWordBoxes);
 }
 
@@ -450,9 +439,7 @@ function autoSizeEditor(minHeightPx: number): void {
 
 function enterEditMode(): void {
   if (isEditing) return;
-  scrubber?.stop();
-  hideFocusPill();
-  hideTargetPill();
+  stopAndDisarm();
   editBaselineHeight = textWall.getBoundingClientRect().height;
   textEditor.value = activeText;
   textEditor.classList.remove('hidden');
@@ -483,7 +470,7 @@ function exitEditMode(applyChanges: boolean): void {
   }
 }
 
-// ---- Audio Unlock (Zero-Friction Synchronous Gesture Unlock) ----
+// ---- Audio Unlock & Arming ----
 
 async function ensureAudioUnlocked(): Promise<boolean> {
   if (audioUnlocked) return true;
@@ -491,11 +478,19 @@ async function ensureAudioUnlocked(): Promise<boolean> {
     await player.unlock();
     audioUnlocked = true;
     scrubber?.syncPlayer();
-    updateStatusIdle();
     return true;
   } catch {
     return false;
   }
+}
+
+async function armAndStartAt(wordIndex: number, immediate: boolean): Promise<void> {
+  const ok = await ensureAudioUnlocked();
+  if (!ok || !scrubber || wordIndex < 0) return;
+  scrubArmed = true;
+  lastScrubbedWord = wordIndex;
+  updateStatusIdle();
+  scrubber.scrubToWord(wordIndex, { immediate });
 }
 
 // ---- Engine Initialization ----
@@ -520,7 +515,8 @@ function attachScrubber(): void {
 
 async function initEngine(backend: BackendKind): Promise<void> {
   currentBackend = backend;
-  statusBtn.textContent = 'Loading WASM…';
+  scrubArmed = false;
+  statusBtn.textContent = 'Loading…';
   scrubber?.stop();
   workerClient?.dispose();
   workerClient = null;
@@ -552,7 +548,7 @@ async function initEngine(backend: BackendKind): Promise<void> {
   }
 }
 
-// ---- Zero-Reflow Word Hit-Testing (Cached Geometry for Silky Touch & Hover) ----
+// ---- Zero-Reflow Word Hit-Testing ----
 
 function findWordAtPoint(clientX: number, clientY: number): number {
   if (wordBoxes.length === 0) measureWordBoxes();
@@ -587,7 +583,7 @@ textWall.addEventListener('pointerover', (e) => {
   const idx = Number(target.dataset.w);
   if (Number.isNaN(idx)) return;
 
-  if (audioUnlocked && scrubber) {
+  if (scrubArmed && audioUnlocked && scrubber) {
     if (idx === lastScrubbedWord) return;
     lastScrubbedWord = idx;
     scrubber.scrubToWord(idx);
@@ -598,7 +594,7 @@ textWall.addEventListener('pointerover', (e) => {
 
 textWall.addEventListener('pointerleave', () => {
   lastScrubbedWord = -1;
-  if (!audioUnlocked) hideTargetPill();
+  if (!scrubArmed) hideTargetPill();
 });
 
 textWall.addEventListener('click', (e) => {
@@ -610,12 +606,9 @@ textWall.addEventListener('click', (e) => {
       ? Number(target.dataset.w)
       : findWordAtPoint(e.clientX, e.clientY);
 
-  void ensureAudioUnlocked().then((ok) => {
-    if (ok && scrubber && idx >= 0 && !Number.isNaN(idx)) {
-      lastScrubbedWord = idx;
-      scrubber.scrubToWord(idx, { immediate: true });
-    }
-  });
+  if (idx >= 0 && !Number.isNaN(idx)) {
+    void armAndStartAt(idx, true);
+  }
 });
 
 // ---- Mobile Touch Gesture Engine (Zero Scroll Conflict) ----
@@ -659,9 +652,8 @@ textWall.addEventListener(
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         navigator.vibrate(10);
       }
-      if (touchStartWord >= 0 && scrubber && audioUnlocked) {
-        lastScrubbedWord = touchStartWord;
-        scrubber.scrubToWord(touchStartWord);
+      if (touchStartWord >= 0) {
+        void armAndStartAt(touchStartWord, !scrubArmed);
       }
     }, 180);
   },
@@ -699,14 +691,12 @@ textWall.addEventListener(
     if (touchMode === 'scrub') {
       e.preventDefault();
       const idx = findWordAtPoint(t.clientX, t.clientY);
-      if (idx >= 0 && idx !== lastScrubbedWord && scrubber) {
-        lastScrubbedWord = idx;
-        if (audioUnlocked) {
+      if (idx >= 0 && idx !== lastScrubbedWord) {
+        if (scrubArmed && audioUnlocked && scrubber) {
+          lastScrubbedWord = idx;
           scrubber.scrubToWord(idx);
         } else {
-          void ensureAudioUnlocked().then((ok) => {
-            if (ok && scrubber) scrubber.scrubToWord(idx);
-          });
+          void armAndStartAt(idx, true);
         }
       }
     }
@@ -722,12 +712,7 @@ textWall.addEventListener('touchend', () => {
   lastTouchEndTime = performance.now();
 
   if (wasTap && tapWord >= 0) {
-    void ensureAudioUnlocked().then((ok) => {
-      if (ok && scrubber) {
-        lastScrubbedWord = tapWord;
-        scrubber.scrubToWord(tapWord, { immediate: true });
-      }
-    });
+    void armAndStartAt(tapWord, true);
   }
 });
 
@@ -738,12 +723,8 @@ textWall.addEventListener('touchcancel', () => {
 // ---- Compact Bar Controls ----
 
 statusBtn.addEventListener('click', () => {
-  if (!audioUnlocked) {
-    void ensureAudioUnlocked().then((ok) => {
-      if (ok && scrubber && doc.words.length > 0) {
-        scrubber.scrubToWord(0, { immediate: true });
-      }
-    });
+  if (!scrubArmed && doc.words.length > 0) {
+    void armAndStartAt(0, true);
   }
 });
 
@@ -774,23 +755,12 @@ textEditor.addEventListener('keydown', (e) => {
   }
 });
 
-muteBtn.addEventListener('click', () => {
-  muted = !muted;
-  player.setMuted(muted);
-  muteBtn.textContent = muted ? 'Unmute' : 'Mute';
-  muteBtn.classList.toggle('accent', muted);
-});
-
 stopBtn.addEventListener('click', () => {
   if (isEditing) {
     exitEditMode(false);
     return;
   }
-  scrubber?.stop();
-  hideFocusPill();
-  hideTargetPill();
-  lastScrubbedWord = -1;
-  updateStatusIdle();
+  stopAndDisarm();
 });
 
 backendSelect.addEventListener('change', () => {
@@ -800,11 +770,7 @@ backendSelect.addEventListener('change', () => {
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !isEditing) {
-    scrubber?.stop();
-    hideFocusPill();
-    hideTargetPill();
-    lastScrubbedWord = -1;
-    updateStatusIdle();
+    stopAndDisarm();
   }
 });
 
@@ -829,7 +795,6 @@ PASSAGES.forEach((passage, idx) => {
   passageTabs.appendChild(btn);
 });
 
-// Keep word geometry cache synced on viewport resize or web-font swap
 if (typeof ResizeObserver === 'function') {
   const ro = new ResizeObserver(() => measureWordBoxes());
   ro.observe(proseSlot);
