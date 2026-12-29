@@ -66,6 +66,15 @@ export function extractPhraseWindow(
       if (wordIndices.length >= maxWords) break;
       wordIndices.push(seg.wordIndex);
       text += seg.segment;
+      if (wordIndices.length >= maxWords) {
+        // Attach immediately following sentence-ending punctuation if present, then stop cleanly
+        const next = segments[i + 1];
+        if (next && !next.isWordLike && /[.!?]/.test(next.segment)) {
+          const punct = next.segment.trim();
+          if (punct) text += punct[0];
+        }
+        break;
+      }
     } else {
       text += seg.segment;
       if (wordIndices.length > 0 && CLAUSE_BREAK_RE.test(seg.segment)) {

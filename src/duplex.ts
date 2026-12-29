@@ -280,6 +280,8 @@ export class VeloxDuplexSession implements AsyncIterable<AudioChunk> {
 
   private enqueuePhrase(phrase: string): void {
     if (this.closed) return;
+    // Skip punctuation-only or whitespace-only chunks that have no speakable tokens
+    if (!/[\p{L}\p{N}]/u.test(phrase)) return;
     if (this.mode === 'scrub') {
       // In scrub mode, incoming words replace any queued backlog for minimal latency
       this.queue.length = 0;
