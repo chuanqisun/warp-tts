@@ -827,12 +827,17 @@ typeBtn.addEventListener('click', () => {
 textEditor.addEventListener('input', () => {
   if (!isTypingMode) return;
   const val = textEditor.value;
+  const caret = textEditor.selectionStart ?? val.length;
   activeText = val;
   void ensureAudioUnlocked();
-  const nextDoc = liveTyper ? liveTyper.updateText(val) : segmentDocument(val, 'en');
+  const nextDoc = liveTyper ? liveTyper.updateText(val, caret) : segmentDocument(val, 'en');
   rebuildWordSpans(nextDoc, val, true);
   measureWordBoxes();
   syncEditorHeight();
+});
+
+textEditor.addEventListener('pointerdown', () => {
+  if (isTypingMode) liveTyper?.notifyCursorMoved();
 });
 
 textEditor.addEventListener('keydown', (e) => {
@@ -843,6 +848,18 @@ textEditor.addEventListener('keydown', (e) => {
     e.preventDefault();
     exitTypeMode();
   } else {
+    if (
+      e.key === 'ArrowLeft' ||
+      e.key === 'ArrowRight' ||
+      e.key === 'ArrowUp' ||
+      e.key === 'ArrowDown' ||
+      e.key === 'Home' ||
+      e.key === 'End' ||
+      e.key === 'PageUp' ||
+      e.key === 'PageDown'
+    ) {
+      liveTyper?.notifyCursorMoved();
+    }
     void ensureAudioUnlocked();
   }
 });

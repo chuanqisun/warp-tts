@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Demo App: Live Type-to-Speak Controller
 //
-// Speaks each newly committed word immediately after the user presses Space (or Enter),
-// using local sentence context for natural prosody, trimming trailing silence for flow,
-// engaging WSOLA elastic catch-up when typing outpaces speech, and emitting exact word
-// indices compatible with the floating highlight pill UI.
+// Triggers strictly on caret-local word-boundary insertions (Space, Enter, or pasted phrases),
+// never re-speaks later lines or individual keystrokes during mid-document edits, terminates
+// live synthesis with punctuation + forward-anchored tail trimming to eliminate vocoder tail
+// artifacts, and keeps the floating focus highlight pill synchronized with every spoken word.
 
 import {
   DEFAULT_SEED,
@@ -32,24 +32,44 @@ export interface LiveTyperOptions {
   onState?: (state: ScrubberVisualState) => void;
 }
 
-export interface CommittedWordBoundary {
-  /** Number of leading `doc.words` committed (followed by whitespace). */
-  committedCount: number;
-  /** Full segmented document for the current input string. */
-  doc: SegmentedDocument;
+export interface TextEditDiff {
+  prefixLen: number;
+  suffixLen: number;
+  inserted: string;
+  deleted: string;
+}
+
+export interface QueuedWordBatch {
+  sentenceIndex: number;
+  /** Exact text passed to the synthesizer (always punctuated for clean vocoder termination). */
+  synthText: string;
+  /** Character start of `synthText` (excluding any appended virtual comma) in `doc`. */
+  sliceStartChar: number;
+  /** Context + newly committed words aligned to `synthText`. */
+  ctxWords: WordSegment[];
+  /** Offset into `ctxWords` where newly committed words begin. */
+  newOffset: number;
+  /** Trailing punctuation actually present in the user's text (e.g. '.', '?', ','). */
+  userPunct: string;
+  /** Timestamp when the boundary keystroke happened (for live latency readout). */
+  triggerMs: number;
 }
 
 const MAX_LIVE_SLOTS = 512;
-const FADE_IN_SAMPLES = Math.round(SAMPLE_RATE * 0.003); // 3 ms click-free edge
-const FADE_OUT_SAMPLES = Math.round(SAMPLE_RATE * 0.005); // 5 ms click-free edge
-const SILENCE_RMS = 0.012;
+const FADE_IN_SAMPLES = Math.round(SAMPLE_RATE * 0.004); // 4 ms click-free onset
+const FADE_OUT_SAMPLES = Math.round(SAMPLE_RATE * 0.014); // 14 ms smooth tail decay
+// > winSize (640 samples) of pure zero padding guarantees AudioWorklet WSOLA olaPrevTail
+// drains completely to 0.000 before entering silent wait, preventing any end-of-word pop.
+const ZERO_DRAIN_PAD_SAMPLES = 768; // 32 ms at 24 kHz
+const SILENCE_RMS = 0.008;
 const SCAN_STEP = 96; // 4 ms stride at 24 kHz
+const MAX_FORWARD_RELEASE_SAMPLES = Math.round(SAMPLE_RATE * 0.12); // 120 ms plosive release cap
 
 function nowMs(): number {
   return typeof performance !== 'undefined' ? performance.now() : Date.now();
 }
 
-function frameRms(pcm: Float32Array, center: number, halfWin = 144): number {
+function frameRms(pcm: Float32Array, center: number, halfWin = 120): number {
   const a = Math.max(0, center - halfWin);
   const b = Math.min(pcm.length, center + halfWin);
   if (b <= a) return 0;
@@ -74,36 +94,55 @@ function concatFloat32(parts: Float32Array[], totalLen: number): Float32Array {
   return out;
 }
 
-function applyEdgeFades(pcm: Float32Array, fadeIn: number, fadeOut: number): Float32Array {
-  const n = pcm.length;
-  if (n === 0) return pcm;
-  const fi = Math.min(fadeIn, Math.floor(n / 3));
-  for (let i = 0; i < fi; i++) {
-    pcm[i] *= Math.sin((i / fi) * Math.PI * 0.5);
-  }
-  const fo = Math.min(fadeOut, Math.floor(n / 3));
-  for (let i = 0; i < fo; i++) {
-    pcm[n - 1 - i] *= Math.sin((i / fo) * Math.PI * 0.5);
-  }
-  return pcm;
-}
-
 /**
- * Compute how many leading words in `text` are committed (followed by at least one space,
- * tab, or newline so the user has finished typing that word).
+ * Compute the exact minimal single-region diff between `prevText` and `nextText`,
+ * using `caretPos` (the post-edit `selectionStart`) to disambiguate repeated characters
+ * such as repeated spaces or newlines.
  */
-export function detectCommittedWords(text: string, locale = 'en'): CommittedWordBoundary {
-  const doc = segmentDocument(text, locale);
-  let committedCount = 0;
-  for (let i = 0; i < doc.words.length; i++) {
-    const w = doc.words[i];
-    if (w.end < text.length && /\s/.test(text.slice(w.end))) {
-      committedCount = i + 1;
-    } else {
-      break;
+export function computeTextEdit(
+  prevText: string,
+  nextText: string,
+  caretPos?: number,
+): TextEditDiff {
+  const minLen = Math.min(prevText.length, nextText.length);
+  const maxPrefix =
+    caretPos !== undefined && caretPos >= 0
+      ? Math.min(minLen, caretPos)
+      : minLen;
+
+  let prefixLen = 0;
+  while (prefixLen < maxPrefix && prevText[prefixLen] === nextText[prefixLen]) {
+    prefixLen++;
+  }
+
+  let suffixLen = 0;
+  const maxSuffix = Math.min(prevText.length - prefixLen, nextText.length - prefixLen);
+  while (
+    suffixLen < maxSuffix &&
+    prevText[prevText.length - 1 - suffixLen] === nextText[nextText.length - 1 - suffixLen]
+  ) {
+    suffixLen++;
+  }
+
+  // When caretPos is known and the insertion occurred just before caretPos, pull prefixLen
+  // left if repeated characters caused the diff window to sit right of the caret.
+  if (caretPos !== undefined && caretPos >= 0 && caretPos <= nextText.length) {
+    const diffEnd = nextText.length - suffixLen;
+    if (caretPos < diffEnd && caretPos >= prefixLen) {
+      const shift = diffEnd - caretPos;
+      if (prefixLen >= shift) {
+        prefixLen -= shift;
+        suffixLen += shift;
+      }
     }
   }
-  return { committedCount, doc };
+
+  return {
+    prefixLen,
+    suffixLen,
+    inserted: nextText.slice(prefixLen, nextText.length - suffixLen),
+    deleted: prevText.slice(prefixLen, prevText.length - suffixLen),
+  };
 }
 
 /**
@@ -125,25 +164,65 @@ function trailingPunctuation(text: string, word: WordSegment): string {
 }
 
 /**
- * Trim excess trailing silence at the end of a synthesized live word/burst while
- * preserving natural pauses for commas and sentence-ending punctuation.
+ * Find the exact clean end sample for the final word in a synthesized utterance by scanning
+ * FORWARD from the host CTC `wordEndSample` (never backward from `pcm.length`, which avoids
+ * any late neural-vocoder tail artifacts), preserving final plosive releases, applying a smooth
+ * cosine fade-out, and appending pure zero drain padding so the AudioWorklet stops click-free.
  */
-function trimTrailingSilence(pcm: Float32Array, trailingPunct: string): Float32Array {
-  if (pcm.length <= 480) return pcm;
-  let lastVoiced = pcm.length - 1;
-  for (let s = pcm.length - 1; s >= 0; s -= SCAN_STEP) {
-    if (frameRms(pcm, s) >= SILENCE_RMS) {
-      lastVoiced = Math.min(pcm.length, s + SCAN_STEP);
-      break;
+export function buildCleanWordTail(
+  fullPcm: Float32Array,
+  startSample: number,
+  wordEndSample: number,
+  userPunct: string,
+  fadeIn: boolean,
+): Float32Array {
+  const n = fullPcm.length;
+  const s0 = Math.max(0, Math.min(n - 1, startSample));
+  const anchorEnd = Math.max(s0 + 240, Math.min(n, wordEndSample));
+  const maxScan = Math.min(n, anchorEnd + MAX_FORWARD_RELEASE_SAMPLES);
+
+  // Follow voiced/plosive energy forward from wordEndSample until 20 ms of quiet floor
+  let speechEnd = anchorEnd;
+  let quietRun = 0;
+  for (let s = anchorEnd; s < maxScan; s += SCAN_STEP) {
+    if (frameRms(fullPcm, s) >= SILENCE_RMS) {
+      speechEnd = Math.min(n, s + SCAN_STEP);
+      quietRun = 0;
+    } else {
+      quietRun += SCAN_STEP;
+      if (quietRun >= 480) break; // 20 ms of quiet confirms word release is finished
     }
   }
-  const padSamples = /[.!?]/.test(trailingPunct)
-    ? Math.round(SAMPLE_RATE * 0.14) // 140 ms sentence cadence
-    : /[,;:]/.test(trailingPunct)
-      ? Math.round(SAMPLE_RATE * 0.085) // 85 ms clause pause
-      : Math.round(SAMPLE_RATE * 0.03); // 30 ms crisp inter-word flow
-  const end = Math.min(pcm.length, Math.max(480, lastVoiced + padSamples));
-  return pcm.slice(0, end);
+
+  // Smooth fade-out right after natural word release
+  const voicedEnd = Math.min(n, Math.max(s0 + 240, speechEnd + 240));
+  const voicedLen = voicedEnd - s0;
+  if (voicedLen < 160) return new Float32Array(0);
+
+  // Natural rhythmic gap after punctuated words plus guaranteed zero drain cushion
+  const punctPad = /[.!?]/.test(userPunct)
+    ? Math.round(SAMPLE_RATE * 0.11)
+    : /[,;:]/.test(userPunct)
+      ? Math.round(SAMPLE_RATE * 0.06)
+      : 0;
+  const tailZeros = Math.max(ZERO_DRAIN_PAD_SAMPLES, punctPad + ZERO_DRAIN_PAD_SAMPLES);
+
+  const out = new Float32Array(voicedLen + tailZeros);
+  out.set(fullPcm.subarray(s0, voicedEnd), 0);
+
+  if (fadeIn) {
+    const fi = Math.min(FADE_IN_SAMPLES, Math.floor(voicedLen / 3));
+    for (let i = 0; i < fi; i++) {
+      out[i] *= Math.sin((i / fi) * Math.PI * 0.5);
+    }
+  }
+
+  const fo = Math.min(FADE_OUT_SAMPLES, Math.floor(voicedLen / 3));
+  for (let i = 0; i < fo; i++) {
+    out[voicedLen - 1 - i] *= Math.sin((i / fo) * Math.PI * 0.5);
+  }
+
+  return out;
 }
 
 interface SlotWordMapping {
@@ -154,11 +233,12 @@ interface SlotWordMapping {
 /**
  * Live type-to-speak orchestrator built on top of `StreamingSynthesizer` and `AudioPlayer`.
  *
- * Appends each newly Space-committed word onto an active Worklet timeline so:
- * - Typing slowly speaks each word within ~1-3 ms of pressing Space.
- * - Typing faster than speech smoothly accelerates via WSOLA catch-up and settles back
- *   to `baseRate` on the latest word without dropping a syllable.
- * - Playhead word highlights stay 100% synchronized with the existing floating highlight UI.
+ * Key invariants:
+ * - Typing non-whitespace letters anywhere in a multi-line document NEVER triggers speech.
+ * - Moving the cursor and pressing Space/Enter on already-existing text NEVER re-speaks old words.
+ * - Pressing Space (or Enter) right after typing a word speaks ONLY that newly finished word
+ *   (with local same-sentence prosodic context and terminal punctuation so the vocoder produces
+ *   zero trailing noise artifacts), catching up smoothly via WSOLA when typing fast.
  */
 export class LiveTypeSpeaker {
   private synth: StreamingSynthesizer;
@@ -174,12 +254,12 @@ export class LiveTypeSpeaker {
   private baseRate: number;
   private active = false;
 
-  // Document & commitment tracking
+  // Document & caret-local dirty tracking
   private currentText = '';
   private doc: SegmentedDocument = segmentDocument('', 'en');
-  private desiredWordCount = 0;
-  private synthesizedWordCount = 0;
-  private committedTexts: string[] = [];
+  /** True only while the user has actively typed/edited characters into the word at the caret. */
+  private dirtyWord = false;
+  private readonly pendingBatches: QueuedWordBatch[] = [];
 
   // Timeline slot tracking
   private timelineId = 10000;
@@ -197,7 +277,6 @@ export class LiveTypeSpeaker {
   private liveRate = 1.0;
   private lastLatencyMs = 0;
   private synthSeq = 0;
-  private lastTriggerMs = 0;
 
   // Async synthesis worker queue
   private draining = false;
@@ -244,35 +323,35 @@ export class LiveTypeSpeaker {
   }
 
   /**
+   * Call when the user explicitly relocates the caret via click or navigation keys so
+   * pressing Enter/Space after jumping onto an existing word does not re-speak it.
+   */
+  notifyCursorMoved(): void {
+    this.dirtyWord = false;
+  }
+
+  /**
    * Enter live typing mode initialized with `initialText`.
-   * Any words already followed by whitespace in `initialText` are marked as already spoken
-   * so resuming an existing draft speaks only newly typed words.
    */
   start(initialText: string): SegmentedDocument {
     this.stopAudioOnly();
     this.active = true;
     this.currentText = initialText;
-    const { committedCount, doc } = detectCommittedWords(initialText, this.locale);
-    this.doc = doc;
-    this.desiredWordCount = committedCount;
-    this.synthesizedWordCount = committedCount;
-    this.committedTexts = doc.words.slice(0, committedCount).map((w) => w.segment);
+    this.doc = segmentDocument(initialText, this.locale);
+    this.dirtyWord = false;
+    this.pendingBatches.length = 0;
     this.resetTimelineState();
     this.emitState();
-    return doc;
+    return this.doc;
   }
 
   /**
-   * Stop speech and silence audio while staying in live typing mode, advancing the
-   * commitment frontier to whatever is already typed so typing continues cleanly.
+   * Stop speech and silence audio while staying in live typing mode.
    */
   stopSpeech(): void {
     this.stopAudioOnly();
-    const { committedCount, doc } = detectCommittedWords(this.currentText, this.locale);
-    this.doc = doc;
-    this.desiredWordCount = committedCount;
-    this.synthesizedWordCount = committedCount;
-    this.committedTexts = doc.words.slice(0, committedCount).map((w) => w.segment);
+    this.dirtyWord = false;
+    this.pendingBatches.length = 0;
     this.resetTimelineState();
     this.emitState();
   }
@@ -283,51 +362,80 @@ export class LiveTypeSpeaker {
   deactivate(): void {
     this.stopAudioOnly();
     this.active = false;
+    this.dirtyWord = false;
+    this.pendingBatches.length = 0;
     this.resetTimelineState();
     this.emitState();
   }
 
   /**
-   * Process live text updates on every keystroke/paste.
+   * Process a live textarea edit using the exact caret position (`selectionStart`).
    * Returns the updated `SegmentedDocument` so the mirrored text wall stays in lockstep.
    */
-  updateText(text: string): SegmentedDocument {
-    this.currentText = text;
-    const { committedCount, doc } = detectCommittedWords(text, this.locale);
-    this.doc = doc;
+  updateText(nextText: string, caretPos?: number): SegmentedDocument {
+    const prevText = this.currentText;
+    const prevDoc = this.doc;
+    const nextDoc = segmentDocument(nextText, this.locale);
 
-    if (!this.active) return doc;
+    this.currentText = nextText;
+    this.doc = nextDoc;
 
-    // Detect if the user edited or deleted inside previously committed words
-    let commonPrefix = 0;
-    const limit = Math.min(this.committedTexts.length, committedCount);
-    while (
-      commonPrefix < limit &&
-      this.committedTexts[commonPrefix] === doc.words[commonPrefix].segment
-    ) {
-      commonPrefix++;
+    if (!this.active || nextText === prevText) {
+      return nextDoc;
     }
 
-    if (commonPrefix < this.committedTexts.length) {
-      // User backspaced or edited an earlier committed word: align frontier cleanly
-      this.committedTexts = doc.words.slice(0, commonPrefix).map((w) => w.segment);
-      this.synthesizedWordCount = Math.min(this.synthesizedWordCount, commonPrefix);
-      if (this.playheadWordIndex >= commonPrefix) {
+    const diff = computeTextEdit(prevText, nextText, caretPos);
+    this.remapActiveWordIndices(prevDoc, nextDoc, diff.prefixLen);
+
+    // Pure deletion (Backspace / Delete / Cut): never trigger speech!
+    if (diff.inserted.length === 0) {
+      if (diff.deleted.length > 0 && !/\s/.test(diff.deleted)) {
+        // User is editing characters inside a word; keep dirtyWord false until they type new chars
+        // or commit a newly edited word.
+      }
+      if (nextDoc.words.length === 0) {
         this.stopAudioOnly();
+        this.pendingBatches.length = 0;
         this.resetTimelineState();
         this.emitState();
       }
+      return nextDoc;
     }
 
-    this.desiredWordCount = committedCount;
-    if (this.desiredWordCount > this.synthesizedWordCount) {
-      this.lastTriggerMs = nowMs();
-      this.targetWordIndex = this.desiredWordCount - 1;
-      this.committedTexts = doc.words.slice(0, this.desiredWordCount).map((w) => w.segment);
+    const hasWhitespace = /\s/.test(diff.inserted);
+    const hasWordChar = /[\p{L}\p{N}]/u.test(diff.inserted);
+
+    // Typing ordinary letters/punctuation without pressing Space or Enter: NEVER speak!
+    if (!hasWhitespace) {
+      if (hasWordChar) {
+        this.dirtyWord = true;
+      }
+      return nextDoc;
+    }
+
+    // Inserted text contains whitespace (Space, Enter, Tab, or multi-word paste).
+    // Determine which exact words inside/immediately before this edit were just committed.
+    const commitBatches = this.extractCommittedBatches(nextText, nextDoc, diff, hasWordChar);
+
+    // If trailing characters after the last inserted whitespace contain word chars (e.g. paste
+    // ending mid-word "hello wor"), mark dirtyWord=true; otherwise clear it.
+    const lastWsInInserted = findLastWhitespaceIndex(diff.inserted);
+    const trailingAfterWs = diff.inserted.slice(lastWsInInserted + 1);
+    this.dirtyWord = /[\p{L}\p{N}]/u.test(trailingAfterWs);
+
+    if (commitBatches.length > 0) {
+      for (const batch of commitBatches) {
+        this.pendingBatches.push(batch);
+      }
+      const lastBatch = commitBatches[commitBatches.length - 1];
+      const lastWord = lastBatch.ctxWords[lastBatch.ctxWords.length - 1];
+      if (lastWord) {
+        this.targetWordIndex = lastWord.wordIndex;
+      }
       void this.drainQueue();
     }
 
-    return doc;
+    return nextDoc;
   }
 
   dispose(): void {
@@ -335,6 +443,154 @@ export class LiveTypeSpeaker {
     this.unsubTlPos?.();
     this.unsubTlEnd?.();
     this.unsubAudioState?.();
+  }
+
+  // ---- Caret-Local Word Commit Extraction ----
+
+  private extractCommittedBatches(
+    text: string,
+    doc: SegmentedDocument,
+    diff: TextEditDiff,
+    insertedHasWordChars: boolean,
+  ): QueuedWordBatch[] {
+    const lastWsRel = findLastWhitespaceIndex(diff.inserted);
+    if (lastWsRel < 0) return [];
+
+    const commitBoundaryChar = diff.prefixLen + lastWsRel;
+    const triggerMs = nowMs();
+
+    // Case A: Pure whitespace keystroke (Space / Enter / Tab)
+    if (!insertedHasWordChars) {
+      // Only speak if the user actively typed/edited the word right before this whitespace
+      // AND the character immediately preceding the whitespace is not itself whitespace.
+      if (!this.dirtyWord || diff.prefixLen === 0) return [];
+      if (/\s/.test(text[diff.prefixLen - 1])) return [];
+
+      // Locate the single word ending immediately before diff.prefixLen (allowing attached punct)
+      const wordIdx = findWordEndingBefore(text, doc.words, diff.prefixLen);
+      if (wordIdx < 0) return [];
+
+      const batch = this.buildBatchForWordRange(text, doc, wordIdx, wordIdx, triggerMs);
+      return batch ? [batch] : [];
+    }
+
+    // Case B: Pasted or IME-committed text containing both word characters and whitespace.
+    // Find all words intersecting [diff.prefixLen, commitBoundaryChar] that end <= commitBoundaryChar.
+    let firstIdx = -1;
+    let lastIdx = -1;
+    for (let i = 0; i < doc.words.length; i++) {
+      const w = doc.words[i];
+      if (w.end <= diff.prefixLen) continue;
+      if (w.end > commitBoundaryChar) break;
+      if (firstIdx < 0) firstIdx = i;
+      lastIdx = i;
+    }
+
+    // Also include a word completed across the left boundary if the paste started mid-word
+    // (e.g. user typed "hel" then pasted "lo world ").
+    if (diff.prefixLen > 0 && !/\s/.test(text[diff.prefixLen - 1])) {
+      const boundaryWord = findWordContainingOrEndingAt(doc.words, diff.prefixLen);
+      if (boundaryWord >= 0 && doc.words[boundaryWord].end <= commitBoundaryChar) {
+        if (firstIdx < 0 || boundaryWord < firstIdx) firstIdx = boundaryWord;
+        if (lastIdx < boundaryWord) lastIdx = boundaryWord;
+      }
+    }
+
+    if (firstIdx < 0 || lastIdx < firstIdx) return [];
+
+    // Group pasted words by sentence so prosody stays natural across sentence boundaries
+    const batches: QueuedWordBatch[] = [];
+    let curStart = firstIdx;
+    while (curStart <= lastIdx) {
+      const sentIdx = doc.wordToSentence[curStart] ?? 0;
+      let curEnd = curStart;
+      while (curEnd + 1 <= lastIdx && (doc.wordToSentence[curEnd + 1] ?? 0) === sentIdx) {
+        curEnd++;
+      }
+      const batch = this.buildBatchForWordRange(text, doc, curStart, curEnd, triggerMs);
+      if (batch) batches.push(batch);
+      curStart = curEnd + 1;
+    }
+    return batches;
+  }
+
+  private buildBatchForWordRange(
+    text: string,
+    doc: SegmentedDocument,
+    startWordIdx: number,
+    endWordIdx: number,
+    triggerMs: number,
+  ): QueuedWordBatch | null {
+    const sentIdx = doc.wordToSentence[startWordIdx] ?? 0;
+    const sentence = doc.sentences[sentIdx];
+    if (!sentence) return null;
+
+    const ctxStartIdx = Math.max(sentence.firstWordIndex, startWordIdx - this.contextWords);
+    const firstWord = doc.words[ctxStartIdx];
+    const lastWord = doc.words[endWordIdx];
+    if (!firstWord || !lastWord) return null;
+
+    const userPunct = trailingPunctuation(text, lastWord);
+    const sliceStartChar = firstWord.index;
+    const sliceEndChar = lastWord.end + userPunct.length;
+    const rawSlice = text.slice(sliceStartChar, sliceEndChar).trim();
+    if (!rawSlice) return null;
+
+    // Always terminate live synthesis with punctuation (',' for mid-sentence words, preserving
+    // user punctuation otherwise). Without terminal punctuation, the neural vocoder emits a
+    // late end-of-buffer noise burst ~150 ms after the word finishes.
+    const hasTerminalPunct = /[.!?,;:]$/.test(rawSlice);
+    const synthText = hasTerminalPunct ? rawSlice : `${rawSlice},`;
+
+    return {
+      sentenceIndex: sentIdx,
+      synthText,
+      sliceStartChar,
+      ctxWords: doc.words.slice(ctxStartIdx, endWordIdx + 1),
+      newOffset: startWordIdx - ctxStartIdx,
+      userPunct,
+      triggerMs,
+    };
+  }
+
+  /**
+   * Keep active highlight slot word indices accurate if the user inserts or deletes text
+   * earlier in the document while a later word is still finishing playback.
+   */
+  private remapActiveWordIndices(
+    prevDoc: SegmentedDocument,
+    nextDoc: SegmentedDocument,
+    editCharOffset: number,
+  ): void {
+    const deltaWords = nextDoc.words.length - prevDoc.words.length;
+    if (deltaWords === 0) return;
+
+    let editWordIdx = prevDoc.words.length;
+    for (let i = 0; i < prevDoc.words.length; i++) {
+      if (prevDoc.words[i].end >= editCharOffset) {
+        editWordIdx = i;
+        break;
+      }
+    }
+
+    const remap = (wIdx: number): number => {
+      if (wIdx < 0) return -1;
+      const shifted = wIdx >= editWordIdx ? wIdx + deltaWords : wIdx;
+      return shifted >= 0 && shifted < nextDoc.words.length ? shifted : -1;
+    };
+
+    for (let s = 0; s < this.slotWords.length; s++) {
+      const m = this.slotWords[s];
+      if (!m) continue;
+      const nextIdx = remap(m.wordIndex);
+      m.wordIndex = nextIdx;
+      if (nextIdx >= 0) {
+        m.sentenceIndex = nextDoc.wordToSentence[nextIdx] ?? m.sentenceIndex;
+      }
+    }
+
+    this.playheadWordIndex = remap(this.playheadWordIndex);
+    this.targetWordIndex = remap(this.targetWordIndex);
   }
 
   // ---- Internal Synthesis Queue & Timeline Feeding ----
@@ -395,63 +651,26 @@ export class LiveTypeSpeaker {
     this.draining = true;
 
     try {
-      while (this.active && this.synthesizedWordCount < this.desiredWordCount) {
-        const startWordIdx = this.synthesizedWordCount;
-        // Batch all newly committed words within the same sentence (usually 1 word on Space,
-        // or a whole clause on paste/fast typing) for natural prosody in a single WASM call!
-        const startSentIdx = this.doc.wordToSentence[startWordIdx] ?? 0;
-        let endWordIdx = startWordIdx;
-        while (
-          endWordIdx + 1 < this.desiredWordCount &&
-          this.doc.wordToSentence[endWordIdx + 1] === startSentIdx
-        ) {
-          endWordIdx++;
-        }
-
-        const sentence = this.doc.sentences[startSentIdx];
-        if (!sentence) {
-          this.synthesizedWordCount = endWordIdx + 1;
-          continue;
-        }
-
-        // Build local prosodic context slice from earlier words in the same sentence
-        const ctxStartIdx = Math.max(sentence.firstWordIndex, startWordIdx - this.contextWords);
-        const firstWord = this.doc.words[ctxStartIdx];
-        const lastWord = this.doc.words[endWordIdx];
-        if (!firstWord || !lastWord) {
-          this.synthesizedWordCount = endWordIdx + 1;
-          continue;
-        }
-
-        const trailPunct = trailingPunctuation(this.currentText, lastWord);
-        const sliceStartChar = firstWord.index;
-        const sliceEndChar = lastWord.end + trailPunct.length;
-        const synthText = this.currentText.slice(sliceStartChar, sliceEndChar).trim();
-
-        // Advance cursor before await so concurrent keystrokes extend desiredWordCount cleanly
-        this.synthesizedWordCount = endWordIdx + 1;
-        if (!synthText) continue;
-
-        const ctxWords = this.doc.words.slice(ctxStartIdx, endWordIdx + 1);
+      while (this.active && this.pendingBatches.length > 0) {
+        const batch = this.pendingBatches.shift()!;
         const syntheticSentence = {
-          sentenceIndex: startSentIdx,
-          text: synthText,
-          charStart: sliceStartChar,
-          charEnd: sliceStartChar + synthText.length,
-          firstWordIndex: ctxStartIdx,
-          lastWordIndex: endWordIdx,
-          words: ctxWords,
+          sentenceIndex: batch.sentenceIndex,
+          text: batch.synthText,
+          charStart: batch.sliceStartChar,
+          charEnd: batch.sliceStartChar + batch.synthText.length,
+          firstWordIndex: batch.ctxWords[0].wordIndex,
+          lastWordIndex: batch.ctxWords[batch.ctxWords.length - 1].wordIndex,
+          words: batch.ctxWords,
         };
 
         const abort = new AbortController();
         this.synthAbort = abort;
-        const t0 = this.lastTriggerMs > 0 ? this.lastTriggerMs : nowMs();
         const pcmParts: Float32Array[] = [];
         let totalSamples = 0;
         let hostTimings: WordTiming[] = [];
 
         try {
-          for await (const chunk of this.synth.synthesizeStream(synthText, {
+          for await (const chunk of this.synth.synthesizeStream(batch.synthText, {
             seed: this.seed,
             signal: abort.signal,
           })) {
@@ -481,29 +700,35 @@ export class LiveTypeSpeaker {
         );
         refineSeekOnsets(fullPcm, mapped);
 
-        // Extract per-word slices strictly for the NEWLY committed words [startWordIdx..endWordIdx]
-        const newOffset = startWordIdx - ctxStartIdx;
         const wordSlices: Array<{ wordIndex: number; pcm: Float32Array }> = [];
-
-        for (let i = newOffset; i < mapped.length; i++) {
+        for (let i = batch.newOffset; i < mapped.length; i++) {
           const cur = mapped[i];
+          const isFirstNew = i === batch.newOffset;
           const isLast = i === mapped.length - 1;
           const s0 = Math.max(0, Math.min(totalSamples - 1, cur.seekSample));
-          const s1 = isLast
-            ? totalSamples
-            : Math.max(s0, Math.min(totalSamples, mapped[i + 1].seekSample));
-          if (s1 - s0 < 160) continue;
 
-          let slice = fullPcm.slice(s0, s1);
+          let slice: Float32Array;
           if (isLast) {
-            slice = trimTrailingSilence(slice, trailPunct);
+            // Forward-anchored clean tail with fade-out and pure zero drain cushion
+            slice = buildCleanWordTail(
+              fullPcm,
+              s0,
+              cur.endSample,
+              batch.userPunct,
+              isFirstNew,
+            );
+          } else {
+            const s1 = Math.max(s0, Math.min(totalSamples, mapped[i + 1].seekSample));
+            if (s1 - s0 < 160) continue;
+            slice = fullPcm.slice(s0, s1);
+            if (isFirstNew) {
+              const fi = Math.min(FADE_IN_SAMPLES, Math.floor(slice.length / 3));
+              for (let k = 0; k < fi; k++) {
+                slice[k] *= Math.sin((k / fi) * Math.PI * 0.5);
+              }
+            }
           }
-          // Apply gentle micro-edge fades so appended slots join smoothly with zero clicks
-          applyEdgeFades(
-            slice,
-            i === newOffset ? FADE_IN_SAMPLES : 0,
-            isLast ? FADE_OUT_SAMPLES : 0,
-          );
+
           if (slice.length >= 160) {
             wordSlices.push({ wordIndex: cur.wordIndex, pcm: slice });
           }
@@ -511,16 +736,13 @@ export class LiveTypeSpeaker {
 
         if (wordSlices.length === 0) continue;
 
-        const latencyMs = Math.max(0.1, nowMs() - t0);
-        this.lastTriggerMs = 0;
-        this.lastLatencyMs = latencyMs;
+        this.lastLatencyMs = Math.max(0.1, nowMs() - batch.triggerMs);
         this.synthSeq++;
-
-        this.enqueueWordSlices(wordSlices, startSentIdx);
+        this.enqueueWordSlices(wordSlices, batch.sentenceIndex);
       }
     } finally {
       this.draining = false;
-      if (this.active && this.synthesizedWordCount < this.desiredWordCount) {
+      if (this.active && this.pendingBatches.length > 0) {
         void this.drainQueue();
       }
     }
@@ -543,7 +765,6 @@ export class LiveTypeSpeaker {
     const lastNewSlot = this.nextSlot - 1;
 
     if (!this.audioPlaying) {
-      // Audio was idle/drained: snap cleanly onto sample 0 of the first newly committed word
       this.audioPlaying = true;
       this.currentSlot = firstNewSlot;
       this.playheadWordIndex = wordSlices[0].wordIndex;
@@ -559,8 +780,6 @@ export class LiveTypeSpeaker {
       );
       this.targetWordIndex = -1;
     } else {
-      // Audio is actively playing an earlier word: engage WSOLA elastic catch-up straight
-      // to the onset of the latest committed word so speech catches up immediately without chopping!
       const backlog = lastNewSlot - Math.max(0, this.currentSlot);
       if (backlog >= 1) {
         this.targetWordIndex = wordSlices[wordSlices.length - 1].wordIndex;
@@ -588,7 +807,7 @@ export class LiveTypeSpeaker {
     this.liveRate = pos.rate;
 
     const mapping = this.slotWords[pos.sentenceIndex];
-    if (mapping) {
+    if (mapping && mapping.wordIndex >= 0) {
       this.playheadWordIndex = mapping.wordIndex;
       this.activeSentenceIndex = mapping.sentenceIndex;
     }
@@ -597,12 +816,11 @@ export class LiveTypeSpeaker {
       this.targetWordIndex = -1;
     }
 
-    // Detect when the playhead reaches the very tail of the last queued slot so we fade out
-    // cleanly if no new word arrives (the Worklet enters silent waitingForBuffer state).
+    // Account for the pure zero drain cushion at the end of the final slot
     const isLastSlot = pos.sentenceIndex >= this.nextSlot - 1;
     const slotLen = this.slotLengths[pos.sentenceIndex] ?? 0;
-    if (isLastSlot && slotLen > 0 && pos.localSample >= slotLen - 320) {
-      this.scheduleIdleAfterTail(140);
+    if (isLastSlot && slotLen > 0 && pos.localSample >= slotLen - ZERO_DRAIN_PAD_SAMPLES) {
+      this.scheduleIdleAfterTail(90);
     }
 
     this.emitState();
@@ -616,7 +834,7 @@ export class LiveTypeSpeaker {
   private handleAudioState(playing: boolean): void {
     if (!this.active || !this.timelineInitialized) return;
     if (!playing && this.audioPlaying) {
-      this.scheduleIdleAfterTail(90);
+      this.scheduleIdleAfterTail(60);
     }
   }
 
@@ -624,7 +842,7 @@ export class LiveTypeSpeaker {
     this.clearIdleTimer();
     this.idleFadeTimer = setTimeout(() => {
       this.idleFadeTimer = null;
-      if (this.active && this.synthesizedWordCount >= this.desiredWordCount) {
+      if (this.active && this.pendingBatches.length === 0) {
         this.markDrained();
       }
     }, delayMs);
@@ -644,7 +862,7 @@ export class LiveTypeSpeaker {
       this.audioPlaying &&
       this.targetWordIndex >= 0 &&
       this.playheadWordIndex >= 0 &&
-      this.targetWordIndex > this.playheadWordIndex;
+      this.targetWordIndex !== this.playheadWordIndex;
     this.onState?.({
       playheadWordIndex: this.audioPlaying ? this.playheadWordIndex : -1,
       targetWordIndex: chasing ? this.targetWordIndex : -1,
@@ -656,4 +874,40 @@ export class LiveTypeSpeaker {
       synthSeq: this.synthSeq,
     });
   }
+}
+
+function findLastWhitespaceIndex(str: string): number {
+  for (let i = str.length - 1; i >= 0; i--) {
+    if (/\s/.test(str[i])) return i;
+  }
+  return -1;
+}
+
+function findWordEndingBefore(
+  text: string,
+  words: readonly WordSegment[],
+  boundaryChar: number,
+): number {
+  for (let i = words.length - 1; i >= 0; i--) {
+    const w = words[i];
+    if (w.end > boundaryChar) continue;
+    const between = text.slice(w.end, boundaryChar);
+    if (/^[.!?,;:'’")\]”]*$/.test(between)) {
+      return i;
+    }
+    break;
+  }
+  return -1;
+}
+
+function findWordContainingOrEndingAt(
+  words: readonly WordSegment[],
+  charPos: number,
+): number {
+  for (let i = words.length - 1; i >= 0; i--) {
+    const w = words[i];
+    if (w.index < charPos && w.end >= charPos) return i;
+    if (w.end < charPos) break;
+  }
+  return -1;
 }

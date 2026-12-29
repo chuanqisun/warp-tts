@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
-// Unit tests for demo live type-to-speak controller (commit detection, queue catch-up, highlight sync)
+// Unit tests for demo live type-to-speak controller (caret-local commits, clean tails, multi-line jumps)
 
 import { describe, expect, it } from 'vitest';
-import type {
-  AudioChunk,
-  ClipPosition,
-  LoadClipOptions,
-  StreamingSynthesizer,
-  SynthesizeOptions,
-  SynthesizeResult,
-  TimelinePosition,
-  WordTiming,
+import {
+  SpeechEngine,
+  type AudioChunk,
+  type ClipPosition,
+  type LoadClipOptions,
+  type StreamingSynthesizer,
+  type SynthesizeOptions,
+  type SynthesizeResult,
+  type TimelinePosition,
+  type WordTiming,
 } from '../src/index.ts';
-import { LiveTypeSpeaker, detectCommittedWords } from '../demo/src/live-typer.ts';
+import {
+  LiveTypeSpeaker,
+  buildCleanWordTail,
+  computeTextEdit,
+} from '../demo/src/live-typer.ts';
 import type { ScrubPlayerTarget, ScrubberVisualState } from '../demo/src/scrubber.ts';
 
 class MockSynthesizer implements StreamingSynthesizer {
@@ -30,9 +35,8 @@ class MockSynthesizer implements StreamingSynthesizer {
     this.calls.push(text);
     const words = [...text.matchAll(/[A-Za-z0-9'’]+/g)];
     const perWord = 4800; // 200 ms per word
-    const total = Math.max(perWord, words.length * perWord);
+    const total = Math.max(perWord, words.length * perWord) + 3600;
     const pcm = new Float32Array(total);
-    // Populate voiced sine burst inside each word span so RMS onset detection finds voiced audio
     for (let w = 0; w < words.length; w++) {
       const start = w * perWord + 400;
       const end = (w + 1) * perWord - 600;
@@ -40,11 +44,16 @@ class MockSynthesizer implements StreamingSynthesizer {
         pcm[s] = 0.25 * Math.sin((s / 24000) * 2 * Math.PI * 220);
       }
     }
+    // Inject a simulated late vocoder artifact near the very end to prove forward tail trimming ignores it
+    for (let s = total - 720; s < total - 120; s++) {
+      pcm[s] = 0.22 * Math.sin((s / 24000) * 2 * Math.PI * 660);
+    }
+
     const timings: WordTiming[] = words.map((m, idx) => ({
       charStart: m.index ?? 0,
       charEnd: (m.index ?? 0) + m[0].length,
       startSample: idx * perWord + 240,
-      endSample: (idx + 1) * perWord - 240,
+      endSample: (idx + 1) * perWord - 480,
     }));
 
     yield {
@@ -65,7 +74,7 @@ class MockSynthesizer implements StreamingSynthesizer {
 class MockTimelinePlayer implements ScrubPlayerTarget {
   readonly isReady = true;
   readonly resets: Array<{ timelineId: number; sentenceCount: number; baseRate: number }> = [];
-  readonly sentences: Array<{ timelineId: number; sentenceIndex: number; length: number }> = [];
+  readonly sentences: Array<{ timelineId: number; sentenceIndex: number; samples: Float32Array }> = [];
   readonly targets: Array<{
     timelineId: number;
     sentenceIndex: number;
@@ -101,7 +110,7 @@ class MockTimelinePlayer implements ScrubPlayerTarget {
     sentenceIndex: number,
     samples: Float32Array,
   ): void {
-    this.sentences.push({ timelineId, sentenceIndex, length: samples.length });
+    this.sentences.push({ timelineId, sentenceIndex, samples: samples.slice() });
   }
 
   setTimelineTarget(
@@ -146,23 +155,37 @@ class MockTimelinePlayer implements ScrubPlayerTarget {
 }
 
 async function flushAsync(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 15));
+  await new Promise((resolve) => setTimeout(resolve, 20));
 }
 
-describe('detectCommittedWords', () => {
-  it('commits words strictly after trailing whitespace and preserves punctuation/contractions', () => {
-    expect(detectCommittedWords('').committedCount).toBe(0);
-    expect(detectCommittedWords('Hello').committedCount).toBe(0);
-    expect(detectCommittedWords('Hello ').committedCount).toBe(1);
-    expect(detectCommittedWords('Hello wor').committedCount).toBe(1);
-    expect(detectCommittedWords('Hello world ').committedCount).toBe(2);
-    expect(detectCommittedWords("Don't stop! ").committedCount).toBe(2);
-    expect(detectCommittedWords('Line one\n').committedCount).toBe(2);
+describe('computeTextEdit & buildCleanWordTail', () => {
+  it('computes exact caret-disambiguated insertions across multi-line edits', () => {
+    const diff = computeTextEdit('First line\nSecond line', 'First hline\nSecond line', 7);
+    expect(diff.prefixLen).toBe(6);
+    expect(diff.inserted).toBe('h');
+    expect(diff.deleted).toBe('');
+  });
+
+  it('trims forward from wordEndSample and ends in pure zero drain padding with zero late artifact', () => {
+    const pcm = new Float32Array(12000);
+    // Word audio from 400..4200
+    for (let i = 400; i < 4200; i++) pcm[i] = 0.25 * Math.sin(i * 0.06);
+    // Late noise artifact at 9000..11500
+    for (let i = 9000; i < 11500; i++) pcm[i] = 0.3;
+
+    const clean = buildCleanWordTail(pcm, 300, 4200, '', true);
+    expect(clean.length).toBeLessThan(6500);
+    // Last 768 samples (32 ms) must be exact 0.000 drain silence
+    let tailPeak = 0;
+    for (let i = clean.length - 768; i < clean.length; i++) {
+      tailPeak = Math.max(tailPeak, Math.abs(clean[i]));
+    }
+    expect(tailPeak).toBe(0);
   });
 });
 
 describe('LiveTypeSpeaker', () => {
-  it('speaks immediately after Space, catches up with WSOLA glide on fast typing, and syncs highlights', async () => {
+  it('speaks comma-terminated context after Space, catches up with WSOLA glide, and syncs highlights', async () => {
     const synth = new MockSynthesizer();
     const player = new MockTimelinePlayer();
     const states: ScrubberVisualState[] = [];
@@ -175,29 +198,43 @@ describe('LiveTypeSpeaker', () => {
     typer.start('');
 
     // Typing characters without Space must NOT trigger synthesis
-    typer.updateText('Warp');
+    typer.updateText('W', 1);
+    typer.updateText('Wa', 2);
+    typer.updateText('War', 3);
+    typer.updateText('Warp', 4);
     await flushAsync();
     expect(synth.calls).toEqual([]);
 
-    // Pressing Space immediately synthesizes word 0 and snaps onto slot 0
-    typer.updateText('Warp ');
+    // Pressing Space speaks with terminal comma for clean vocoder termination
+    typer.updateText('Warp ', 5);
     await flushAsync();
-    expect(synth.calls).toEqual(['Warp']);
+    expect(synth.calls).toEqual(['Warp,']);
     expect(player.sentences).toHaveLength(1);
     expect(player.targets[0]?.mode).toBe('snap');
     expect(player.targets[0]?.sentenceIndex).toBe(0);
     expect(states[states.length - 1]?.playheadWordIndex).toBe(0);
 
-    // While word 0 is still playing, typing word 1 + Space synthesizes with context ("Warp speaks")
-    // and engages WSOLA elastic glide onto slot 1
-    typer.updateText('Warp speaks ');
+    // Ensure the queued PCM ends in pure zero drain padding (zero late artifact)
+    const sent0 = player.sentences[0].samples;
+    let tailMax = 0;
+    for (let i = sent0.length - 768; i < sent0.length; i++) {
+      tailMax = Math.max(tailMax, Math.abs(sent0[i]));
+    }
+    expect(tailMax).toBe(0);
+
+    // Typing word 1 + Space synthesizes with local context and engages WSOLA glide
+    typer.updateText('Warp s', 6);
+    typer.updateText('Warp speaks', 11);
     await flushAsync();
-    expect(synth.calls).toEqual(['Warp', 'Warp speaks']);
+    expect(synth.calls).toEqual(['Warp,']);
+
+    typer.updateText('Warp speaks ', 12);
+    await flushAsync();
+    expect(synth.calls).toEqual(['Warp,', 'Warp speaks,']);
     expect(player.sentences).toHaveLength(2);
     expect(player.targets[1]?.mode).toBe('glide');
     expect(player.targets[1]?.sentenceIndex).toBe(1);
 
-    // Worklet reports playhead advancing to slot 1 -> highlighter moves cleanly to wordIndex 1
     const activeTlId = player.resets[0].timelineId;
     player.emitPosition({
       timelineId: activeTlId,
@@ -211,46 +248,76 @@ describe('LiveTypeSpeaker', () => {
     expect(states[states.length - 1]?.playheadWordIndex).toBe(1);
     expect(states[states.length - 1]?.playing).toBe(true);
 
-    // Speed changes propagate live to active timeline
     typer.setBaseRate(2.0);
     expect(player.rates).toContain(2.0);
 
     typer.dispose();
   });
 
-  it('ignores backspacing inside an uncommitted word without stopping speech', async () => {
+  it('NEVER pronounces individual letters when inserting newlines or jumping back into earlier lines', async () => {
     const synth = new MockSynthesizer();
     const player = new MockTimelinePlayer();
-    const typer = new LiveTypeSpeaker(synth, player);
+    const states: ScrubberVisualState[] = [];
+    const typer = new LiveTypeSpeaker(synth, player, { onState: (s) => states.push(s) });
 
-    typer.start('');
-    typer.updateText('Hello ');
-    await flushAsync();
-    const stopsBefore = player.stops;
+    // Start with an existing two-line passage
+    typer.start('First line\nSecond line');
 
-    typer.updateText('Hello worl');
-    typer.updateText('Hello wor');
+    // User jumps to line 1 after "First " (caret=6) and presses Enter without typing -> silent
+    typer.notifyCursorMoved();
+    typer.updateText('First \nline\nSecond line', 7);
     await flushAsync();
-    expect(player.stops).toBe(stopsBefore);
-    expect(synth.calls).toEqual(['Hello']);
+    expect(synth.calls).toEqual([]);
+
+    // User types "hello" letter-by-letter on the new middle line while "line\nSecond line" sits below!
+    typer.updateText('First \nh\nline\nSecond line', 8);
+    typer.updateText('First \nhe\nline\nSecond line', 9);
+    typer.updateText('First \nhel\nline\nSecond line', 10);
+    typer.updateText('First \nhell\nline\nSecond line', 11);
+    typer.updateText('First \nhello\nline\nSecond line', 12);
+    await flushAsync();
+    expect(synth.calls).toEqual([]); // ZERO individual letters spoken!
+
+    // User presses Space after "hello" -> speaks ONLY "hello" (clean new-line sentence) and highlights word index 1!
+    typer.updateText('First \nhello \nline\nSecond line', 13);
+    await flushAsync();
+    expect(synth.calls).toEqual(['hello,']);
+    expect(player.sentences).toHaveLength(1);
+    expect(states[states.length - 1]?.playheadWordIndex).toBe(1);
+
+    // Pressing Space again or Enter on an empty line stays completely silent
+    typer.updateText('First \nhello  \nline\nSecond line', 14);
+    typer.updateText('First \nhello  \n\nline\nSecond line', 15);
+    await flushAsync();
+    expect(synth.calls).toEqual(['hello,']);
 
     typer.dispose();
   });
 
-  it('resumes cleanly on existing text without re-speaking previously typed words', async () => {
-    const synth = new MockSynthesizer();
+  it('produces artifact-free silence tails on real WASM SpeechEngine output', async () => {
+    const engine = await SpeechEngine.create({ backend: 'wat-relaxed' });
     const player = new MockTimelinePlayer();
-    const typer = new LiveTypeSpeaker(synth, player);
+    const typer = new LiveTypeSpeaker(engine, player, { baseRate: 1.5 });
 
-    typer.start('Already written ');
-    await flushAsync();
-    expect(synth.calls).toEqual([]);
+    typer.start('');
+    typer.updateText('Hello', 5);
+    typer.updateText('Hello ', 6);
+    await new Promise((r) => setTimeout(r, 80));
 
-    typer.updateText('Already written now ');
-    await flushAsync();
-    expect(synth.calls).toEqual(['Already written now']);
-    expect(player.sentences).toHaveLength(1);
-    expect(player.sentences[0]?.sentenceIndex).toBe(0);
+    typer.updateText('Hello world', 11);
+    typer.updateText('Hello world ', 12);
+    await new Promise((r) => setTimeout(r, 80));
+
+    expect(player.sentences).toHaveLength(2);
+    for (const s of player.sentences) {
+      expect(s.samples.length).toBeGreaterThan(2400);
+      // Verify the final 32 ms drain cushion is pure silence (zero click/artifact)
+      let tailPeak = 0;
+      for (let i = s.samples.length - 768; i < s.samples.length; i++) {
+        tailPeak = Math.max(tailPeak, Math.abs(s.samples[i]));
+      }
+      expect(tailPeak).toBe(0);
+    }
 
     typer.dispose();
   });
