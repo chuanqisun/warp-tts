@@ -11,11 +11,11 @@ export interface DemoPassage {
 export const PASSAGES: readonly DemoPassage[] = [
   {
     id: 'velox',
-    label: 'WebAssembly SIMD',
+    label: 'Velox',
     title: 'Real-Time Scrubbable Neural Speech',
-    body: `Conventional neural speech engines work like batch renderers. They send text to a remote server, return a static audio file, and force listeners to play words strictly from start to finish. When a local WebAssembly SIMD engine synthesizes speech at three hundred times real time, however, audio sheds that static mold and becomes a live, scrubbable medium.
+    body: `Conventional neural speech engines work like batch renderers. They send text to a remote server, return a static audio file, and force listeners to play words strictly from start to finish. When a local WebAssembly engine synthesizes speech at three hundred times real time, however, audio sheds that static mold and becomes a live, scrubbable medium.
 
-This speed comes from a compact architecture that compresses into two hundred sixty kilobytes. Its pipeline pairs a lightweight English lexicon with four-bit quantized ConvNeXt layers and a twenty-four kilohertz harmonic-plus-noise vocoder. Because the encoder predicts exact durations for every phoneme, each spoken word aligns directly to a continuous acoustic timeline. Full sentence coarticulation remains intact, yet every word stays immediately addressable.
+This speed comes from a compact architecture that compresses into two hundred sixty kilobytes. Its pipeline pairs a lightweight English lexicon with four-bit quantized neural layers and a twenty-four kilohertz harmonic-plus-noise vocoder. Because the encoder predicts exact durations for every phoneme, each spoken word aligns directly to a continuous acoustic timeline. Full sentence coarticulation remains intact, yet every word stays immediately addressable.
 
 Offline execution also eliminates network round trips and delivers the first audio frame in under one millisecond. With an entire passage ready in memory, speech can accelerate smoothly across nearby words, skim across lines without distorting vocal pitch, or leap across paragraphs without interruption. Voice no longer lags behind reading; it responds at the speed of thought.`,
   },

@@ -145,7 +145,7 @@ class VeloxPcmRingProcessor extends AudioWorkletProcessor {
           break;
         case 'setRate':
           if (typeof msg.rate === 'number' && Number.isFinite(msg.rate)) {
-            this.targetRate = Math.max(0.55, Math.min(2.4, msg.rate));
+            this.targetRate = Math.max(0.45, Math.min(4.5, msg.rate));
           }
           break;
         case 'stopClip':
@@ -165,7 +165,7 @@ class VeloxPcmRingProcessor extends AudioWorkletProcessor {
           break;
         case 'timelineSetBaseRate':
           if (typeof msg.rate === 'number' && Number.isFinite(msg.rate)) {
-            this.tlBaseRate = Math.max(0.65, Math.min(1.8, msg.rate));
+            this.tlBaseRate = Math.max(0.45, Math.min(4.5, msg.rate));
             if (!this.tlChasing) {
               this.targetRate = this.tlBaseRate;
               this.tlDisplayRate = this.tlBaseRate;
@@ -309,7 +309,7 @@ class VeloxPcmRingProcessor extends AudioWorkletProcessor {
     }
 
     if (typeof msg.rate === 'number' && Number.isFinite(msg.rate)) {
-      this.targetRate = Math.max(0.55, Math.min(2.4, msg.rate));
+      this.targetRate = Math.max(0.45, Math.min(4.5, msg.rate));
       this.rate = this.targetRate;
     }
 
@@ -342,7 +342,7 @@ class VeloxPcmRingProcessor extends AudioWorkletProcessor {
     const wasPlaying = this.clipPlaying || this.xfadeActive;
     if (wasPlaying) this._snapshotCrossfadeTail(crossfadeMs);
     if (typeof msg.rate === 'number' && Number.isFinite(msg.rate)) {
-      this.targetRate = Math.max(0.55, Math.min(2.4, msg.rate));
+      this.targetRate = Math.max(0.45, Math.min(4.5, msg.rate));
       this.rate = this.targetRate;
     }
     this.clipPlaying = true;
@@ -603,7 +603,7 @@ class VeloxPcmRingProcessor extends AudioWorkletProcessor {
     this.tlStarts = new Int32Array(this.tlCount);
     this.tlTotal = 0;
     if (typeof msg.baseRate === 'number' && Number.isFinite(msg.baseRate)) {
-      this.tlBaseRate = Math.max(0.65, Math.min(1.8, msg.baseRate));
+      this.tlBaseRate = Math.max(0.45, Math.min(4.5, msg.baseRate));
     }
     this.rate = this.tlBaseRate;
     this.targetRate = this.tlBaseRate;
@@ -690,7 +690,7 @@ class VeloxPcmRingProcessor extends AudioWorkletProcessor {
     if (sIdx < 0 || sIdx >= this.tlCount) return;
 
     if (typeof msg.baseRate === 'number' && Number.isFinite(msg.baseRate)) {
-      this.tlBaseRate = Math.max(0.65, Math.min(1.8, msg.baseRate));
+      this.tlBaseRate = Math.max(0.45, Math.min(4.5, msg.baseRate));
     }
     const local = Math.max(0, msg.localSample | 0);
     const targetMode = msg.mode === 'snap' ? 'snap' : 'glide';
@@ -888,9 +888,10 @@ class VeloxPcmRingProcessor extends AudioWorkletProcessor {
         effSpeed = this.tlBaseRate;
       } else {
         // Regimes 1 & 2: Continuous Audible Forward WSOLA!
-        // <=1.8s ahead -> lossless 1.15x..2.6x elastic; 1.8s..7.0s (1-line jump) -> crisp 2.6x..6.2x skim!
+        // Scales cleanly above any baseRate (0.5x..4x) so scrubbing always catches up briskly.
         const remSec = Math.max(0, remMs) * 0.001;
-        const desired = Math.min(6.2, this.tlBaseRate * Math.max(1.15, 1.12 + remSec * 1.48));
+        const maxSkim = Math.max(6.2, this.tlBaseRate * 2.2);
+        const desired = Math.min(maxSkim, this.tlBaseRate * Math.max(1.15, 1.12 + remSec * 1.48));
         this.rate += (desired - this.rate) * 0.38;
         this.tlWarping = false;
         effSpeed = this.rate;

@@ -349,7 +349,7 @@ export function computeElasticRate(
   if (leadMs <= 20) return baseRate;
   const boost = Math.min(maxElasticMultiplier - 1, (leadMs / 1000) * 0.92);
   const multiplier = Math.max(1.12, 1 + boost);
-  return Math.min(2.4, baseRate * multiplier);
+  return Math.min(Math.max(2.4, baseRate * maxElasticMultiplier), baseRate * multiplier);
 }
 
 /**
@@ -438,7 +438,7 @@ export class VeloxScrubber {
       typeof player.resetTimeline === 'function' &&
       typeof player.setTimelineSentence === 'function' &&
       typeof player.setTimelineTarget === 'function';
-    this.baseRate = Math.max(0.65, Math.min(1.8, options.baseRate ?? 1.0));
+    this.baseRate = Math.max(0.45, Math.min(4.5, options.baseRate ?? 1.0));
     this.liveRate = this.baseRate;
     this.elasticCatchUp = options.elasticCatchUp ?? true;
     this.prewarmEnabled = options.prewarm ?? true;
@@ -553,7 +553,7 @@ export class VeloxScrubber {
   }
 
   setBaseRate(rate: number): void {
-    this.baseRate = Math.max(0.65, Math.min(1.8, rate));
+    this.baseRate = Math.max(0.45, Math.min(4.5, rate));
     if (this.useTimeline) {
       this.player.setTimelineBaseRate?.(this.baseRate);
       if (!this.playing) this.liveRate = this.baseRate;

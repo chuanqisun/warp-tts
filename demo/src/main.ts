@@ -32,7 +32,7 @@ const BACKEND_SHORT: Record<Exclude<BackendKind, 'auto'>, string> = {
   'c-simd128': 'C23 SIMD128',
 };
 
-const SPEED_PRESETS = [0.85, 1.0, 1.25, 1.5] as const;
+const SPEED_PRESETS = [0.5, 0.75, 1, 1.5, 2, 4] as const;
 
 const caps = detectCapabilities();
 const isCoarsePointer =
@@ -45,8 +45,8 @@ let synth: StreamingSynthesizer | null = null;
 let workerClient: VeloxWorkerClient | null = null;
 let scrubber: VeloxScrubber | null = null;
 let currentBackend: BackendKind = 'auto';
-let speedIdx = 1; // 1.0x
-let baseRate = SPEED_PRESETS[speedIdx];
+let speedIdx = 3; // 1.5x default
+let baseRate: number = SPEED_PRESETS[speedIdx];
 let audioUnlocked = false;
 // Armed only after an explicit click/tap; Stop / Esc disarms so hover never restarts accidentally
 let scrubArmed = false;
@@ -92,7 +92,7 @@ app.innerHTML = `
       <div class="bar-right">
         <div id="passage-tabs" style="display:flex;align-items:center;gap:1px"></div>
         <span class="sep"></span>
-        <button id="speed-btn" class="ctl ctl-mono" type="button" title="Cycle reading speed">1.0×</button>
+        <button id="speed-btn" class="ctl ctl-mono" type="button" title="Cycle reading speed">1.5×</button>
         <button id="edit-btn" class="ctl" type="button" title="Edit text in place">Edit</button>
         <button id="stop-btn" class="ctl" type="button" title="Stop speech (Esc)">Stop</button>
         <select id="backend-select" class="ctl-select" aria-label="WASM Engine Backend">
@@ -731,7 +731,7 @@ statusBtn.addEventListener('click', () => {
 speedBtn.addEventListener('click', () => {
   speedIdx = (speedIdx + 1) % SPEED_PRESETS.length;
   baseRate = SPEED_PRESETS[speedIdx];
-  speedBtn.textContent = `${baseRate === 1.0 ? '1.0' : baseRate}×`;
+  speedBtn.textContent = `${baseRate}×`;
   scrubber?.setBaseRate(baseRate);
   updateStatusIdle();
 });
@@ -774,7 +774,7 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-const TAB_LABELS = ['SIMD', 'Voyager', 'Prosody'];
+const TAB_LABELS = ['Velox', 'Voyager', 'Prosody'];
 
 function updatePassageTabState(): void {
   const buttons = passageTabs.querySelectorAll<HTMLButtonElement>('button');

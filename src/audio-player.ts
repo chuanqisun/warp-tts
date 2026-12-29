@@ -419,7 +419,7 @@ export class VeloxAudioPlayer {
       this.workletNode.port.postMessage({ type: 'setRate', rate });
       return;
     }
-    this.fallbackClipRate = Math.max(0.55, Math.min(2.4, rate));
+    this.fallbackClipRate = Math.max(0.45, Math.min(4.5, rate));
     if (this.fallbackClipSource && this.ctx) {
       this.fallbackClipSource.playbackRate.setTargetAtTime(
         this.fallbackClipRate,
@@ -543,7 +543,7 @@ export class VeloxAudioPlayer {
   }
 
   setTimelineBaseRate(rate: number): void {
-    this.fallbackTlRate = Math.max(0.65, Math.min(1.8, rate));
+    this.fallbackTlRate = Math.max(0.45, Math.min(4.5, rate));
     if (this.workletNode) {
       this.workletNode.port.postMessage({ type: 'timelineSetBaseRate', rate });
       return;
