@@ -36,16 +36,18 @@ echo "Building Approach 2A: Modern C23 + Standard WASM SIMD128..."
 echo "Building Approach 2B: Modern C23 + WASM Relaxed SIMD..."
 "$CLANG" "${COMMON_FLAGS[@]}" -msimd128 -mrelaxed-simd -DVELOX_RELAXED "${SRCS[@]}" "${LD_FLAGS[@]}" -o "$OUT/velox_c_relaxed.wasm"
 
-if [ -f "$ROOT/native/wat-engine/kernels_simd128.wat" ]; then
-  echo "Building Approach 1A: Hand-written WAT (Standard SIMD128) + Host..."
-  "$WASM_TOOLS" parse "$ROOT/native/wat-engine/kernels_simd128.wat" -o "$OUT/wat_kernels_simd128.wasm"
+WAT_ASM="$ROOT/scripts/wat-assemble.mjs"
+
+if [ -f "$ROOT/native/wat-engine/simd128.wat" ]; then
+  echo "Building Approach 1A: Hand-written Modular WAT (Standard SIMD128) + Host..."
+  node "$WAT_ASM" "$ROOT/native/wat-engine/simd128.wat" | "$WASM_TOOLS" parse - -o "$OUT/wat_kernels_simd128.wasm"
   "$WASM_TOOLS" validate --features=simd "$OUT/wat_kernels_simd128.wasm"
   "$CLANG" "${COMMON_FLAGS[@]}" -msimd128 -DVELOX_WAT_KERNELS "${SRCS[@]}" "${LD_FLAGS[@]}" -Wl,--import-memory -o "$OUT/velox_wat_host_simd128.wasm"
 fi
 
-if [ -f "$ROOT/native/wat-engine/kernels_relaxed.wat" ]; then
-  echo "Building Approach 1B: Hand-written WAT (Relaxed SIMD) + Host..."
-  "$WASM_TOOLS" parse "$ROOT/native/wat-engine/kernels_relaxed.wat" -o "$OUT/wat_kernels_relaxed.wasm"
+if [ -f "$ROOT/native/wat-engine/relaxed.wat" ]; then
+  echo "Building Approach 1B: Hand-written Modular WAT (Relaxed SIMD) + Host..."
+  node "$WAT_ASM" "$ROOT/native/wat-engine/relaxed.wat" | "$WASM_TOOLS" parse - -o "$OUT/wat_kernels_relaxed.wasm"
   "$WASM_TOOLS" validate --features=simd,relaxed-simd "$OUT/wat_kernels_relaxed.wasm"
   "$CLANG" "${COMMON_FLAGS[@]}" -msimd128 -mrelaxed-simd -DVELOX_RELAXED -DVELOX_WAT_KERNELS "${SRCS[@]}" "${LD_FLAGS[@]}" -Wl,--import-memory -o "$OUT/velox_wat_host_relaxed.wasm"
 fi

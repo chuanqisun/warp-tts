@@ -32,9 +32,12 @@ Measured via `npm run bench` on **Node v26.7.0 (V8 TurboFan)**, **AMD Ryzen AI 9
 
 Velox ships and benchmarks both approaches side-by-side with 100% bit-exact parity:
 
-### Approach 1 — Hand-Written WebAssembly Text Format (`.wat`)
-- **Toolchain:** Bytecode Alliance [`wasm-tools` 1.264.0](https://github.com/bytecodealliance/wasm-tools) (`wasm-tools parse` + `wasm-tools validate --features=simd[,relaxed-simd]`) — zero C middle-end or Binaryen passes on the hot kernels.
-- **Files:** [`native/wat-engine/kernels_relaxed.wat`](native/wat-engine/kernels_relaxed.wat), [`native/wat-engine/kernels_simd128.wat`](native/wat-engine/kernels_simd128.wat) linked over a shared `WebAssembly.Memory` (`48` pages = 3 MB).
+### Approach 1 — Modular Hand-Written WebAssembly Text Format (`.wat`)
+- **Toolchain:** Zero-overhead macro/module assembler ([`scripts/wat-assemble.mjs`](scripts/wat-assemble.mjs)) piped directly into Bytecode Alliance [`wasm-tools` 1.264.0](https://github.com/bytecodealliance/wasm-tools) (`wasm-tools parse -` + `wasm-tools validate --features=simd[,relaxed-simd]`) — zero C middle-end or Binaryen passes on the hot kernels.
+- **Modular layout (1,495 lines across 11 small files, down from 2,725 monolithic lines):**
+  - Entry manifests: [`native/wat-engine/relaxed.wat`](native/wat-engine/relaxed.wat), [`native/wat-engine/simd128.wat`](native/wat-engine/simd128.wat) (linked over shared 48-page `WebAssembly.Memory`).
+  - Shared modules (`native/wat-engine/common/`): `macros.wat` (inline `HSUM4`, `GELU4`, `S32_4`, `QUANT_ROUND4`), `math.wat`, `dwconv.wat`, `fft.wat`, `vocoder.wat`.
+  - Target kernels: `native/wat-engine/relaxed/{gemm,quant}.wat` and `native/wat-engine/simd128/{gemm,quant}.wat`.
 - **Why hand-written WAT beats Clang 23 (+19.0% on SIMD128, +4.8% on Relaxed SIMD):**
   1. **Zero XMM register spills in V8 TurboFan:** x86-64 exposes 15 allocatable XMM registers to V8. Keeping per-frame quantization scales (`sx0`/`sx1`) and zero-point biases (`bx0`/`bx1`) in scalar registers leaves `gemm_4x2` at strictly 11 live `v128` locals (and `gemm_up_gelu_max` at 13), completely eliminating stack spills in inner MAC loops.
   2. **L1D-resident loop interchange (`o` outer / `j` inner) in `gemm_4x2`:** Each 640 B–2.6 KB 4-output panel stays resident in L1D across all 8 tiled decoder frames, cutting L2 traffic 4×.
@@ -110,7 +113,7 @@ const clause = extractPhraseWindow(segments, 3, 8); // { text: "word to scrub sp
 # Install dependencies
 npm install
 
-# Run all 18 Vitest tests (4-backend 50/50 parity, duplex streaming, cancel, Intl.Segmenter)
+# Run all 20 Vitest tests (4-backend 50/50 parity, duplex streaming, cancel, Intl.Segmenter, WAT assembler)
 npm test
 
 # Run full benchmark suite against original kanti-tts and sam-js
@@ -142,13 +145,13 @@ velox-tts/
 ├── native/
 │   ├── common/          # Apache-2.0 voice weights (kt_weights.h), CMUdict G2P, freestanding libc
 │   ├── c-engine/        # Approach 2: Modern C23 SIMD128 & Relaxed SIMD engine
-│   └── wat-engine/      # Approach 1: Hand-written WAT SIMD128 & Relaxed SIMD kernels
+│   └── wat-engine/      # Approach 1: Modular hand-written WAT (common/, relaxed/, simd128/)
 ├── dist-wasm/           # Compiled & validated .wasm artifacts (all 4 backends)
 ├── src/                 # TypeScript SDK (engine, duplex, worker, AudioWorklet, Intl.Segmenter)
 ├── tests/               # Vitest suites + 50-sentence reference fixtures
 ├── benchmarks/          # Benchmark harness vs kanti-tts and sam-js
 ├── demo/                # Vite Vanilla TypeScript real-time hover scrubbing web app
-├── scripts/             # Toolchain bootstrap & WASM build script
+├── scripts/             # Toolchain bootstrap, WAT macro assembler, & WASM build script
 ├── LICENSE              # Apache-2.0
 ├── NOTICE               # Upstream Kanti AI & CMUdict attribution
 └── CMUDICT-LICENSE      # CMU Pronouncing Dictionary BSD-style notice

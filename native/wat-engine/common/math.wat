@@ -1,0 +1,31 @@
+;; SPDX-License-Identifier: Apache-2.0
+;; Velox TTS - Shared Cold Math Helpers (called once per frame, never in inner hot loops)
+
+(func $hsum_i32x4 (param $v v128) (result i32)
+  (local.set $v (i32x4.add (local.get $v) (i8x16.shuffle 8 9 10 11 12 13 14 15 0 1 2 3 4 5 6 7 (local.get $v) (local.get $v))))
+  (local.set $v (i32x4.add (local.get $v) (i8x16.shuffle 4 5 6 7 0 1 2 3 12 13 14 15 8 9 10 11 (local.get $v) (local.get $v))))
+  (i32x4.extract_lane 0 (local.get $v))
+)
+
+(func $hmax_f32x4 (param $v v128) (result f32)
+  (local.set $v (f32x4.pmax (local.get $v) (i8x16.shuffle 8 9 10 11 12 13 14 15 0 1 2 3 4 5 6 7 (local.get $v) (local.get $v))))
+  (local.set $v (f32x4.pmax (local.get $v) (i8x16.shuffle 4 5 6 7 0 1 2 3 12 13 14 15 8 9 10 11 (local.get $v) (local.get $v))))
+  (f32x4.extract_lane 0 (local.get $v))
+)
+
+(func $f_recip (param $x f32) (result f32)
+  (local $y f32)
+  (local.set $y (f32.reinterpret_i32 (i32.sub (i32.const 0x7EF311C7) (i32.reinterpret_f32 (local.get $x)))))
+  (local.set $y (f32.mul (local.get $y) (f32.sub (f32.const 2.0) (f32.mul (local.get $x) (local.get $y)))))
+  (local.set $y (f32.mul (local.get $y) (f32.sub (f32.const 2.0) (f32.mul (local.get $x) (local.get $y)))))
+  (f32.mul (local.get $y) (f32.sub (f32.const 2.0) (f32.mul (local.get $x) (local.get $y))))
+)
+
+(func $f_rsqrt (param $x f32) (result f32)
+  (local $y f32) (local $h f32)
+  (local.set $y (f32.reinterpret_i32 (i32.sub (i32.const 0x5F3759DF) (i32.shr_u (i32.reinterpret_f32 (local.get $x)) (i32.const 1)))))
+  (local.set $h (f32.mul (f32.const 0.5) (local.get $x)))
+  (local.set $y (f32.mul (local.get $y) (f32.sub (f32.const 1.5) (f32.mul (f32.mul (local.get $h) (local.get $y)) (local.get $y)))))
+  (local.set $y (f32.mul (local.get $y) (f32.sub (f32.const 1.5) (f32.mul (f32.mul (local.get $h) (local.get $y)) (local.get $y)))))
+  (f32.mul (local.get $y) (f32.sub (f32.const 1.5) (f32.mul (f32.mul (local.get $h) (local.get $y)) (local.get $y))))
+)
