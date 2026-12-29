@@ -7,9 +7,9 @@
   --ink-faint: #555861;
   --hairline: rgba(255, 255, 255, 0.08);
   --accent: #ff7a3d;
-  --accent-glow: rgba(255, 122, 61, 0.2);
-  --accent-soft: rgba(255, 122, 61, 0.1);
-  --accent-ring: rgba(255, 122, 61, 0.55);
+  --accent-glow: rgba(255, 122, 61, 0.19);
+  --accent-soft: rgba(255, 122, 61, 0.09);
+  --accent-ring: rgba(255, 122, 61, 0.45);
   --ok: #3fd087;
   --mono: ui-monospace, 'SFMono-Regular', 'JetBrains Mono', Menlo, Consolas, monospace;
   --serif: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
@@ -32,7 +32,7 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-/* ---- Minimalist Sticky Hairline Bar (zero boxes) ---- */
+/* ---- Minimalist Sticky Hairline Bar (zero boxes, no progress bar) ---- */
 .bar {
   position: sticky;
   top: 0;
@@ -92,7 +92,7 @@ body {
   box-shadow: 0 0 0 6px rgba(255, 122, 61, 0.34);
 }
 
-/* Single inline status / one-tap audio unlock slot (zero layout shift!) */
+/* Single inline status / one-tap audio unlock slot (zero layout shift) */
 .status-btn {
   appearance: none;
   border: 0;
@@ -132,7 +132,7 @@ body {
   flex-shrink: 0;
 }
 
-/* Flat minimalist ghost controls (no heavy bordered boxes) */
+/* Flat minimalist ghost controls */
 .ctl,
 .ctl-select {
   appearance: none;
@@ -184,28 +184,7 @@ body {
   flex-shrink: 0;
 }
 
-/* Hairline 1.5px background pre-warm indicator on bottom edge of top bar */
-.warm-line {
-  height: 1.5px;
-  width: 100%;
-  background: transparent;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.warm-fill {
-  height: 100%;
-  width: 0%;
-  background: var(--accent);
-  opacity: 0.85;
-  transition: width 80ms linear, opacity 350ms ease;
-}
-
-.warm-fill.done {
-  opacity: 0;
-}
-
-/* ---- Direct Editorial Canvas (zero card/box wrapper) ---- */
+/* ---- Direct Editorial Canvas (zero boxes/cards) ---- */
 .stage {
   max-width: 780px;
   margin: 0 auto;
@@ -223,12 +202,90 @@ body {
   color: var(--ink);
 }
 
-/* Shared grid slot so Edit mode swaps in-place with 0.0 px layout shift */
+/* Shared grid slot: animated floating focus overlay + prose + in-place editor (0 px layout shift) */
 .prose-slot {
+  position: relative;
   display: grid;
 }
 
+.focus-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+
+/* Single floating playhead highlight pill + animated glowing underline */
+.focus-pill,
+.focus-ghost {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 5px;
+  background: var(--accent-glow);
+  opacity: 0;
+  will-change: transform, width, height, opacity;
+}
+
+.focus-pill::after,
+.focus-ghost::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  box-shadow: 0 0 10px rgba(255, 122, 61, 0.5);
+}
+
+.focus-pill {
+  --pill-dur: 125ms;
+  --pill-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  transition:
+    transform var(--pill-dur) var(--pill-ease),
+    width var(--pill-dur) var(--pill-ease),
+    height var(--pill-dur) var(--pill-ease),
+    opacity 110ms ease,
+    background-color 120ms ease;
+}
+
+.focus-pill.warping {
+  background: rgba(255, 122, 61, 0.25);
+}
+
+.focus-ghost {
+  transition:
+    transform 115ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 115ms ease;
+}
+
+/* Subtle floating cursor-target outline when catching up or hovering before unlock */
+.target-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-ring);
+  opacity: 0;
+  will-change: transform, width, height, opacity;
+  transition:
+    transform 95ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 95ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 95ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 100ms ease;
+}
+
+.no-anim {
+  transition: none !important;
+}
+
 .prose {
+  position: relative;
+  z-index: 1;
   grid-area: 1 / 1;
   width: 100%;
   margin: 0;
@@ -275,37 +332,15 @@ body {
   display: none;
 }
 
-/* ---- Word Highlights ---- */
+/* Words stay visually clean — single floating pill handles all box/underline animation! */
 .word {
   display: inline;
-  padding: 2px 1px;
-  margin: 0 -1px;
-  border-radius: 4px;
   cursor: pointer;
-  transition: background-color 55ms ease, color 55ms ease, box-shadow 55ms ease;
+  transition: color 80ms ease;
 }
 
-@media (hover: hover) {
-  .word:hover {
-    background: var(--accent-soft);
-  }
-}
-
-.word.playing {
-  background: var(--accent-glow);
+.word.active-ink {
   color: #fff;
-  box-shadow: inset 0 -2px 0 var(--accent);
-}
-
-.word.warping {
-  background: rgba(255, 122, 61, 0.28);
-  color: #fff;
-  box-shadow: inset 0 -2px 0 var(--accent);
-}
-
-.word.cursor-target {
-  box-shadow: inset 0 0 0 1px var(--accent-ring);
-  background: var(--accent-soft);
 }
 
 /* ---- Quiet Footnote ---- */

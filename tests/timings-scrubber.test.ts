@@ -520,8 +520,8 @@ describe('Continuous Document Timeline Hyper-Warp (Multi-Line & First-to-Last Wo
       crossfadeMs: 14,
     });
 
-    // Render 70 quanta = 8,960 samples = 373 ms total
-    const warpAudio = renderQuanta(70);
+    // Render 80 quanta = 10,240 samples = 426 ms total
+    const warpAudio = renderQuanta(80);
 
     const posEvents = outbound.filter((m) => m.type === 'timelinePosition') as Array<{
       sentenceIndex: number;
@@ -536,7 +536,7 @@ describe('Continuous Document Timeline Hyper-Warp (Multi-Line & First-to-Last Wo
     const visitedSentences = new Set(posEvents.map((p) => p.sentenceIndex));
     expect(visitedSentences.size).toBeGreaterThanOrEqual(4);
 
-    // Must arrive at Sentence 9 and settle cleanly back to steady 1.0x reading well within 300 ms!
+    // Must arrive at Sentence 9 and settle cleanly back to steady 1.0x reading well within 360 ms!
     const arrivalIdx = posEvents.findIndex((p) => p.sentenceIndex === 9 && !p.chasing);
     expect(arrivalIdx).toBeGreaterThan(0);
     expect(posEvents[arrivalIdx].rate).toBeCloseTo(1.0, 2);
@@ -549,7 +549,7 @@ describe('Continuous Document Timeline Hyper-Warp (Multi-Line & First-to-Last Wo
       if (a > maxAbs) maxAbs = a;
       rmsSum += warpAudio[i] * warpAudio[i];
     }
-    expect(maxAbs).toBeLessThanOrEqual(1.1);
+    expect(maxAbs).toBeLessThanOrEqual(1.0);
     expect(Math.sqrt(rmsSum / warpAudio.length)).toBeGreaterThan(0.15);
 
     // Now test backward warp: Sentence 9 -> Sentence 1 (24+ seconds backward!)
@@ -562,7 +562,7 @@ describe('Continuous Document Timeline Hyper-Warp (Multi-Line & First-to-Last Wo
       mode: 'glide',
       crossfadeMs: 14,
     });
-    renderQuanta(70);
+    renderQuanta(80);
     const revEvents = outbound.filter((m) => m.type === 'timelinePosition') as Array<{
       sentenceIndex: number;
       rate: number;
@@ -571,6 +571,44 @@ describe('Continuous Document Timeline Hyper-Warp (Multi-Line & First-to-Last Wo
     }>;
     expect(revEvents.some((p) => p.warping && p.rate < -5)).toBe(true);
     expect(revEvents.some((p) => p.sentenceIndex === 1 && !p.chasing)).toBe(true);
+  });
+
+  it('skims a 1-line (~4 s) forward jump smoothly at intelligible <=6.2x WSOLA without lossy hyper-warp', () => {
+    const { send, renderQuanta, outbound } = createWorkletHarness(SAMPLE_RATE);
+    send({ type: 'timelineReset', timelineId: 3, sentenceCount: 2, baseRate: 1.0 });
+    send({
+      type: 'timelineSentence',
+      timelineId: 3,
+      sentenceIndex: 0,
+      samples: makeHarmonicVoice(180, 4.0, SAMPLE_RATE),
+      final: true,
+    });
+    send({
+      type: 'timelineSentence',
+      timelineId: 3,
+      sentenceIndex: 1,
+      samples: makeHarmonicVoice(195, 4.0, SAMPLE_RATE),
+      final: true,
+    });
+
+    send({ type: 'timelineTarget', timelineId: 3, sentenceIndex: 0, localSample: 0, mode: 'snap' });
+    renderQuanta(8);
+
+    // Drop down 1 line (~4.0 s ahead -> Sentence 1, localSample 4800)
+    outbound.length = 0;
+    send({ type: 'timelineTarget', timelineId: 3, sentenceIndex: 1, localSample: 4800, mode: 'glide' });
+    renderQuanta(240); // ~1.28 s
+
+    const events = outbound.filter((m) => m.type === 'timelinePosition') as Array<{
+      sentenceIndex: number;
+      rate: number;
+      warping: boolean;
+      chasing: boolean;
+    }>;
+    // Must stay in intelligible skim (not hyper-warp!), peak <= 6.25x, preserve pitch, and settle to 1.0x!
+    expect(events.some((e) => e.warping)).toBe(false);
+    expect(events.some((e) => e.chasing && e.rate >= 2.5 && e.rate <= 6.25)).toBe(true);
+    expect(events.some((e) => e.sentenceIndex === 1 && !e.chasing && Math.abs(e.rate - 1.0) < 0.05)).toBe(true);
   });
 
   it('keeps active playhead anchored cleanly when earlier sentences arrive out of order during pre-warming', () => {
