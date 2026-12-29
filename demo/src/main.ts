@@ -11,6 +11,7 @@ import {
   type StreamingSynthesizer,
 } from 'warp-tts';
 import { APP_META } from './meta.ts';
+import { LiveTypeSpeaker } from './live-typer.ts';
 import { PASSAGES } from './passages.ts';
 import { SpeechScrubber, type ScrubberVisualState } from './scrubber.ts';
 import { segmentDocument, type SegmentedDocument } from './segmenter.ts';
@@ -35,15 +36,17 @@ const wasmBaseUrl = new URL(`${import.meta.env.BASE_URL}wasm/`, window.location.
 let synth: StreamingSynthesizer | null = null;
 let workerClient: WorkerClient | null = null;
 let scrubber: SpeechScrubber | null = null;
+let liveTyper: LiveTypeSpeaker | null = null;
 let currentBackend: BackendKind = 'auto';
 let speedIdx = 3; // 1.5x default
 let baseRate: number = SPEED_PRESETS[speedIdx];
 let audioUnlocked = false;
 // Armed only after an explicit click/tap; Stop / Esc disarms so hover never restarts accidentally
 let scrubArmed = false;
-let isEditing = false;
+let isTypingMode = false;
 
 let activePassageIdx = 0;
+let lastPresetPassageIdx = 0;
 let activeText = PASSAGES[0].body;
 let doc: SegmentedDocument = segmentDocument(activeText, 'en');
 let wordSpans: HTMLSpanElement[] = [];
@@ -89,7 +92,7 @@ app.innerHTML = `
         <div id="passage-tabs" style="display:flex;align-items:center;gap:1px"></div>
         <span class="sep"></span>
         <button id="speed-btn" class="ctl ctl-mono" type="button" title="Cycle reading speed">1.5×</button>
-        <button id="edit-btn" class="ctl" type="button" title="Edit text in place">Edit</button>
+        <button id="type-btn" class="ctl" type="button" title="Live type-to-speak mode">Type</button>
         <button id="stop-btn" class="ctl" type="button" title="Stop speech (Esc)">Stop</button>
         <select id="backend-select" class="ctl-select" aria-label="WASM Engine Backend">
           <option value="auto">Auto</option>
@@ -115,7 +118,8 @@ app.innerHTML = `
         class="prose editor hidden"
         id="text-editor"
         spellcheck="false"
-        aria-label="Edit passage text"
+        placeholder="Start typing. Press Space after each word to hear Warp catch up live."
+        aria-label="Live type to speak"
       ></textarea>
     </div>
 
@@ -133,7 +137,7 @@ const statusDot = document.querySelector<HTMLSpanElement>('#status-dot')!;
 const statusBtn = document.querySelector<HTMLButtonElement>('#status-btn')!;
 const passageTabs = document.querySelector<HTMLDivElement>('#passage-tabs')!;
 const speedBtn = document.querySelector<HTMLButtonElement>('#speed-btn')!;
-const editBtn = document.querySelector<HTMLButtonElement>('#edit-btn')!;
+const typeBtn = document.querySelector<HTMLButtonElement>('#type-btn')!;
 const stopBtn = document.querySelector<HTMLButtonElement>('#stop-btn')!;
 const backendSelect = document.querySelector<HTMLSelectElement>('#backend-select')!;
 const passageTitle = document.querySelector<HTMLHeadingElement>('#passage-title')!;
@@ -147,7 +151,10 @@ const textEditor = document.querySelector<HTMLTextAreaElement>('#text-editor')!;
 // ---- Zero-Reflow Word Box Geometry Cache ----
 
 function measureWordBoxes(): void {
-  if (isEditing || wordSpans.length === 0) return;
+  if (wordSpans.length === 0) {
+    wordBoxes = [];
+    return;
+  }
   const slotRect = proseSlot.getBoundingClientRect();
   const nextBoxes: WordBox[] = new Array(wordSpans.length);
   let lineIdx = 0;
@@ -317,6 +324,11 @@ function formatLatency(ms: number): string {
 
 function idleStatusText(): string {
   if (!synth) return 'Loading…';
+  if (isTypingMode) {
+    return lastLiveLatencyMs !== null
+      ? `${baseRate.toFixed(2)}× · ${formatLatency(lastLiveLatencyMs)}`
+      : 'Type + Space';
+  }
   if (!scrubArmed) {
     return isCoarsePointer ? 'Tap any word' : 'Click any word';
   }
@@ -328,7 +340,7 @@ function idleStatusText(): string {
 function updateStatusIdle(): void {
   statusDot.classList.remove('speaking', 'warping');
   if (synth) statusDot.classList.add('ready');
-  statusBtn.classList.toggle('needs-start', !scrubArmed);
+  statusBtn.classList.toggle('needs-start', !scrubArmed && !isTypingMode);
   statusBtn.classList.remove('live-rate', 'synth-pulse');
   statusBtn.textContent = idleStatusText();
 }
@@ -353,9 +365,9 @@ function applyVisualState(state: ScrubberVisualState): void {
       ? state.targetWordIndex
       : -1;
   if (nextTarget >= 0) moveTargetPill(nextTarget);
-  else if (scrubArmed) hideTargetPill();
+  else if (scrubArmed || isTypingMode) hideTargetPill();
 
-  if (!scrubArmed) {
+  if (!scrubArmed && !isTypingMode) {
     updateStatusIdle();
     return;
   }
@@ -403,13 +415,39 @@ function stopAndDisarm(): void {
   scrubArmed = false;
   lastLiveLatencyMs = null;
   scrubber?.stop();
+  liveTyper?.stopSpeech();
   hideFocusPill();
   hideTargetPill();
   lastScrubbedWord = -1;
   updateStatusIdle();
 }
 
-// ---- Passage Rendering & Zero-Layout-Shift In-Place Editing ----
+// ---- Passage Rendering & Live Type-to-Speak Mirrored Overlay ----
+
+function rebuildWordSpans(nextDoc: SegmentedDocument, rawText: string, preserveActiveInk = false): void {
+  doc = nextDoc;
+  wordSpans = [];
+
+  const frag = document.createDocumentFragment();
+  for (const seg of doc.segments) {
+    if (seg.isWordLike) {
+      const span = document.createElement('span');
+      span.className =
+        preserveActiveInk && seg.wordIndex === curFocusWord ? 'word active-ink' : 'word';
+      span.textContent = seg.segment;
+      span.dataset.w = String(seg.wordIndex);
+      wordSpans[seg.wordIndex] = span;
+      frag.appendChild(span);
+    } else {
+      frag.appendChild(document.createTextNode(seg.segment));
+    }
+  }
+  // Keep trailing empty line height identical to textarea when text ends with a newline
+  if (rawText.endsWith('\n')) {
+    frag.appendChild(document.createTextNode('\u200b'));
+  }
+  textWall.replaceChildren(frag);
+}
 
 function renderTextWall(title: string, text: string): void {
   activeText = text;
@@ -419,64 +457,79 @@ function renderTextWall(title: string, text: string): void {
   hideTargetPill();
   lastScrubbedWord = -1;
 
-  doc = scrubber ? scrubber.setDocument(text) : segmentDocument(text, 'en');
-  wordSpans = [];
-
-  const frag = document.createDocumentFragment();
-  for (const seg of doc.segments) {
-    if (seg.isWordLike) {
-      const span = document.createElement('span');
-      span.className = 'word';
-      span.textContent = seg.segment;
-      span.dataset.w = String(seg.wordIndex);
-      wordSpans[seg.wordIndex] = span;
-      frag.appendChild(span);
-    } else {
-      frag.appendChild(document.createTextNode(seg.segment));
-    }
-  }
-  textWall.replaceChildren(frag);
+  const nextDoc = scrubber ? scrubber.setDocument(text) : segmentDocument(text, 'en');
+  rebuildWordSpans(nextDoc, text, false);
   updateStatusIdle();
   requestAnimationFrame(measureWordBoxes);
 }
 
-let editBaselineHeight = 0;
+const LIVE_TYPE_MIN_HEIGHT = 220;
 
-function autoSizeEditor(minHeightPx: number): void {
+function syncEditorHeight(): void {
   textEditor.style.height = 'auto';
-  textEditor.style.height = `${Math.max(minHeightPx, textEditor.scrollHeight)}px`;
+  const wallHeight = textWall.getBoundingClientRect().height;
+  textEditor.style.height = `${Math.max(LIVE_TYPE_MIN_HEIGHT, wallHeight, textEditor.scrollHeight)}px`;
 }
 
-function enterEditMode(): void {
-  if (isEditing) return;
-  stopAndDisarm();
-  editBaselineHeight = textWall.getBoundingClientRect().height;
-  textEditor.value = activeText;
-  textEditor.classList.remove('hidden');
-  textWall.classList.add('hidden');
-  autoSizeEditor(editBaselineHeight);
-  isEditing = true;
-  editBtn.textContent = 'Done';
-  editBtn.classList.add('accent');
-  textEditor.focus();
-}
+function enterTypeMode(): void {
+  if (isTypingMode) return;
+  void ensureAudioUnlocked();
+  scrubber?.stop();
+  scrubArmed = false;
+  lastLiveLatencyMs = null;
+  hideFocusPill();
+  hideTargetPill();
+  lastScrubbedWord = -1;
 
-function exitEditMode(applyChanges: boolean): void {
-  if (!isEditing) return;
-  isEditing = false;
-  editBtn.textContent = 'Edit';
-  editBtn.classList.remove('accent');
-
-  const next = textEditor.value.trim();
-  textEditor.classList.add('hidden');
-  textWall.classList.remove('hidden');
-
-  if (applyChanges && next && next !== activeText) {
+  const startFresh = activePassageIdx >= 0;
+  if (startFresh) {
+    lastPresetPassageIdx = activePassageIdx;
     activePassageIdx = -1;
     updatePassageTabState();
-    renderTextWall('Custom Text', next);
+  }
+  const initialText = startFresh ? '' : activeText;
+  activeText = initialText;
+  passageTitle.textContent = 'Type to Speak';
+
+  isTypingMode = true;
+  proseSlot.classList.add('typing-mode');
+  textEditor.value = initialText;
+  textEditor.classList.remove('hidden');
+  typeBtn.textContent = 'Done';
+  typeBtn.classList.add('accent');
+
+  const nextDoc = liveTyper ? liveTyper.start(initialText) : segmentDocument(initialText, 'en');
+  rebuildWordSpans(nextDoc, initialText, false);
+  measureWordBoxes();
+  syncEditorHeight();
+  updateStatusIdle();
+
+  textEditor.focus();
+  const end = textEditor.value.length;
+  textEditor.setSelectionRange(end, end);
+}
+
+function exitTypeMode(): void {
+  if (!isTypingMode) return;
+  isTypingMode = false;
+  liveTyper?.deactivate();
+  proseSlot.classList.remove('typing-mode');
+  typeBtn.textContent = 'Type';
+  typeBtn.classList.remove('accent');
+
+  const typed = textEditor.value.trim();
+  textEditor.classList.add('hidden');
+  textEditor.style.height = '';
+
+  if (typed) {
+    activePassageIdx = -1;
+    updatePassageTabState();
+    renderTextWall('Typed Passage', typed);
   } else {
-    requestAnimationFrame(measureWordBoxes);
+    const restoreIdx = Math.max(0, Math.min(PASSAGES.length - 1, lastPresetPassageIdx));
+    activePassageIdx = restoreIdx;
+    updatePassageTabState();
+    renderTextWall(PASSAGES[restoreIdx].title, PASSAGES[restoreIdx].body);
   }
 }
 
@@ -507,6 +560,18 @@ async function armAndStartAt(wordIndex: number, immediate: boolean): Promise<voi
 
 function attachScrubber(): void {
   if (!synth) return;
+  if (liveTyper) {
+    liveTyper.setSynthesizer(synth);
+    if (isTypingMode) liveTyper.start(textEditor.value);
+  } else {
+    liveTyper = new LiveTypeSpeaker(synth, player, {
+      baseRate,
+      onState: (state) => {
+        if (isTypingMode) applyVisualState(state);
+      },
+    });
+    if (isTypingMode) liveTyper.start(textEditor.value);
+  }
   if (scrubber) {
     scrubber.setSynthesizer(synth);
     scrubber.syncPlayer();
@@ -516,9 +581,13 @@ function attachScrubber(): void {
     baseRate,
     elasticCatchUp: true,
     cacheMode: 'single-sentence',
-    onState: applyVisualState,
+    onState: (state) => {
+      if (!isTypingMode) applyVisualState(state);
+    },
   });
-  doc = scrubber.setDocument(activeText);
+  if (!isTypingMode) {
+    doc = scrubber.setDocument(activeText);
+  }
   if (audioUnlocked) scrubber.syncPlayer();
 }
 
@@ -586,7 +655,7 @@ function findWordAtPoint(clientX: number, clientY: number): number {
 // ---- Desktop Hover & Click ----
 
 textWall.addEventListener('pointerover', (e) => {
-  if (isEditing || e.pointerType === 'touch') return;
+  if (isTypingMode || e.pointerType === 'touch') return;
   const target = (e.target as HTMLElement | null)?.closest<HTMLSpanElement>('.word');
   if (!target || target.dataset.w === undefined) return;
   const idx = Number(target.dataset.w);
@@ -607,7 +676,7 @@ textWall.addEventListener('pointerleave', () => {
 });
 
 textWall.addEventListener('click', (e) => {
-  if (isEditing) return;
+  if (isTypingMode) return;
   if (performance.now() - lastTouchEndTime < 450) return;
   const target = (e.target as HTMLElement | null)?.closest<HTMLSpanElement>('.word');
   const idx =
@@ -640,7 +709,7 @@ function clearTouchState(): void {
 textWall.addEventListener(
   'touchstart',
   (e) => {
-    if (isEditing || e.touches.length !== 1) {
+    if (isTypingMode || e.touches.length !== 1) {
       clearTouchState();
       return;
     }
@@ -672,7 +741,7 @@ textWall.addEventListener(
 textWall.addEventListener(
   'touchmove',
   (e) => {
-    if (isEditing || touchMode === 'none' || touchMode === 'scroll') return;
+    if (isTypingMode || touchMode === 'none' || touchMode === 'scroll') return;
     if (e.touches.length !== 1) {
       clearTouchState();
       return;
@@ -714,7 +783,7 @@ textWall.addEventListener(
 );
 
 textWall.addEventListener('touchend', () => {
-  if (isEditing) return;
+  if (isTypingMode) return;
   const wasTap = touchMode === 'undecided';
   const tapWord = touchStartWord;
   clearTouchState();
@@ -732,6 +801,10 @@ textWall.addEventListener('touchcancel', () => {
 // ---- Compact Bar Controls ----
 
 statusBtn.addEventListener('click', () => {
+  if (isTypingMode) {
+    textEditor.focus();
+    return;
+  }
   if (!scrubArmed && doc.words.length > 0) {
     void armAndStartAt(0, true);
   }
@@ -742,31 +815,46 @@ speedBtn.addEventListener('click', () => {
   baseRate = SPEED_PRESETS[speedIdx];
   speedBtn.textContent = `${baseRate}×`;
   scrubber?.setBaseRate(baseRate);
+  liveTyper?.setBaseRate(baseRate);
   updateStatusIdle();
 });
 
-editBtn.addEventListener('click', () => {
-  if (isEditing) exitEditMode(true);
-  else enterEditMode();
+typeBtn.addEventListener('click', () => {
+  if (isTypingMode) exitTypeMode();
+  else enterTypeMode();
 });
 
 textEditor.addEventListener('input', () => {
-  autoSizeEditor(editBaselineHeight);
+  if (!isTypingMode) return;
+  const val = textEditor.value;
+  activeText = val;
+  void ensureAudioUnlocked();
+  const nextDoc = liveTyper ? liveTyper.updateText(val) : segmentDocument(val, 'en');
+  rebuildWordSpans(nextDoc, val, true);
+  measureWordBoxes();
+  syncEditorHeight();
 });
 
 textEditor.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     e.preventDefault();
-    exitEditMode(false);
+    exitTypeMode();
   } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
     e.preventDefault();
-    exitEditMode(true);
+    exitTypeMode();
+  } else {
+    void ensureAudioUnlocked();
   }
 });
 
 stopBtn.addEventListener('click', () => {
-  if (isEditing) {
-    exitEditMode(false);
+  if (isTypingMode) {
+    liveTyper?.stopSpeech();
+    hideFocusPill();
+    hideTargetPill();
+    lastLiveLatencyMs = null;
+    updateStatusIdle();
+    textEditor.focus();
     return;
   }
   stopAndDisarm();
@@ -778,7 +866,7 @@ backendSelect.addEventListener('change', () => {
 });
 
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !isEditing) {
+  if (e.key === 'Escape' && !isTypingMode) {
     stopAndDisarm();
   }
 });
@@ -796,8 +884,17 @@ PASSAGES.forEach((passage, idx) => {
   btn.className = idx === 0 ? 'ctl on' : 'ctl';
   btn.textContent = TAB_LABELS[idx] ?? passage.label;
   btn.addEventListener('click', () => {
-    if (isEditing) exitEditMode(false);
+    if (isTypingMode) {
+      isTypingMode = false;
+      liveTyper?.deactivate();
+      proseSlot.classList.remove('typing-mode');
+      typeBtn.textContent = 'Type';
+      typeBtn.classList.remove('accent');
+      textEditor.classList.add('hidden');
+      textEditor.style.height = '';
+    }
     activePassageIdx = idx;
+    lastPresetPassageIdx = idx;
     updatePassageTabState();
     renderTextWall(passage.title, passage.body);
   });
