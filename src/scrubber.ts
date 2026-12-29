@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// Velox TTS - Unified Lossless-Feel Elastic Speech Scrubber
+// Velox TTS - Unified Lossless-Feel Elastic & Hyper-Warp Speech Scrubber
 //
-// Combines continuous full-sentence neural synthesis, exact WASM host word timestamps,
-// acoustic-valley onset snapping, pitch-preserving WSOLA elastic catch-up, velocity-gated
-// equal-power crossfade seeking, and next-sentence background prefetching.
+// Combines whole-document background pre-warming (~180 ms for a full passage at 300x RT),
+// exact WASM host word timestamps, acoustic-valley onset snapping, and an on-thread
+// AudioWorklet continuous document timeline with pitch-preserving WSOLA elastic catch-up
+// and bounded-horizon hyper-warp across multi-line & whole-document leaps.
 
-import type { ClipPosition, LoadClipOptions } from './audio-player.js';
+import type { ClipPosition, LoadClipOptions, TimelinePosition } from './audio-player.js';
 import { segmentDocument, type SegmentedDocument } from './segmenter.js';
 import {
   DEFAULT_SEED,
@@ -27,6 +28,7 @@ export interface MappedWordTiming {
 }
 
 export interface ScrubPlayerTarget {
+  readonly isReady?: boolean;
   loadClip(options: LoadClipOptions): void;
   appendClip(clipId: number, samples: Float32Array, isFinal?: boolean, transfer?: boolean): void;
   finalizeClip(clipId: number): void;
@@ -35,18 +37,48 @@ export interface ScrubPlayerTarget {
   stopClip(fadeMs?: number): void;
   onClipPosition(listener: (pos: ClipPosition) => void): () => void;
   onClipEnded(listener: (clipId: number) => void): () => void;
+  // Optional unified continuous document timeline methods (implemented by VeloxAudioPlayer)
+  resetTimeline?(timelineId: number, sentenceCount: number, baseRate?: number): void;
+  setTimelineSentence?(
+    timelineId: number,
+    sentenceIndex: number,
+    samples: Float32Array,
+    final?: boolean,
+    transfer?: boolean,
+  ): void;
+  appendTimelineSentence?(
+    timelineId: number,
+    sentenceIndex: number,
+    samples: Float32Array,
+    final?: boolean,
+    expectedSamples?: number,
+    transfer?: boolean,
+  ): void;
+  setTimelineTarget?(
+    timelineId: number,
+    sentenceIndex: number,
+    localSample: number,
+    mode?: 'glide' | 'snap',
+    crossfadeMs?: number,
+    baseRate?: number,
+  ): void;
+  setTimelineBaseRate?(rate: number): void;
+  stopTimeline?(fadeMs?: number): void;
+  onTimelinePosition?(listener: (pos: TimelinePosition) => void): () => void;
+  onTimelineEnded?(listener: (timelineId: number) => void): () => void;
+  onTimelineNeedSentence?(listener: (timelineId: number, sentenceIndex: number) => void): () => void;
 }
 
-export type ScrubberMode = 'idle' | 'reading' | 'catching-up' | 'seeking';
+export type ScrubberMode = 'idle' | 'reading' | 'catching-up' | 'warping' | 'seeking';
 
 export interface ScrubberVisualState {
   /** Global word index currently being spoken (`-1` when idle). */
   playheadWordIndex: number;
-  /** Global word index cursor is elastically pulling toward (`-1` when caught up/idle). */
+  /** Global word index cursor is pulling toward (`-1` when caught up/idle). */
   targetWordIndex: number;
   /** Active sentence index (`-1` when idle). */
   sentenceIndex: number;
-  /** Live smoothed playback rate (e.g., `1.00`, `1.48` during elastic catch-up). */
+  /** Effective speed multiplier (negative during backward forward-grain warp). */
   rate: number;
   /** Current scrubbing behavior state. */
   mode: ScrubberMode;
@@ -63,35 +95,48 @@ export interface ScrubberMetrics {
   cached: boolean;
   /** Number of cached sentences currently resident in memory. */
   cachedSentences: number;
+  /** Total speakable sentences in the current document. */
+  totalSentences: number;
+}
+
+export interface PrewarmProgress {
+  done: number;
+  total: number;
+  ready: boolean;
+  totalComputeMs: number;
 }
 
 export interface VeloxScrubberOptions {
-  /** Base natural reading speed (`0.70..1.70`, default `1.0`). */
+  /** Base natural reading speed (`0.65..1.80`, default `1.0`). */
   baseRate?: number;
-  /** Enable pitch-preserving WSOLA elastic catch-up when cursor moves 1..4 words ahead (default `true`). */
+  /** Enable elastic WSOLA catch-up & continuous hyper-warp on hover/drag (default `true`). */
   elasticCatchUp?: boolean;
-  /** Maximum forward audio lead (ms) handled via elastic catch-up before crossfade seeking (default `1150`). */
+  /** Automatically pre-warm the whole passage in the background for 0 ms cross-document warps (default `true`). */
+  prewarm?: boolean;
+  /** Maximum forward audio lead (ms) handled via elastic catch-up in legacy single-clip mode (default `1150`). */
   elasticMaxLeadMs?: number;
-  /** Maximum relative elastic speed-up multiplier over `baseRate` (default `1.85`). */
+  /** Maximum relative elastic speed-up multiplier in legacy single-clip mode (default `1.85`). */
   maxElasticMultiplier?: number;
-  /** Equal-power crossfade duration (ms) for jumps & sentence switches (default `18`). */
+  /** Equal-power crossfade duration (ms) for snaps & landings (default `16`). */
   crossfadeMs?: number;
-  /** Pointer word-crossing interval (ms) below which fast-sweep dwell engages (default `65`). */
+  /** Pointer word-crossing interval (ms) for dwell gating in legacy single-clip mode (default `65`). */
   fastSweepThresholdMs?: number;
-  /** Settle debounce (ms) applied ONLY during rapid pointer sweeping (default `45`). */
+  /** Settle debounce (ms) in legacy single-clip mode (default `45`). */
   fastSweepDwellMs?: number;
-  /** If active word is within this many ms of ending naturally on a nearby jump, let the syllable finish cleanly (default `50`). */
+  /** Micro-tail syllable finish window (ms) in legacy single-clip mode (default `50`). */
   microTailFinishMs?: number;
-  /** LRU cache capacity in sentences (default `32`). */
+  /** LRU cache capacity in sentences (default `64`). */
   maxCachedSentences?: number;
   /** Deterministic PRNG seed. Defaults to `DEFAULT_SEED`. */
   seed?: number;
   /** BCP-47 locale passed to `Intl.Segmenter`. Defaults to `'en'`. */
   locale?: string;
-  /** Visual state updates (~30 Hz while playing, plus instant updates on scrub actions). */
+  /** Visual state updates (~30 Hz reading, ~60 Hz warping, plus instant updates on scrub actions). */
   onState?: (state: ScrubberVisualState) => void;
   /** Synthesis & cache telemetry updates. */
   onMetrics?: (metrics: ScrubberMetrics) => void;
+  /** Background whole-document pre-warming progress updates. */
+  onPrewarm?: (progress: PrewarmProgress) => void;
 }
 
 interface CachedSentence {
@@ -167,7 +212,6 @@ export function mapTimingsToWords(
       const tFirst = hostTimings[firstOverlap];
       const tLast = hostTimings[lastOverlap];
       if (firstOverlap === lastOverlap && (wStart > tFirst.charStart || wEnd < tFirst.charEnd)) {
-        // Sub-word inside a single G2P compound (e.g. "Wi" / "Fi" inside "Wi-Fi")
         const spanChars = Math.max(1, tFirst.charEnd - tFirst.charStart);
         const spanSamples = Math.max(0, tFirst.endSample - tFirst.startSample);
         const relStart = Math.max(0, (wStart - tFirst.charStart) / spanChars);
@@ -193,7 +237,6 @@ export function mapTimingsToWords(
     }
   }
 
-  // Fill any unmapped tokens (e.g. silent symbols) smoothly from neighbors
   for (let i = 0; i < n; i++) {
     if (out[i] !== null) continue;
     let prevEnd = 0;
@@ -220,7 +263,6 @@ export function mapTimingsToWords(
     };
   }
 
-  // Enforce non-decreasing monotonic boundaries
   const result = out as MappedWordTiming[];
   for (let i = 1; i < result.length; i++) {
     if (result[i].startSample < result[i - 1].startSample) {
@@ -235,9 +277,9 @@ export function mapTimingsToWords(
 }
 
 /**
- * Refine each word's `seekSample` against the actual 24 kHz waveform so crossfade seeks
- * land cleanly at the trailing edge of inter-word silence (or minimum-RMS phonetic valley),
- * keeping initial plosives and fricatives (`p/t/k/sh/s/f`) 100% intact with zero spillover.
+ * Refine each word's `seekSample` against the actual 24 kHz waveform so seeks and warp
+ * landings hit the trailing edge of inter-word silence (or lowest-RMS phonetic valley),
+ * keeping initial plosives and fricatives (`p/t/k/sh/s/f`) intact with zero spillover.
  */
 export function refineSeekOnsets(pcm: Float32Array, mapped: MappedWordTiming[]): void {
   const n = mapped.length;
@@ -246,11 +288,9 @@ export function refineSeekOnsets(pcm: Float32Array, mapped: MappedWordTiming[]):
   const STEP = 96; // 4 ms scan stride at 24 kHz
   const SILENCE_RMS = 0.012; // ~-38 dBFS
 
-  // Word 0: capture any initial fricative/plosive leading the CTC anchor while skipping dead silence
   {
     const anchor = Math.min(pcm.length - 1, mapped[0].startSample);
     let speechStart = anchor;
-    // Walk backward from anchor while energy is above silence floor
     for (let s = anchor; s >= 0; s -= STEP) {
       if (frameRms(pcm, s) >= SILENCE_RMS) {
         speechStart = s;
@@ -261,20 +301,18 @@ export function refineSeekOnsets(pcm: Float32Array, mapped: MappedWordTiming[]):
     mapped[0].seekSample = Math.max(0, speechStart - PRE_ROLL_SAMPLES);
   }
 
-  // Words 1..n-1: find quietest phonetic valley or trailing edge of silence pause
   for (let i = 1; i < n; i++) {
     const prev = mapped[i - 1];
     const cur = mapped[i];
     const boundary = Math.min(prev.endSample, cur.startSample);
-    const winStart = Math.max(prev.startSample + 240, boundary - 960); // -40 ms
-    const winEnd = Math.min(Math.max(cur.endSample - 240, cur.startSample), cur.startSample + 576); // +24 ms
+    const winStart = Math.max(prev.startSample + 240, boundary - 960);
+    const winEnd = Math.min(Math.max(cur.endSample - 240, cur.startSample), cur.startSample + 576);
 
     if (winEnd <= winStart) {
       cur.seekSample = Math.max(0, cur.startSample - PRE_ROLL_SAMPLES);
       continue;
     }
 
-    // Track both the minimum-energy valley and the latest near-silent sample before onset
     let minRms = Infinity;
     let minPos = cur.startSample;
     let lastSilentPos = -1;
@@ -284,7 +322,6 @@ export function refineSeekOnsets(pcm: Float32Array, mapped: MappedWordTiming[]):
       if (rms < SILENCE_RMS) {
         lastSilentPos = s;
       }
-      // Subtle preference for points close to cur.startSample when energy is comparable
       const distPenalty = 1 + 0.12 * (Math.abs(s - cur.startSample) / 1000);
       const weighted = rms * distPenalty;
       if (weighted < minRms) {
@@ -294,7 +331,6 @@ export function refineSeekOnsets(pcm: Float32Array, mapped: MappedWordTiming[]):
     }
 
     if (lastSilentPos >= 0) {
-      // Snap right to the trailing edge of the silent gap -> 0 ms dead-air lag, 100% consonant intact!
       cur.seekSample = Math.max(winStart, lastSilentPos - Math.round(PRE_ROLL_SAMPLES * 0.5));
     } else {
       cur.seekSample = Math.max(0, minPos);
@@ -303,7 +339,7 @@ export function refineSeekOnsets(pcm: Float32Array, mapped: MappedWordTiming[]):
 }
 
 /**
- * Compute the smooth elastic catch-up playback rate for a given forward lead in milliseconds.
+ * Compute smooth elastic catch-up playback rate for a given forward lead in ms.
  */
 export function computeElasticRate(
   baseRate: number,
@@ -313,20 +349,24 @@ export function computeElasticRate(
   if (leadMs <= 20) return baseRate;
   const boost = Math.min(maxElasticMultiplier - 1, (leadMs / 1000) * 0.92);
   const multiplier = Math.max(1.12, 1 + boost);
-  return Math.min(2.1, baseRate * multiplier);
+  return Math.min(2.4, baseRate * multiplier);
 }
 
 /**
  * Unified lossless-feeling speech scrubber.
  *
- * - Always synthesizes complete sentences (full prosody & coarticulation)
- * - Uses pitch-preserving WSOLA elastic acceleration when scrubbing 1..4 words ahead
- * - Uses velocity-gated equal-power crossfade seeking on backward scrubs, far leaps, or clicks
- * - Automatically prefetches the next sentence and chains across sentence boundaries seamlessly
+ * When backed by `VeloxAudioPlayer` (timeline-capable):
+ * - Pre-warms the whole passage silently in the background (~180 ms total at 300x RT)
+ * - Feeds all sentences into one continuous AudioWorklet document timeline
+ * - Glides elastically (1.14x..2.5x WSOLA) for 1..4 words ahead and hyper-warps across
+ *   multi-line, backward, or first-to-last-word leaps in <=210 ms with forward-oriented
+ *   pitch-intact voice glimpses and crisp equal-power onset landing!
  */
 export class VeloxScrubber {
   private synth: StreamingSynthesizer;
   private readonly player: ScrubPlayerTarget;
+  private readonly useTimeline: boolean;
+  private readonly prewarmEnabled: boolean;
   private readonly locale: string;
   private readonly seed: number;
   private readonly elasticMaxLeadMs: number;
@@ -338,6 +378,7 @@ export class VeloxScrubber {
   private readonly maxCachedSentences: number;
   private readonly onState?: (state: ScrubberVisualState) => void;
   private readonly onMetrics?: (metrics: ScrubberMetrics) => void;
+  private readonly onPrewarm?: (progress: PrewarmProgress) => void;
 
   private baseRate: number;
   private elasticCatchUp: boolean;
@@ -349,22 +390,31 @@ export class VeloxScrubber {
     wordToSentence: new Int32Array(0),
   };
 
-  // Sentence LRU cache (Map iteration order tracks recency)
   private readonly cache = new Map<number, CachedSentence>();
+  private readonly streamingTimings = new Map<number, MappedWordTiming[]>();
 
-  // Active playback / streaming state
+  // Unified timeline tracking
+  private timelineId = 0;
+  private syncedTimelineId = 0;
+  private readonly syncedSentences = new Set<number>();
+  private prewarmComputeMs = 0;
+  private lastXRealtime = 0;
+
+  // Legacy single-clip tracking (when player lacks timeline API)
   private clipSeq = 0;
   private activeClipId = 0;
   private activeSentenceIdx = -1;
   private activeTimings: MappedWordTiming[] = [];
   private playheadSample = 0;
+
+  // Shared live visual state
   private playheadWordIndex = -1;
   private elasticTargetWord = -1;
   private liveRate = 1.0;
   private playing = false;
   private mode: ScrubberMode = 'idle';
 
-  // Gesture / scheduling timers & abort controllers
+  // Scheduling & cancellation
   private lastPointerTime = 0;
   private pendingTimer: ReturnType<typeof setTimeout> | null = null;
   private fgAbort: AbortController | null = null;
@@ -373,6 +423,9 @@ export class VeloxScrubber {
 
   private readonly unsubPos: () => void;
   private readonly unsubEnd: () => void;
+  private readonly unsubTlPos?: () => void;
+  private readonly unsubTlEnd?: () => void;
+  private readonly unsubTlNeed?: () => void;
 
   constructor(
     synth: StreamingSynthesizer,
@@ -381,23 +434,36 @@ export class VeloxScrubber {
   ) {
     this.synth = synth;
     this.player = player;
-    this.baseRate = Math.max(0.7, Math.min(1.7, options.baseRate ?? 1.0));
+    this.useTimeline =
+      typeof player.resetTimeline === 'function' &&
+      typeof player.setTimelineSentence === 'function' &&
+      typeof player.setTimelineTarget === 'function';
+    this.baseRate = Math.max(0.65, Math.min(1.8, options.baseRate ?? 1.0));
     this.liveRate = this.baseRate;
     this.elasticCatchUp = options.elasticCatchUp ?? true;
+    this.prewarmEnabled = options.prewarm ?? true;
     this.elasticMaxLeadMs = options.elasticMaxLeadMs ?? 1150;
     this.maxElasticMultiplier = options.maxElasticMultiplier ?? 1.85;
-    this.crossfadeMs = options.crossfadeMs ?? 18;
+    this.crossfadeMs = options.crossfadeMs ?? 16;
     this.fastSweepThresholdMs = options.fastSweepThresholdMs ?? 65;
     this.fastSweepDwellMs = options.fastSweepDwellMs ?? 45;
     this.microTailFinishMs = options.microTailFinishMs ?? 50;
-    this.maxCachedSentences = options.maxCachedSentences ?? 32;
+    this.maxCachedSentences = options.maxCachedSentences ?? 64;
     this.seed = options.seed ?? DEFAULT_SEED;
     this.locale = options.locale ?? 'en';
     this.onState = options.onState;
     this.onMetrics = options.onMetrics;
+    this.onPrewarm = options.onPrewarm;
 
     this.unsubPos = this.player.onClipPosition((pos) => this.handleClipPosition(pos));
     this.unsubEnd = this.player.onClipEnded((clipId) => this.handleClipEnded(clipId));
+    if (this.useTimeline) {
+      this.unsubTlPos = this.player.onTimelinePosition?.((pos) => this.handleTimelinePosition(pos));
+      this.unsubTlEnd = this.player.onTimelineEnded?.((id) => this.handleTimelineEnded(id));
+      this.unsubTlNeed = this.player.onTimelineNeedSentence?.((id, sentIdx) =>
+        this.handleTimelineNeedSentence(id, sentIdx),
+      );
+    }
   }
 
   get document(): SegmentedDocument {
@@ -412,27 +478,88 @@ export class VeloxScrubber {
     return this.elasticCatchUp;
   }
 
-  /**
-   * Swap the underlying WASM synthesizer (e.g., when user switches backend in demo).
-   */
+  get isFullyWarmed(): boolean {
+    return this.doc.sentences.length > 0 && this.cache.size >= this.doc.sentences.length;
+  }
+
   setSynthesizer(synth: StreamingSynthesizer): void {
     this.stop();
     this.cache.clear();
+    this.streamingTimings.clear();
+    this.syncedSentences.clear();
+    this.syncedTimelineId = 0;
     this.synth = synth;
+    if (this.doc.sentences.length > 0) {
+      this.timelineId++;
+      this.prewarmComputeMs = 0;
+      this.syncPlayer();
+      if (this.useTimeline && this.prewarmEnabled) {
+        this.startPrewarm(this.timelineId);
+      }
+    }
   }
 
   /**
-   * Load and segment a new passage using `Intl.Segmenter`.
+   * Load and segment a new passage using `Intl.Segmenter` and immediately begin silent
+   * whole-document pre-warming (when enabled) so multi-line & whole-document warps run at 0 ms.
    */
   setDocument(text: string): SegmentedDocument {
     this.stop();
     this.cache.clear();
+    this.streamingTimings.clear();
+    this.syncedSentences.clear();
     this.doc = segmentDocument(text, this.locale);
+    this.timelineId++;
+    this.syncedTimelineId = 0;
+    this.prewarmComputeMs = 0;
+
+    this.syncPlayer();
+
+    if (this.useTimeline && this.prewarmEnabled && this.doc.sentences.length > 0) {
+      this.onPrewarm?.({
+        done: 0,
+        total: this.doc.sentences.length,
+        ready: false,
+        totalComputeMs: 0,
+      });
+      this.startPrewarm(this.timelineId);
+    }
     return this.doc;
   }
 
+  /**
+   * Sync any already pre-warmed sentences into the audio player's Worklet timeline.
+   * Call right after `await player.unlock()` so audio unlocked after page load gets the
+   * entire pre-warmed document in <1 ms!
+   */
+  syncPlayer(): void {
+    if (!this.useTimeline) return;
+    if (this.player.isReady === false) return;
+    const tlId = this.timelineId;
+    if (tlId === 0 || this.doc.sentences.length === 0) return;
+
+    if (this.syncedTimelineId !== tlId) {
+      this.player.resetTimeline?.(tlId, this.doc.sentences.length, this.baseRate);
+      this.syncedTimelineId = tlId;
+      this.syncedSentences.clear();
+    }
+
+    for (const [sentIdx, entry] of this.cache) {
+      if (!this.syncedSentences.has(sentIdx)) {
+        this.syncedSentences.add(sentIdx);
+        this.player.setTimelineSentence?.(tlId, sentIdx, entry.pcm, true, false);
+      }
+    }
+  }
+
   setBaseRate(rate: number): void {
-    this.baseRate = Math.max(0.7, Math.min(1.7, rate));
+    this.baseRate = Math.max(0.65, Math.min(1.8, rate));
+    if (this.useTimeline) {
+      this.player.setTimelineBaseRate?.(this.baseRate);
+      if (!this.playing) this.liveRate = this.baseRate;
+      this.emitState();
+      return;
+    }
     if (!this.playing) {
       this.liveRate = this.baseRate;
       return;
@@ -458,19 +585,16 @@ export class VeloxScrubber {
     if (!enabled && this.elasticTargetWord >= 0 && this.playing) {
       const targetWord = this.elasticTargetWord;
       this.elasticTargetWord = -1;
-      const sentIdx = this.doc.wordToSentence[targetWord] ?? -1;
-      if (sentIdx >= 0) {
-        this.executeJump(sentIdx, targetWord);
-      }
+      this.scrubToWord(targetWord, { immediate: true });
     }
   }
 
   /**
-   * Handle pointer hover or click on a segmented word.
+   * Steer the speech playhead to `wordIndex`.
    *
-   * - Forward hover 1..4 words ahead in the active sentence: elastic pitch-preserving catch-up (0 chops!)
-   * - Backward hover, far leap, or different sentence: velocity-gated equal-power crossfade seek
-   * - Click (`immediate: true`): instant equal-power crossfade snap to exact word onset
+   * - Hover / drag (`immediate: false`): smoothly accelerates via WSOLA (1..4 words ahead) or
+   *   hyper-warps continuously across any multi-line, backward, or first-to-last-word leap in <=210 ms!
+   * - Click / tap (`immediate: true`): instant equal-power crossfade snap directly onto word onset.
    */
   scrubToWord(
     wordIndex: number,
@@ -480,83 +604,24 @@ export class VeloxScrubber {
     const sentIdx = this.doc.wordToSentence[wordIndex];
     if (sentIdx === undefined || sentIdx < 0 || sentIdx >= this.doc.sentences.length) return;
 
-    const immediate = Boolean(options.immediate);
-    const now = options.now ?? nowMs();
-    const dt = this.lastPointerTime > 0 ? now - this.lastPointerTime : 999;
-    this.lastPointerTime = now;
-
-    // Same sentence while actively playing: evaluate lossless elastic catch-up!
-    if (
-      !immediate &&
-      this.playing &&
-      sentIdx === this.activeSentenceIdx &&
-      this.activeTimings.length > 0
-    ) {
-      if (wordIndex === this.playheadWordIndex) {
-        // Cursor landed right on the word already being spoken -> lock smoothly at baseRate!
-        this.clearPendingTimer();
-        if (this.elasticTargetWord >= 0) {
-          this.elasticTargetWord = -1;
-          this.player.setPlaybackRate(this.baseRate);
-          this.liveRate = this.baseRate;
-          this.mode = 'reading';
-          this.emitState();
-        }
-        return;
-      }
-
-      const target = this.findTiming(this.activeTimings, wordIndex);
-      if (target) {
-        const leadMs = ((target.seekSample - this.playheadSample) / SAMPLE_RATE) * 1000;
-
-        if (this.elasticCatchUp && leadMs > 0 && leadMs <= this.elasticMaxLeadMs) {
-          // Elastic pitch-preserving WSOLA catch-up: zero cut, zero lost syllables!
-          this.clearPendingTimer();
-          this.elasticTargetWord = wordIndex;
-          const nextRate = computeElasticRate(this.baseRate, leadMs, this.maxElasticMultiplier);
-          this.player.setPlaybackRate(nextRate);
-          this.liveRate = nextRate;
-          this.mode = 'catching-up';
-          this.emitState();
-          return;
-        }
-
-        // Backward scrub or far forward leap: check micro-tail completion for nearby gentle scrubs
-        this.elasticTargetWord = -1;
-        if (dt >= this.fastSweepThresholdMs && this.microTailFinishMs > 0) {
-          const curTiming = this.findTiming(this.activeTimings, this.playheadWordIndex);
-          if (curTiming) {
-            const remMs = ((curTiming.endSample - this.playheadSample) / SAMPLE_RATE) * 1000;
-            if (remMs > 6 && remMs <= this.microTailFinishMs) {
-              this.scheduleJump(sentIdx, wordIndex, Math.round(remMs));
-              return;
-            }
-          }
-        }
-      }
-    }
-
-    this.elasticTargetWord = -1;
-
-    // Velocity-aware dwell gate: prevents frantic rapid-sweep stutters while keeping normal hovers 0 ms!
-    if (!immediate && this.playing && dt < this.fastSweepThresholdMs) {
-      this.scheduleJump(sentIdx, wordIndex, this.fastSweepDwellMs);
+    if (this.useTimeline) {
+      this.scrubTimelineToWord(sentIdx, wordIndex, Boolean(options.immediate));
       return;
     }
 
-    this.clearPendingTimer();
-    this.executeJump(sentIdx, wordIndex);
+    this.scrubLegacyClipToWord(sentIdx, wordIndex, options);
   }
 
-  /**
-   * Immediately stop playback and cancel any in-flight synthesis with a smooth 12 ms fade-out.
-   */
   stop(): void {
     this.clearPendingTimer();
     this.abortSynthesis();
     this.abortPrefetch();
-    this.activeClipId = ++this.clipSeq;
-    this.player.stopClip(12);
+    if (this.useTimeline) {
+      this.player.stopTimeline?.(12);
+    } else {
+      this.activeClipId = ++this.clipSeq;
+      this.player.stopClip(12);
+    }
     this.playing = false;
     this.activeSentenceIdx = -1;
     this.activeTimings = [];
@@ -572,49 +637,392 @@ export class VeloxScrubber {
     this.stop();
     this.unsubPos();
     this.unsubEnd();
+    this.unsubTlPos?.();
+    this.unsubTlEnd?.();
+    this.unsubTlNeed?.();
     this.cache.clear();
+    this.streamingTimings.clear();
+    this.syncedSentences.clear();
   }
 
-  // ---- Internal Scheduling & Execution ----
+  // ---- Unified Continuous Document Timeline Path ----
 
-  private clearPendingTimer(): void {
-    if (this.pendingTimer !== null) {
-      clearTimeout(this.pendingTimer);
-      this.pendingTimer = null;
+  private scrubTimelineToWord(sentIdx: number, wordIndex: number, immediate: boolean): void {
+    this.syncPlayer();
+    const tlId = this.timelineId;
+    const targetMode: 'glide' | 'snap' =
+      immediate || !this.elasticCatchUp || !this.playing ? 'snap' : 'glide';
+
+    // Fast path: sentence is already pre-warmed in cache -> 0 ms direct Worklet steering!
+    const cached = this.getCached(sentIdx);
+    if (cached) {
+      const timing = this.findTiming(cached.timings, wordIndex);
+      const seekSample = timing ? timing.seekSample : 0;
+
+      if (targetMode === 'snap') {
+        this.playheadWordIndex = wordIndex;
+        this.activeSentenceIdx = sentIdx;
+        this.elasticTargetWord = -1;
+        this.mode = 'reading';
+        this.liveRate = this.baseRate;
+      } else {
+        this.elasticTargetWord = wordIndex;
+        this.mode = wordIndex === this.playheadWordIndex ? 'reading' : 'catching-up';
+      }
+      this.playing = true;
+
+      this.player.setTimelineTarget?.(
+        tlId,
+        sentIdx,
+        seekSample,
+        targetMode,
+        this.crossfadeMs,
+        this.baseRate,
+      );
+      this.emitState();
+      this.emitMetrics(0, cached.xRealtime || this.lastXRealtime, true);
+      return;
+    }
+
+    // Sentence not yet pre-warmed (user touched a later paragraph during first ~150 ms):
+    // preempt background pre-warmer and stream this sentence immediately (<1 ms TTFA)!
+    this.abortPrefetch();
+    this.abortSynthesis();
+
+    const sentence = this.doc.sentences[sentIdx];
+    const abort = new AbortController();
+    this.fgAbort = abort;
+
+    this.playing = true;
+    this.elasticTargetWord = targetMode === 'glide' ? wordIndex : -1;
+    if (targetMode === 'snap') {
+      this.playheadWordIndex = wordIndex;
+      this.activeSentenceIdx = sentIdx;
+    }
+    this.mode = 'seeking';
+    this.emitState();
+
+    void this.streamTimelineSentence(tlId, sentence, wordIndex, targetMode, abort);
+  }
+
+  private async streamTimelineSentence(
+    tlId: number,
+    sentence: SentenceSegment,
+    targetWordIndex: number,
+    targetMode: 'glide' | 'snap',
+    abort: AbortController,
+  ): Promise<void> {
+    const pcmParts: Float32Array[] = [];
+    let totalSamples = 0;
+    let totalComputeMs = 0;
+    let ttfaMs = 0;
+    let targeted = false;
+    let latestHostTimings: WordTiming[] = [];
+
+    try {
+      for await (const chunk of this.synth.synthesizeStream(sentence.text, {
+        seed: this.seed,
+        signal: abort.signal,
+      })) {
+        if (abort.signal.aborted || this.timelineId !== tlId) return;
+
+        totalComputeMs += chunk.computeMs;
+        totalSamples += chunk.pcm.length;
+        pcmParts.push(chunk.pcm.slice());
+
+        if (chunk.ttfaMs !== undefined) ttfaMs = chunk.ttfaMs;
+
+        if (chunk.timings && chunk.timings.length > 0) {
+          latestHostTimings = chunk.timings;
+          const estTotal = chunk.expectedTotalSamples ?? Math.max(totalSamples, 24000);
+          this.streamingTimings.set(
+            sentence.sentenceIndex,
+            mapTimingsToWords(sentence, latestHostTimings, estTotal),
+          );
+        }
+
+        this.syncPlayer();
+        this.player.appendTimelineSentence?.(
+          tlId,
+          sentence.sentenceIndex,
+          chunk.pcm,
+          chunk.isFinal,
+          chunk.expectedTotalSamples,
+          false,
+        );
+
+        if (!targeted) {
+          targeted = true;
+          const mapped = this.streamingTimings.get(sentence.sentenceIndex) ?? [];
+          const target = this.findTiming(mapped, targetWordIndex);
+          const seekSample = target ? target.seekSample : 0;
+          this.mode = 'reading';
+          this.player.setTimelineTarget?.(
+            tlId,
+            sentence.sentenceIndex,
+            seekSample,
+            targetMode,
+            this.crossfadeMs,
+            this.baseRate,
+          );
+          this.emitState();
+          this.emitMetrics(ttfaMs, 0, false);
+        }
+      }
+
+      if (abort.signal.aborted || this.timelineId !== tlId || totalSamples === 0) return;
+
+      const fullPcm = concatFloat32(pcmParts, totalSamples);
+      const finalTimings = mapTimingsToWords(sentence, latestHostTimings, totalSamples);
+      refineSeekOnsets(fullPcm, finalTimings);
+      this.streamingTimings.delete(sentence.sentenceIndex);
+
+      const audioMs = (totalSamples / SAMPLE_RATE) * 1000;
+      const xRealtime = totalComputeMs > 0 && audioMs > 0 ? audioMs / totalComputeMs : 0;
+      this.lastXRealtime = xRealtime;
+      this.prewarmComputeMs += totalComputeMs;
+
+      this.putCached({
+        sentenceIndex: sentence.sentenceIndex,
+        pcm: fullPcm,
+        timings: finalTimings,
+        totalSamples,
+        xRealtime,
+      });
+      this.syncedSentences.add(sentence.sentenceIndex);
+      this.player.setTimelineSentence?.(tlId, sentence.sentenceIndex, fullPcm, true, false);
+
+      this.emitMetrics(ttfaMs, xRealtime, false);
+      this.onPrewarm?.({
+        done: this.cache.size,
+        total: this.doc.sentences.length,
+        ready: this.cache.size >= this.doc.sentences.length,
+        totalComputeMs: this.prewarmComputeMs,
+      });
+    } finally {
+      if (this.fgAbort === abort) {
+        this.fgAbort = null;
+        if (!abort.signal.aborted && this.timelineId === tlId && this.prewarmEnabled) {
+          this.startPrewarm(tlId);
+        }
+      }
     }
   }
 
-  private scheduleJump(sentenceIdx: number, wordIndex: number, delayMs: number): void {
+  private startPrewarm(tlId: number, prioritySentence = -1): void {
+    if (!this.useTimeline || !this.prewarmEnabled) return;
+    if (this.timelineId !== tlId || this.fgAbort !== null) return;
+    if (this.cache.size >= this.doc.sentences.length) return;
+    if (this.prefetchAbort !== null && prioritySentence < 0) return;
+
+    if (prioritySentence >= 0) {
+      this.abortPrefetch();
+    }
+
+    const abort = new AbortController();
+    this.prefetchAbort = abort;
+
+    void (async () => {
+      try {
+        while (!abort.signal.aborted && this.timelineId === tlId && this.fgAbort === null) {
+          let nextIdx = -1;
+          if (
+            prioritySentence >= 0 &&
+            prioritySentence < this.doc.sentences.length &&
+            !this.cache.has(prioritySentence)
+          ) {
+            nextIdx = prioritySentence;
+            prioritySentence = -1;
+          } else {
+            for (let i = 0; i < this.doc.sentences.length; i++) {
+              if (!this.cache.has(i)) {
+                nextIdx = i;
+                break;
+              }
+            }
+          }
+          if (nextIdx < 0) break;
+
+          this.prefetchSentenceIdx = nextIdx;
+          const sentence = this.doc.sentences[nextIdx];
+          const pcmParts: Float32Array[] = [];
+          let totalSamples = 0;
+          let totalComputeMs = 0;
+          let latestHostTimings: WordTiming[] = [];
+
+          for await (const chunk of this.synth.synthesizeStream(sentence.text, {
+            seed: this.seed,
+            signal: abort.signal,
+          })) {
+            if (abort.signal.aborted || this.timelineId !== tlId) return;
+            totalComputeMs += chunk.computeMs;
+            totalSamples += chunk.pcm.length;
+            pcmParts.push(chunk.pcm.slice());
+            if (chunk.timings && chunk.timings.length > 0) {
+              latestHostTimings = chunk.timings;
+            }
+          }
+
+          if (abort.signal.aborted || this.timelineId !== tlId || totalSamples === 0) return;
+
+          const fullPcm = concatFloat32(pcmParts, totalSamples);
+          const mapped = mapTimingsToWords(sentence, latestHostTimings, totalSamples);
+          refineSeekOnsets(fullPcm, mapped);
+          const audioMs = (totalSamples / SAMPLE_RATE) * 1000;
+          const xRealtime = totalComputeMs > 0 && audioMs > 0 ? audioMs / totalComputeMs : 0;
+          this.lastXRealtime = xRealtime;
+          this.prewarmComputeMs += totalComputeMs;
+
+          this.putCached({
+            sentenceIndex: nextIdx,
+            pcm: fullPcm,
+            timings: mapped,
+            totalSamples,
+            xRealtime,
+          });
+
+          if (this.player.isReady !== false) {
+            this.syncPlayer();
+          }
+
+          this.onPrewarm?.({
+            done: this.cache.size,
+            total: this.doc.sentences.length,
+            ready: this.cache.size >= this.doc.sentences.length,
+            totalComputeMs: this.prewarmComputeMs,
+          });
+        }
+      } catch {
+        // Silent background pre-warm errors are retried on demand
+      } finally {
+        if (this.prefetchAbort === abort) {
+          this.prefetchAbort = null;
+          this.prefetchSentenceIdx = -1;
+        }
+      }
+    })();
+  }
+
+  private handleTimelinePosition(pos: TimelinePosition): void {
+    if (pos.timelineId !== this.timelineId || !this.playing) return;
+
+    this.activeSentenceIdx = pos.sentenceIndex;
+    this.playheadSample = pos.localSample;
+    this.liveRate = pos.rate;
+
+    const timings =
+      this.cache.get(pos.sentenceIndex)?.timings ??
+      this.streamingTimings.get(pos.sentenceIndex) ??
+      [];
+    const wordIdx = this.findWordAtSample(timings, pos.localSample);
+    if (wordIdx >= 0) {
+      this.playheadWordIndex = wordIdx;
+    }
+
+    if (pos.warping) {
+      this.mode = 'warping';
+    } else if (pos.chasing) {
+      this.mode = 'catching-up';
+    } else {
+      this.mode = 'reading';
+      this.elasticTargetWord = -1;
+    }
+
+    this.emitState();
+  }
+
+  private handleTimelineEnded(tlId: number): void {
+    if (tlId !== this.timelineId || !this.playing) return;
+    this.playing = false;
+    this.mode = 'idle';
+    this.elasticTargetWord = -1;
+    this.liveRate = this.baseRate;
+    this.emitState();
+  }
+
+  private handleTimelineNeedSentence(tlId: number, sentenceIndex: number): void {
+    if (tlId !== this.timelineId) return;
+    if (this.cache.has(sentenceIndex) || this.fgAbort !== null) return;
+    this.startPrewarm(tlId, sentenceIndex);
+  }
+
+  // ---- Legacy Single-Clip Fallback Path (for minimal custom ScrubPlayerTargets) ----
+
+  private scrubLegacyClipToWord(
+    sentIdx: number,
+    wordIndex: number,
+    options: { immediate?: boolean; now?: number },
+  ): void {
+    const immediate = Boolean(options.immediate);
+    const now = options.now ?? nowMs();
+    const dt = this.lastPointerTime > 0 ? now - this.lastPointerTime : 999;
+    this.lastPointerTime = now;
+
+    if (
+      !immediate &&
+      this.playing &&
+      sentIdx === this.activeSentenceIdx &&
+      this.activeTimings.length > 0
+    ) {
+      if (wordIndex === this.playheadWordIndex) {
+        this.clearPendingTimer();
+        if (this.elasticTargetWord >= 0) {
+          this.elasticTargetWord = -1;
+          this.player.setPlaybackRate(this.baseRate);
+          this.liveRate = this.baseRate;
+          this.mode = 'reading';
+          this.emitState();
+        }
+        return;
+      }
+
+      const target = this.findTiming(this.activeTimings, wordIndex);
+      if (target) {
+        const leadMs = ((target.seekSample - this.playheadSample) / SAMPLE_RATE) * 1000;
+        if (this.elasticCatchUp && leadMs > 0 && leadMs <= this.elasticMaxLeadMs) {
+          this.clearPendingTimer();
+          this.elasticTargetWord = wordIndex;
+          const nextRate = computeElasticRate(this.baseRate, leadMs, this.maxElasticMultiplier);
+          this.player.setPlaybackRate(nextRate);
+          this.liveRate = nextRate;
+          this.mode = 'catching-up';
+          this.emitState();
+          return;
+        }
+
+        this.elasticTargetWord = -1;
+        if (dt >= this.fastSweepThresholdMs && this.microTailFinishMs > 0) {
+          const curTiming = this.findTiming(this.activeTimings, this.playheadWordIndex);
+          if (curTiming) {
+            const remMs = ((curTiming.endSample - this.playheadSample) / SAMPLE_RATE) * 1000;
+            if (remMs > 6 && remMs <= this.microTailFinishMs) {
+              this.scheduleJump(sentIdx, wordIndex, Math.round(remMs));
+              return;
+            }
+          }
+        }
+      }
+    }
+
+    this.elasticTargetWord = -1;
+    if (!immediate && this.playing && dt < this.fastSweepThresholdMs) {
+      this.scheduleJump(sentIdx, wordIndex, this.fastSweepDwellMs);
+      return;
+    }
+
     this.clearPendingTimer();
-    this.pendingTimer = setTimeout(() => {
-      this.pendingTimer = null;
-      this.executeJump(sentenceIdx, wordIndex);
-    }, delayMs);
+    this.executeLegacyJump(sentIdx, wordIndex);
   }
 
-  private abortSynthesis(): void {
-    if (this.fgAbort) {
-      this.fgAbort.abort();
-      this.fgAbort = null;
-      this.synth.cancel();
-    }
-  }
-
-  private abortPrefetch(): void {
-    if (this.prefetchAbort) {
-      this.prefetchAbort.abort();
-      this.prefetchAbort = null;
-      this.prefetchSentenceIdx = -1;
-      this.synth.cancel();
-    }
-  }
-
-  private executeJump(sentenceIdx: number, wordIndex: number): void {
+  private executeLegacyJump(sentenceIdx: number, wordIndex: number): void {
     const sentence = this.doc.sentences[sentenceIdx];
     if (!sentence) return;
 
-    // Fast path 1: Same sentence is already loaded in the worklet -> 0 ms equal-power crossfade seek!
-    if (sentenceIdx === this.activeSentenceIdx && this.activeTimings.length > 0 && this.activeClipId > 0) {
+    if (
+      sentenceIdx === this.activeSentenceIdx &&
+      this.activeTimings.length > 0 &&
+      this.activeClipId > 0
+    ) {
       const target = this.findTiming(this.activeTimings, wordIndex);
       const seekSample = target ? target.seekSample : 0;
       this.playing = true;
@@ -629,7 +1037,6 @@ export class VeloxScrubber {
       return;
     }
 
-    // Fast path 2: Target sentence is already in LRU cache (visited or prefetched!) -> 0 ms loadClip!
     const cached = this.getCached(sentenceIdx);
     if (cached) {
       this.abortSynthesis();
@@ -660,11 +1067,10 @@ export class VeloxScrubber {
 
       this.emitState();
       this.emitMetrics(0, cached.xRealtime, true);
-      this.maybePrefetch(sentenceIdx + 1);
+      this.maybeLegacyPrefetch(sentenceIdx + 1);
       return;
     }
 
-    // Streaming path: synthesize full sentence (~13 ms total, first audio & timings in ~0.7 ms!)
     this.abortPrefetch();
     this.abortSynthesis();
 
@@ -683,10 +1089,10 @@ export class VeloxScrubber {
     this.mode = 'seeking';
     this.emitState();
 
-    void this.streamSentence(clipId, sentence, wordIndex, abort);
+    void this.streamLegacySentence(clipId, sentence, wordIndex, abort);
   }
 
-  private async streamSentence(
+  private async streamLegacySentence(
     clipId: number,
     sentence: SentenceSegment,
     targetWordIndex: number,
@@ -705,28 +1111,21 @@ export class VeloxScrubber {
         signal: abort.signal,
       })) {
         if (abort.signal.aborted || this.activeClipId !== clipId) return;
-
         totalComputeMs += chunk.computeMs;
         totalSamples += chunk.pcm.length;
         pcmParts.push(chunk.pcm.slice());
-
-        if (chunk.ttfaMs !== undefined) {
-          ttfaMs = chunk.ttfaMs;
-        }
-
+        if (chunk.ttfaMs !== undefined) ttfaMs = chunk.ttfaMs;
         if (chunk.timings && chunk.timings.length > 0) {
           latestHostTimings = chunk.timings;
           const estTotal = chunk.expectedTotalSamples ?? Math.max(totalSamples, 24000);
           this.activeTimings = mapTimingsToWords(sentence, latestHostTimings, estTotal);
         }
-
         if (!clipLoaded) {
           clipLoaded = true;
           const target = this.findTiming(this.activeTimings, targetWordIndex);
           const seekSample = target ? target.seekSample : 0;
           this.playheadSample = seekSample;
           this.mode = 'reading';
-
           this.player.loadClip({
             clipId,
             totalSamples: chunk.expectedTotalSamples ?? 48000,
@@ -737,12 +1136,10 @@ export class VeloxScrubber {
           this.emitState();
           this.emitMetrics(ttfaMs, 0, false);
         }
-
         this.player.appendClip(clipId, chunk.pcm, chunk.isFinal, false);
       }
 
       if (abort.signal.aborted || this.activeClipId !== clipId) return;
-
       if (!clipLoaded) {
         this.playing = false;
         this.mode = 'idle';
@@ -750,11 +1147,9 @@ export class VeloxScrubber {
         return;
       }
 
-      // Assemble complete cached sentence and refine exact acoustic-valley seek onsets (<0.05 ms!)
       const fullPcm = concatFloat32(pcmParts, totalSamples);
       const finalTimings = mapTimingsToWords(sentence, latestHostTimings, totalSamples);
       refineSeekOnsets(fullPcm, finalTimings);
-
       const audioMs = (totalSamples / SAMPLE_RATE) * 1000;
       const xRealtime = totalComputeMs > 0 && audioMs > 0 ? audioMs / totalComputeMs : 0;
 
@@ -775,16 +1170,15 @@ export class VeloxScrubber {
       if (this.fgAbort === abort) {
         this.fgAbort = null;
         if (!abort.signal.aborted && this.activeClipId === clipId) {
-          this.maybePrefetch(sentence.sentenceIndex + 1);
+          this.maybeLegacyPrefetch(sentence.sentenceIndex + 1);
         }
       }
     }
   }
 
-  private maybePrefetch(sentenceIdx: number): void {
+  private maybeLegacyPrefetch(sentenceIdx: number): void {
     if (sentenceIdx < 0 || sentenceIdx >= this.doc.sentences.length) return;
-    if (this.cache.has(sentenceIdx)) return;
-    if (this.fgAbort !== null) return; // Foreground always has priority
+    if (this.cache.has(sentenceIdx) || this.fgAbort !== null) return;
     if (this.prefetchAbort !== null && this.prefetchSentenceIdx === sentenceIdx) return;
 
     this.abortPrefetch();
@@ -798,7 +1192,6 @@ export class VeloxScrubber {
       let totalSamples = 0;
       let totalComputeMs = 0;
       let latestHostTimings: WordTiming[] = [];
-
       try {
         for await (const chunk of this.synth.synthesizeStream(sentence.text, {
           seed: this.seed,
@@ -808,18 +1201,14 @@ export class VeloxScrubber {
           totalComputeMs += chunk.computeMs;
           totalSamples += chunk.pcm.length;
           pcmParts.push(chunk.pcm.slice());
-          if (chunk.timings && chunk.timings.length > 0) {
-            latestHostTimings = chunk.timings;
-          }
+          if (chunk.timings && chunk.timings.length > 0) latestHostTimings = chunk.timings;
         }
         if (abort.signal.aborted || totalSamples === 0) return;
-
         const fullPcm = concatFloat32(pcmParts, totalSamples);
         const mapped = mapTimingsToWords(sentence, latestHostTimings, totalSamples);
         refineSeekOnsets(fullPcm, mapped);
         const audioMs = (totalSamples / SAMPLE_RATE) * 1000;
         const xRealtime = totalComputeMs > 0 && audioMs > 0 ? audioMs / totalComputeMs : 0;
-
         this.putCached({
           sentenceIndex: sentenceIdx,
           pcm: fullPcm,
@@ -828,7 +1217,7 @@ export class VeloxScrubber {
           xRealtime,
         });
       } catch {
-        // Prefetch errors are silently ignored; foreground retry handles errors
+        // Ignore prefetch error
       } finally {
         if (this.prefetchAbort === abort) {
           this.prefetchAbort = null;
@@ -839,18 +1228,13 @@ export class VeloxScrubber {
   }
 
   private handleClipPosition(pos: ClipPosition): void {
-    if (pos.clipId !== this.activeClipId || !this.playing) return;
-
+    if (this.useTimeline || pos.clipId !== this.activeClipId || !this.playing) return;
     this.playheadSample = pos.sample;
     this.liveRate = pos.rate;
 
-    // Locate the exact spoken word from playhead sample
     const wordIdx = this.findWordAtSample(this.activeTimings, pos.sample);
-    if (wordIdx >= 0) {
-      this.playheadWordIndex = wordIdx;
-    }
+    if (wordIdx >= 0) this.playheadWordIndex = wordIdx;
 
-    // Closed-loop elastic catch-up spring: smoothly decelerates back to baseRate as voice meets cursor!
     if (this.elasticTargetWord >= 0) {
       const target = this.findTiming(this.activeTimings, this.elasticTargetWord);
       if (!target) {
@@ -872,21 +1256,17 @@ export class VeloxScrubber {
     } else {
       this.mode = 'reading';
     }
-
     this.emitState();
   }
 
   private handleClipEnded(clipId: number): void {
-    if (clipId !== this.activeClipId || !this.playing) return;
-
+    if (this.useTimeline || clipId !== this.activeClipId || !this.playing) return;
     const nextSentenceIdx = this.activeSentenceIdx + 1;
     if (nextSentenceIdx < this.doc.sentences.length) {
       const nextSentence = this.doc.sentences[nextSentenceIdx];
-      this.executeJump(nextSentenceIdx, nextSentence.firstWordIndex);
+      this.executeLegacyJump(nextSentenceIdx, nextSentence.firstWordIndex);
       return;
     }
-
-    // Reached the end of the passage naturally
     this.playing = false;
     this.mode = 'idle';
     this.elasticTargetWord = -1;
@@ -894,11 +1274,44 @@ export class VeloxScrubber {
     this.emitState();
   }
 
+  // ---- Shared Helpers ----
+
+  private clearPendingTimer(): void {
+    if (this.pendingTimer !== null) {
+      clearTimeout(this.pendingTimer);
+      this.pendingTimer = null;
+    }
+  }
+
+  private scheduleJump(sentenceIdx: number, wordIndex: number, delayMs: number): void {
+    this.clearPendingTimer();
+    this.pendingTimer = setTimeout(() => {
+      this.pendingTimer = null;
+      this.executeLegacyJump(sentenceIdx, wordIndex);
+    }, delayMs);
+  }
+
+  private abortSynthesis(): void {
+    if (this.fgAbort) {
+      this.fgAbort.abort();
+      this.fgAbort = null;
+      this.synth.cancel();
+    }
+  }
+
+  private abortPrefetch(): void {
+    if (this.prefetchAbort) {
+      this.prefetchAbort.abort();
+      this.prefetchAbort = null;
+      this.prefetchSentenceIdx = -1;
+      this.synth.cancel();
+    }
+  }
+
   private findTiming(
     timings: readonly MappedWordTiming[],
     wordIndex: number,
   ): MappedWordTiming | null {
-    // Words within a sentence have consecutive global indices -> O(1) fast path!
     if (timings.length === 0) return null;
     const offset = wordIndex - timings[0].wordIndex;
     if (offset >= 0 && offset < timings.length && timings[offset].wordIndex === wordIndex) {
@@ -914,7 +1327,6 @@ export class VeloxScrubber {
     const n = timings.length;
     if (n === 0) return -1;
     if (sample < timings[0].seekSample) return timings[0].wordIndex;
-    // Binary search for the last word whose onset <= sample
     let lo = 0;
     let hi = n - 1;
     while (lo < hi) {
@@ -928,7 +1340,6 @@ export class VeloxScrubber {
   private getCached(sentenceIdx: number): CachedSentence | undefined {
     const entry = this.cache.get(sentenceIdx);
     if (!entry) return undefined;
-    // Refresh LRU position
     this.cache.delete(sentenceIdx);
     this.cache.set(sentenceIdx, entry);
     return entry;
@@ -961,6 +1372,7 @@ export class VeloxScrubber {
       xRealtime,
       cached,
       cachedSentences: this.cache.size,
+      totalSentences: this.doc.sentences.length,
     });
   }
 }

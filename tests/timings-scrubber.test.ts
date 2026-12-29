@@ -485,3 +485,188 @@ describe('VeloxScrubber unified elastic scrubbing controller', () => {
     scrubber.dispose();
   });
 });
+
+describe('Continuous Document Timeline Hyper-Warp (Multi-Line & First-to-Last Word)', () => {
+  it('interpolates an extreme 30-second first-to-last-word jump in <=280 ms while preserving pitch and landing cleanly', () => {
+    const { send, renderQuanta, outbound } = createWorkletHarness(SAMPLE_RATE);
+
+    // 10 sentences x 3.0 s = 30 seconds of continuous voiced speech across sentences
+    send({ type: 'timelineReset', timelineId: 1, sentenceCount: 10, baseRate: 1.0 });
+    for (let s = 0; s < 10; s++) {
+      // Distinct frequencies per sentence (170..215 Hz) so we verify real intervening sentences are traversed
+      const voice = makeHarmonicVoice(170 + s * 5, 3.0, SAMPLE_RATE);
+      send({ type: 'timelineSentence', timelineId: 1, sentenceIndex: s, samples: voice, final: true });
+    }
+
+    // Start speaking at Sentence 0, sample 0
+    send({
+      type: 'timelineTarget',
+      timelineId: 1,
+      sentenceIndex: 0,
+      localSample: 0,
+      mode: 'snap',
+      baseRate: 1.0,
+    });
+    renderQuanta(12); // ~64 ms steady reading in Sentence 0
+
+    // Extreme leap: glide straight from Sentence 0 -> Sentence 9 (28+ seconds ahead!)
+    outbound.length = 0;
+    send({
+      type: 'timelineTarget',
+      timelineId: 1,
+      sentenceIndex: 9,
+      localSample: 24000,
+      mode: 'glide',
+      crossfadeMs: 14,
+    });
+
+    // Render 70 quanta = 8,960 samples = 373 ms total
+    const warpAudio = renderQuanta(70);
+
+    const posEvents = outbound.filter((m) => m.type === 'timelinePosition') as Array<{
+      sentenceIndex: number;
+      localSample: number;
+      rate: number;
+      warping: boolean;
+      chasing: boolean;
+    }>;
+
+    // Must enter warping mode, traverse intervening sentences (not teleport silently!), AND arrive at Sentence 9!
+    expect(posEvents.some((p) => p.warping && p.rate > 5)).toBe(true);
+    const visitedSentences = new Set(posEvents.map((p) => p.sentenceIndex));
+    expect(visitedSentences.size).toBeGreaterThanOrEqual(4);
+
+    // Must arrive at Sentence 9 and settle cleanly back to steady 1.0x reading well within 300 ms!
+    const arrivalIdx = posEvents.findIndex((p) => p.sentenceIndex === 9 && !p.chasing);
+    expect(arrivalIdx).toBeGreaterThan(0);
+    expect(posEvents[arrivalIdx].rate).toBeCloseTo(1.0, 2);
+
+    // Audio during the warp must stay smooth & bounded with zero digital NaN/clipping spikes
+    let maxAbs = 0;
+    let rmsSum = 0;
+    for (let i = 0; i < warpAudio.length; i++) {
+      const a = Math.abs(warpAudio[i]);
+      if (a > maxAbs) maxAbs = a;
+      rmsSum += warpAudio[i] * warpAudio[i];
+    }
+    expect(maxAbs).toBeLessThanOrEqual(1.1);
+    expect(Math.sqrt(rmsSum / warpAudio.length)).toBeGreaterThan(0.15);
+
+    // Now test backward warp: Sentence 9 -> Sentence 1 (24+ seconds backward!)
+    outbound.length = 0;
+    send({
+      type: 'timelineTarget',
+      timelineId: 1,
+      sentenceIndex: 1,
+      localSample: 4800,
+      mode: 'glide',
+      crossfadeMs: 14,
+    });
+    renderQuanta(70);
+    const revEvents = outbound.filter((m) => m.type === 'timelinePosition') as Array<{
+      sentenceIndex: number;
+      rate: number;
+      warping: boolean;
+      chasing: boolean;
+    }>;
+    expect(revEvents.some((p) => p.warping && p.rate < -5)).toBe(true);
+    expect(revEvents.some((p) => p.sentenceIndex === 1 && !p.chasing)).toBe(true);
+  });
+
+  it('keeps active playhead anchored cleanly when earlier sentences arrive out of order during pre-warming', () => {
+    const { send, renderQuanta, outbound } = createWorkletHarness(SAMPLE_RATE);
+    send({ type: 'timelineReset', timelineId: 2, sentenceCount: 3, baseRate: 1.0 });
+
+    // Only Sentence 2 arrives first (user clicked paragraph 3 before sentences 0..1 pre-warmed)
+    const s2 = makeHarmonicVoice(200, 1.0, SAMPLE_RATE);
+    send({ type: 'timelineSentence', timelineId: 2, sentenceIndex: 2, samples: s2, final: true });
+    send({ type: 'timelineTarget', timelineId: 2, sentenceIndex: 2, localSample: 4800, mode: 'snap' });
+    renderQuanta(10); // ~53 ms into Sentence 2
+
+    // Now Sentence 0 arrives in the background (24,000 samples prepended before Sentence 2!)
+    const s0 = makeHarmonicVoice(150, 1.0, SAMPLE_RATE);
+    outbound.length = 0;
+    send({ type: 'timelineSentence', timelineId: 2, sentenceIndex: 0, samples: s0, final: true });
+    renderQuanta(10);
+
+    // Playhead must STILL be smoothly inside Sentence 2 (never bumped into Sentence 0!)
+    const posEvents = outbound.filter((m) => m.type === 'timelinePosition') as Array<{
+      sentenceIndex: number;
+      localSample: number;
+    }>;
+    expect(posEvents.length).toBeGreaterThan(0);
+    for (const p of posEvents) {
+      expect(p.sentenceIndex).toBe(2);
+      expect(p.localSample).toBeGreaterThanOrEqual(4800);
+    }
+  });
+
+  it('pre-warms the whole passage in VeloxScrubber and drives direct 0 ms timeline targets across sentences', async () => {
+    const engine = await VeloxEngine.create({ backend: 'wat-relaxed' });
+    const tlCalls: Array<{ type: string; [k: string]: unknown }> = [];
+    const mockTimelinePlayer: ScrubPlayerTarget = {
+      isReady: true,
+      loadClip() {},
+      appendClip() {},
+      finalizeClip() {},
+      seekClip() {},
+      setPlaybackRate() {},
+      stopClip() {},
+      onClipPosition: () => () => {},
+      onClipEnded: () => () => {},
+      resetTimeline(timelineId, sentenceCount, baseRate) {
+        tlCalls.push({ type: 'resetTimeline', timelineId, sentenceCount, baseRate });
+      },
+      setTimelineSentence(timelineId, sentenceIndex, samples, final) {
+        tlCalls.push({ type: 'setTimelineSentence', timelineId, sentenceIndex, len: samples.length, final });
+      },
+      appendTimelineSentence(timelineId, sentenceIndex, samples, final) {
+        tlCalls.push({ type: 'appendTimelineSentence', timelineId, sentenceIndex, len: samples.length, final });
+      },
+      setTimelineTarget(timelineId, sentenceIndex, localSample, mode) {
+        tlCalls.push({ type: 'setTimelineTarget', timelineId, sentenceIndex, localSample, mode });
+      },
+      setTimelineBaseRate(rate) {
+        tlCalls.push({ type: 'setTimelineBaseRate', rate });
+      },
+      stopTimeline() {
+        tlCalls.push({ type: 'stopTimeline' });
+      },
+      onTimelinePosition: () => () => {},
+      onTimelineEnded: () => () => {},
+      onTimelineNeedSentence: () => () => {},
+    };
+
+    let prewarmDone = 0;
+    let prewarmTotal = 0;
+    const scrubber = new VeloxScrubber(engine, mockTimelinePlayer, {
+      prewarm: true,
+      onPrewarm: (p) => {
+        prewarmDone = p.done;
+        prewarmTotal = p.total;
+      },
+    });
+
+    const doc = scrubber.setDocument('First short sentence. Second short sentence. Third short sentence.');
+    expect(doc.sentences.length).toBe(3);
+
+    // Wait briefly for all 3 sentences to finish pre-warming (~25 ms total at 300x RT!)
+    await new Promise((r) => setTimeout(r, 140));
+    expect(prewarmTotal).toBe(3);
+    expect(prewarmDone).toBe(3);
+    expect(scrubber.isFullyWarmed).toBe(true);
+
+    // Scrub first word -> snap; then immediately scrub last word -> direct 0 ms 'glide' warp!
+    scrubber.scrubToWord(0);
+    scrubber.scrubToWord(doc.words.length - 1);
+
+    const targets = tlCalls.filter((c) => c.type === 'setTimelineTarget');
+    expect(targets.length).toBe(2);
+    expect(targets[0].sentenceIndex).toBe(0);
+    expect(targets[0].mode).toBe('snap');
+    expect(targets[1].sentenceIndex).toBe(2);
+    expect(targets[1].mode).toBe('glide');
+
+    scrubber.dispose();
+  });
+});

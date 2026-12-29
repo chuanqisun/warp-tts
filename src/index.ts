@@ -27,6 +27,7 @@ export {
   VeloxAudioPlayer,
   type ClipPosition,
   type LoadClipOptions,
+  type TimelinePosition,
   type VeloxAudioPlayerOptions,
 } from './audio-player.js';
 export { VeloxWorkerClient, type VeloxWorkerClientOptions } from './worker-client.js';
@@ -44,6 +45,7 @@ export {
   mapTimingsToWords,
   refineSeekOnsets,
   type MappedWordTiming,
+  type PrewarmProgress,
   type ScrubPlayerTarget,
   type ScrubberMetrics,
   type ScrubberMode,

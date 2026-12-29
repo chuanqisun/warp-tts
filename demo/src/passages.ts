@@ -12,12 +12,12 @@ export const PASSAGES: readonly DemoPassage[] = [
   {
     id: 'velox',
     label: 'WebAssembly SIMD',
-    title: 'Lossless Real-Time Speech Scrubbing at 300× Real Time',
-    body: `Hover over any word in this passage to start reading smoothly with full sentence prosody, then glide your cursor ahead to feel elastic scrubbing in action. Every sentence and word boundary is parsed with the native Intl.Segmenter API and synthesized by a hand-written WebAssembly Relaxed SIMD engine running completely inside your browser.
+    title: 'Scrubbing Neural Speech Without Friction',
+    body: `Hover over any word to start speaking with natural sentence prosody, then glide forward or backward to scrub in real time. Every word and sentence boundary is parsed with the native Intl.Segmenter API and synthesized by a hand-written WebAssembly Relaxed SIMD engine running completely inside your browser.
 
-When your cursor glides one to four words ahead of the live voice, nothing gets chopped off. Instead, a pitch-preserving WSOLA time-scaler inside the AudioWorklet smoothly accelerates speech to catch up to your cursor while keeping vocal timbre completely natural, then eases right back to normal speed as soon as it meets you.
+Move a few words ahead and a pitch-preserving WSOLA time-scaler smoothly accelerates the voice to catch your cursor without chopping a single syllable. Sweep across multiple lines, or leap straight from the first word to the very last word: the entire passage pre-warms silently at three hundred times real time into one continuous audio timeline, so the playhead hyper-warps across every intervening sentence in under two hundred milliseconds and lands cleanly on your target word.
 
-Sweep backward, leap across paragraphs, or click any word to jump instantaneously. Exact encoder word timestamps snap every jump to the quietest phonetic valley between words and blend over an eighteen millisecond equal-power crossfade, while the next sentence pre-warms silently in the background cache for zero millisecond handoffs.`,
+On mobile, tap any word to listen, swipe vertically to scroll freely, or slide horizontally—and hold briefly—to scrub across lines with zero scroll conflict.`,
   },
   {
     id: 'voyager',

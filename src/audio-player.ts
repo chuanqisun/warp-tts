@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Velox TTS - Browser Web Audio Streaming & Scrubbing Timeline Player (AudioWorklet + Fallback)
+// Velox TTS - Browser Web Audio Streaming, Clip & Continuous Document Timeline Player
 
 import { SAMPLE_RATE, type AudioChunk } from './types.js';
 import { VELOX_WORKLET_CODE, VELOX_WORKLET_NAME } from './worklet-processor.js';
@@ -13,49 +13,64 @@ export interface ClipPosition {
   playing: boolean;
 }
 
+export interface TimelinePosition {
+  timelineId: number;
+  sentenceIndex: number;
+  localSample: number;
+  /** Effective speed multiplier (negative during backward forward-grain warp). */
+  rate: number;
+  /** True during bounded-horizon high-speed warp (>2.5x or reverse). */
+  warping: boolean;
+  /** True while actively chasing a cursor target. */
+  chasing: boolean;
+  playing: boolean;
+}
+
 export interface LoadClipOptions {
   clipId: number;
-  /** Expected total sample count at 24 kHz (for zero-realloc preallocation). */
   totalSamples?: number;
-  /** Optional complete or initial Float32 PCM buffer at 24 kHz. */
   samples?: Float32Array;
-  /** True if `samples` already contains the complete clip. */
   final?: boolean;
-  /** Starting sample offset at 24 kHz. Defaults to `0`. */
   seekSample?: number;
-  /** Initial WSOLA playback rate (`0.55..2.15`, default `1.0`). */
   rate?: number;
-  /** Equal-power crossfade duration in milliseconds (default `18`). */
   crossfadeMs?: number;
-  /** Transfer `samples.buffer` when safe (default `false` so caller caches stay intact). */
   transfer?: boolean;
 }
 
 export interface VeloxAudioPlayerOptions {
-  /** Optional existing AudioContext to attach to. */
   audioContext?: AudioContext;
-  /** Output gain (`0..1`, default `1`). */
   gain?: number;
-  /** Callback invoked when playback transitions between playing and idle. */
   onStateChange?: (state: { playing: boolean; bufferedMs: number }) => void;
-  /** ~30 Hz callback reporting exact playhead sample and smoothed rate during clip playback. */
   onClipPosition?: (pos: ClipPosition) => void;
-  /** Callback fired when an addressable clip finishes draining naturally. */
   onClipEnded?: (clipId: number) => void;
+  onTimelinePosition?: (pos: TimelinePosition) => void;
+  onTimelineEnded?: (timelineId: number) => void;
+  onTimelineNeedSentence?: (timelineId: number, sentenceIndex: number) => void;
 }
 
 type WorkletOutboundMessage =
   | { type: 'state'; playing: boolean; bufferedMs: number }
   | { type: 'position'; clipId: number; sample: number; rate: number; playing: boolean }
-  | { type: 'clipEnded'; clipId: number; sample: number };
+  | { type: 'clipEnded'; clipId: number; sample: number }
+  | {
+      type: 'timelinePosition';
+      timelineId: number;
+      sentenceIndex: number;
+      localSample: number;
+      rate: number;
+      warping: boolean;
+      chasing: boolean;
+      playing: boolean;
+    }
+  | { type: 'timelineEnded'; timelineId: number }
+  | { type: 'timelineNeedSentence'; timelineId: number; sentenceIndex: number };
 
 /**
- * Low-latency browser audio output sink for both duplex streaming (`enqueue`/`clear`)
- * and lossless speech scrubbing (`loadClip`/`appendClip`/`seekClip`/`setPlaybackRate`).
- *
- * Uses an `AudioWorkletNode` with real-time pitch-preserving WSOLA time-scaling and
- * 18 ms equal-power crossfade seeks, falling back gracefully to `AudioBufferSourceNode`
- * if `AudioWorklet` is unavailable.
+ * Low-latency browser audio output sink supporting:
+ * - Ring-buffered duplex streaming (`enqueue` / `clear`)
+ * - Single addressable clips (`loadClip` / `seekClip` / `setPlaybackRate`)
+ * - Unified continuous document timeline (`resetTimeline` / `setTimelineSentence` / `setTimelineTarget`)
+ *   with on-thread pitch-preserving WSOLA and bounded-horizon hyper-warp across any distance.
  */
 export class VeloxAudioPlayer {
   private ctx: AudioContext | null = null;
@@ -66,12 +81,15 @@ export class VeloxAudioPlayer {
   private readonly stateListeners = new Set<(state: { playing: boolean; bufferedMs: number }) => void>();
   private readonly positionListeners = new Set<(pos: ClipPosition) => void>();
   private readonly endedListeners = new Set<(clipId: number) => void>();
+  private readonly tlPositionListeners = new Set<(pos: TimelinePosition) => void>();
+  private readonly tlEndedListeners = new Set<(timelineId: number) => void>();
+  private readonly tlNeedListeners = new Set<(timelineId: number, sentenceIndex: number) => void>();
   private volume: number;
   private muted = false;
   private initialized = false;
   private initPromise: Promise<void> | null = null;
 
-  // Fallback scheduled source tracking when AudioWorklet is unavailable
+  // Fallback state when AudioWorklet is unavailable
   private fallbackNextTime = 0;
   private readonly fallbackSources = new Set<AudioBufferSourceNode>();
   private fallbackClipId = 0;
@@ -82,12 +100,21 @@ export class VeloxAudioPlayer {
   private fallbackClipSource: AudioBufferSourceNode | null = null;
   private fallbackTimer: ReturnType<typeof setInterval> | null = null;
 
+  // Fallback document timeline cache when AudioWorklet is unavailable
+  private fallbackTlId = 0;
+  private fallbackTlBuffers: Array<Float32Array | null> = [];
+  private fallbackTlRate = 1.0;
+  private fallbackTlSent = -1;
+
   constructor(options: VeloxAudioPlayerOptions = {}) {
     this.externalCtx = options.audioContext;
     this.volume = options.gain ?? 1;
     if (options.onStateChange) this.stateListeners.add(options.onStateChange);
     if (options.onClipPosition) this.positionListeners.add(options.onClipPosition);
     if (options.onClipEnded) this.endedListeners.add(options.onClipEnded);
+    if (options.onTimelinePosition) this.tlPositionListeners.add(options.onTimelinePosition);
+    if (options.onTimelineEnded) this.tlEndedListeners.add(options.onTimelineEnded);
+    if (options.onTimelineNeedSentence) this.tlNeedListeners.add(options.onTimelineNeedSentence);
   }
 
   get sampleRate(): number {
@@ -117,6 +144,21 @@ export class VeloxAudioPlayer {
     return () => this.endedListeners.delete(listener);
   }
 
+  onTimelinePosition(listener: (pos: TimelinePosition) => void): () => void {
+    this.tlPositionListeners.add(listener);
+    return () => this.tlPositionListeners.delete(listener);
+  }
+
+  onTimelineEnded(listener: (timelineId: number) => void): () => void {
+    this.tlEndedListeners.add(listener);
+    return () => this.tlEndedListeners.delete(listener);
+  }
+
+  onTimelineNeedSentence(listener: (timelineId: number, sentenceIndex: number) => void): () => void {
+    this.tlNeedListeners.add(listener);
+    return () => this.tlNeedListeners.delete(listener);
+  }
+
   private emitState(state: { playing: boolean; bufferedMs: number }): void {
     for (const cb of this.stateListeners) cb(state);
   }
@@ -129,8 +171,20 @@ export class VeloxAudioPlayer {
     for (const cb of this.endedListeners) cb(clipId);
   }
 
+  private emitTimelinePosition(pos: TimelinePosition): void {
+    for (const cb of this.tlPositionListeners) cb(pos);
+  }
+
+  private emitTimelineEnded(timelineId: number): void {
+    for (const cb of this.tlEndedListeners) cb(timelineId);
+  }
+
+  private emitTimelineNeedSentence(timelineId: number, sentenceIndex: number): void {
+    for (const cb of this.tlNeedListeners) cb(timelineId, sentenceIndex);
+  }
+
   /**
-   * Initialize and resume the `AudioContext` (call inside a user click/pointer gesture).
+   * Initialize and resume the `AudioContext` (call synchronously inside a user pointer/touch gesture).
    */
   async unlock(): Promise<void> {
     if (!this.initPromise) {
@@ -153,6 +207,10 @@ export class VeloxAudioPlayer {
     const ctx = this.externalCtx ?? new AudioCtx();
     this.ctx = ctx;
 
+    // Trigger resume() synchronously inside the user gesture call stack BEFORE any async await
+    // (required by iOS Safari / WebKit autoplay policy so the very first tap unlocks audio).
+    const initialResume = ctx.state !== 'running' ? ctx.resume().catch(() => {}) : null;
+
     const gain = ctx.createGain();
     gain.gain.value = this.muted ? 0 : this.volume;
     gain.connect(ctx.destination);
@@ -173,10 +231,7 @@ export class VeloxAudioPlayer {
           const data = event.data;
           if (!data || typeof data !== 'object') return;
           if (data.type === 'state') {
-            this.emitState({
-              playing: data.playing,
-              bufferedMs: data.bufferedMs,
-            });
+            this.emitState({ playing: data.playing, bufferedMs: data.bufferedMs });
           } else if (data.type === 'position') {
             this.emitPosition({
               clipId: data.clipId,
@@ -186,6 +241,20 @@ export class VeloxAudioPlayer {
             });
           } else if (data.type === 'clipEnded') {
             this.emitClipEnded(data.clipId);
+          } else if (data.type === 'timelinePosition') {
+            this.emitTimelinePosition({
+              timelineId: data.timelineId,
+              sentenceIndex: data.sentenceIndex,
+              localSample: data.localSample,
+              rate: data.rate,
+              warping: data.warping,
+              chasing: data.chasing,
+              playing: data.playing,
+            });
+          } else if (data.type === 'timelineEnded') {
+            this.emitTimelineEnded(data.timelineId);
+          } else if (data.type === 'timelineNeedSentence') {
+            this.emitTimelineNeedSentence(data.timelineId, data.sentenceIndex);
           }
         };
         node.connect(gain);
@@ -195,14 +264,12 @@ export class VeloxAudioPlayer {
       }
     }
 
+    if (initialResume) await initialResume;
     this.initialized = true;
   }
 
   // ---- Ring-Buffer Streaming API ----
 
-  /**
-   * Push a 24 kHz Float32 PCM buffer for immediate continuous playback.
-   */
   enqueue(pcm: Float32Array, sampleRate = SAMPLE_RATE, transfer = false): void {
     if (!this.initialized || !this.ctx || !this.gainNode || pcm.length === 0) return;
 
@@ -211,10 +278,7 @@ export class VeloxAudioPlayer {
         transfer && pcm.byteOffset === 0 && pcm.byteLength === pcm.buffer.byteLength
           ? pcm
           : pcm.slice();
-      this.workletNode.port.postMessage(
-        { type: 'push', samples: payload },
-        [payload.buffer],
-      );
+      this.workletNode.port.postMessage({ type: 'push', samples: payload }, [payload.buffer]);
       return;
     }
 
@@ -239,9 +303,6 @@ export class VeloxAudioPlayer {
     };
   }
 
-  /**
-   * Flush all queued audio with a click-free fade-out.
-   */
   clear(): void {
     this.stopFallbackClip();
     if (this.workletNode) {
@@ -260,11 +321,8 @@ export class VeloxAudioPlayer {
     this.emitState({ playing: false, bufferedMs: 0 });
   }
 
-  // ---- Addressable Scrub Clip Timeline API ----
+  // ---- Single Addressable Clip API ----
 
-  /**
-   * Load (or start streaming) an addressable sentence clip for lossless scrubbing.
-   */
   loadClip(options: LoadClipOptions): void {
     if (!this.initialized || !this.ctx || !this.gainNode) return;
 
@@ -296,7 +354,6 @@ export class VeloxAudioPlayer {
       return;
     }
 
-    // Fallback when AudioWorklet is unavailable
     this.stopFallbackClip();
     this.fallbackClipId = options.clipId;
     this.fallbackClipChunks = options.samples ? [options.samples.slice()] : [];
@@ -307,9 +364,6 @@ export class VeloxAudioPlayer {
     }
   }
 
-  /**
-   * Append streaming 24 kHz PCM samples to an active addressable clip.
-   */
   appendClip(clipId: number, samples: Float32Array, isFinal = false, transfer = false): void {
     if (!this.initialized || !this.ctx) return;
 
@@ -319,12 +373,7 @@ export class VeloxAudioPlayer {
           ? samples
           : samples.slice();
       this.workletNode.port.postMessage(
-        {
-          type: 'appendClip',
-          clipId,
-          samples: payload,
-          final: isFinal,
-        },
+        { type: 'appendClip', clipId, samples: payload, final: isFinal },
         [payload.buffer],
       );
       return;
@@ -332,14 +381,9 @@ export class VeloxAudioPlayer {
 
     if (clipId !== this.fallbackClipId) return;
     if (samples.length > 0) this.fallbackClipChunks.push(samples.slice());
-    if (isFinal) {
-      this.playFallbackClip(this.fallbackClipSeekSample);
-    }
+    if (isFinal) this.playFallbackClip(this.fallbackClipSeekSample);
   }
 
-  /**
-   * Mark an active streaming clip as finalized (no more chunks coming).
-   */
   finalizeClip(clipId: number): void {
     if (this.workletNode) {
       this.workletNode.port.postMessage({ type: 'finalizeClip', clipId });
@@ -350,9 +394,6 @@ export class VeloxAudioPlayer {
     }
   }
 
-  /**
-   * Equal-power crossfade seek within the currently loaded clip.
-   */
   seekClip(clipId: number, sample: number, crossfadeMs = 18, rate?: number): void {
     if (!this.initialized || !this.ctx) return;
     if (this.workletNode) {
@@ -373,15 +414,12 @@ export class VeloxAudioPlayer {
     }
   }
 
-  /**
-   * Smoothly adjust pitch-preserving WSOLA playback rate (`0.55..2.15`).
-   */
   setPlaybackRate(rate: number): void {
     if (this.workletNode) {
       this.workletNode.port.postMessage({ type: 'setRate', rate });
       return;
     }
-    this.fallbackClipRate = Math.max(0.55, Math.min(2.15, rate));
+    this.fallbackClipRate = Math.max(0.55, Math.min(2.4, rate));
     if (this.fallbackClipSource && this.ctx) {
       this.fallbackClipSource.playbackRate.setTargetAtTime(
         this.fallbackClipRate,
@@ -391,15 +429,142 @@ export class VeloxAudioPlayer {
     }
   }
 
-  /**
-   * Stop addressable clip playback with a smooth cosine fade-out.
-   */
   stopClip(fadeMs = 12): void {
     this.stopFallbackClip();
     if (this.workletNode) {
       this.workletNode.port.postMessage({ type: 'stopClip', fadeMs });
     }
   }
+
+  // ---- Unified Continuous Document Timeline API ----
+
+  resetTimeline(timelineId: number, sentenceCount: number, baseRate = 1.0): void {
+    this.fallbackTlId = timelineId;
+    this.fallbackTlBuffers = new Array<Float32Array | null>(sentenceCount).fill(null);
+    this.fallbackTlRate = baseRate;
+    this.fallbackTlSent = -1;
+
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({
+        type: 'timelineReset',
+        timelineId,
+        sentenceCount,
+        baseRate,
+      });
+      return;
+    }
+    this.stopFallbackClip();
+  }
+
+  setTimelineSentence(
+    timelineId: number,
+    sentenceIndex: number,
+    samples: Float32Array,
+    final = true,
+    transfer = false,
+  ): void {
+    if (timelineId === this.fallbackTlId && sentenceIndex < this.fallbackTlBuffers.length) {
+      this.fallbackTlBuffers[sentenceIndex] = samples;
+    }
+    if (!this.workletNode || samples.length === 0) return;
+
+    const payload =
+      transfer && samples.byteOffset === 0 && samples.byteLength === samples.buffer.byteLength
+        ? samples
+        : samples.slice();
+    this.workletNode.port.postMessage(
+      {
+        type: 'timelineSentence',
+        timelineId,
+        sentenceIndex,
+        samples: payload,
+        final,
+      },
+      [payload.buffer],
+    );
+  }
+
+  appendTimelineSentence(
+    timelineId: number,
+    sentenceIndex: number,
+    samples: Float32Array,
+    final = false,
+    expectedSamples?: number,
+    transfer = false,
+  ): void {
+    if (!this.workletNode) return;
+    const payload =
+      transfer && samples.byteOffset === 0 && samples.byteLength === samples.buffer.byteLength
+        ? samples
+        : samples.slice();
+    this.workletNode.port.postMessage(
+      {
+        type: 'timelineAppend',
+        timelineId,
+        sentenceIndex,
+        samples: payload,
+        final,
+        expectedSamples,
+      },
+      [payload.buffer],
+    );
+  }
+
+  setTimelineTarget(
+    timelineId: number,
+    sentenceIndex: number,
+    localSample: number,
+    mode: 'glide' | 'snap' = 'glide',
+    crossfadeMs = 16,
+    baseRate?: number,
+  ): void {
+    if (!this.initialized || !this.ctx) return;
+
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({
+        type: 'timelineTarget',
+        timelineId,
+        sentenceIndex,
+        localSample: Math.max(0, Math.round(localSample)),
+        mode,
+        crossfadeMs,
+        ...(baseRate !== undefined ? { baseRate } : {}),
+      });
+      return;
+    }
+
+    // Fallback when AudioWorklet is unavailable
+    if (timelineId !== this.fallbackTlId) return;
+    if (baseRate !== undefined) this.fallbackTlRate = baseRate;
+    const buf = this.fallbackTlBuffers[sentenceIndex];
+    if (!buf) return;
+    this.fallbackTlSent = sentenceIndex;
+    this.playFallbackTimelineSentence(timelineId, sentenceIndex, buf, localSample);
+  }
+
+  setTimelineBaseRate(rate: number): void {
+    this.fallbackTlRate = Math.max(0.65, Math.min(1.8, rate));
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({ type: 'timelineSetBaseRate', rate });
+      return;
+    }
+    if (this.fallbackClipSource && this.ctx) {
+      this.fallbackClipSource.playbackRate.setTargetAtTime(
+        this.fallbackTlRate,
+        this.ctx.currentTime,
+        0.02,
+      );
+    }
+  }
+
+  stopTimeline(fadeMs = 12): void {
+    this.stopFallbackClip();
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({ type: 'timelineStop', fadeMs });
+    }
+  }
+
+  // ---- Fallback Helpers ----
 
   private stopFallbackClip(): void {
     if (this.fallbackTimer !== null) {
@@ -452,18 +617,69 @@ export class VeloxAudioPlayer {
         total,
         Math.round(this.fallbackClipSeekSample + elapsed * SAMPLE_RATE * this.fallbackClipRate),
       );
-      this.emitPosition({
-        clipId,
-        sample,
-        rate: this.fallbackClipRate,
-        playing: true,
-      });
+      this.emitPosition({ clipId, sample, rate: this.fallbackClipRate, playing: true });
     }, 33);
 
     src.onended = () => {
       if (this.fallbackClipSource !== src) return;
       this.stopFallbackClip();
       this.emitClipEnded(clipId);
+    };
+  }
+
+  private playFallbackTimelineSentence(
+    timelineId: number,
+    sentenceIndex: number,
+    samples: Float32Array,
+    startSample: number,
+  ): void {
+    if (!this.ctx || !this.gainNode || samples.length === 0) return;
+    this.stopFallbackClip();
+    const clamped = Math.max(0, Math.min(samples.length - 1, Math.round(startSample)));
+    const buf = this.ctx.createBuffer(1, samples.length, SAMPLE_RATE);
+    buf.getChannelData(0).set(samples);
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = this.fallbackTlRate;
+    src.connect(this.gainNode);
+
+    this.fallbackClipSource = src;
+    this.fallbackClipSeekSample = clamped;
+    this.fallbackClipStartCtxTime = this.ctx.currentTime;
+    src.start(0, clamped / SAMPLE_RATE);
+    this.emitState({
+      playing: true,
+      bufferedMs: ((samples.length - clamped) / SAMPLE_RATE) * 1000,
+    });
+
+    this.fallbackTimer = setInterval(() => {
+      if (!this.ctx || !this.fallbackClipSource) return;
+      const elapsed = this.ctx.currentTime - this.fallbackClipStartCtxTime;
+      const localSample = Math.min(
+        samples.length,
+        Math.round(this.fallbackClipSeekSample + elapsed * SAMPLE_RATE * this.fallbackTlRate),
+      );
+      this.emitTimelinePosition({
+        timelineId,
+        sentenceIndex,
+        localSample,
+        rate: this.fallbackTlRate,
+        warping: false,
+        chasing: false,
+        playing: true,
+      });
+    }, 33);
+
+    src.onended = () => {
+      if (this.fallbackClipSource !== src) return;
+      const next = this.fallbackTlSent + 1;
+      if (next < this.fallbackTlBuffers.length && this.fallbackTlBuffers[next]) {
+        this.fallbackTlSent = next;
+        this.playFallbackTimelineSentence(timelineId, next, this.fallbackTlBuffers[next]!, 0);
+      } else {
+        this.stopFallbackClip();
+        this.emitTimelineEnded(timelineId);
+      }
     };
   }
 
@@ -483,9 +699,6 @@ export class VeloxAudioPlayer {
     }
   }
 
-  /**
-   * Consume an AsyncIterable or ReadableStream of `AudioChunk`s into the audio player.
-   */
   async playStream(
     source: AsyncIterable<AudioChunk> | ReadableStream<AudioChunk>,
   ): Promise<void> {
