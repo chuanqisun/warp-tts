@@ -47,6 +47,7 @@ export {
   type MappedWordTiming,
   type PrewarmProgress,
   type ScrubPlayerTarget,
+  type ScrubberCacheMode,
   type ScrubberMetrics,
   type ScrubberMode,
   type ScrubberVisualState,

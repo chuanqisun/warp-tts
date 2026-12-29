@@ -707,4 +707,100 @@ describe('Continuous Document Timeline Hyper-Warp (Multi-Line & First-to-Last Wo
 
     scrubber.dispose();
   });
+
+  it('synthesizes one sentence live on demand with zero pre-warming in single-sentence cacheMode', async () => {
+    const engine = await VeloxEngine.create({ backend: 'wat-relaxed' });
+    let synthCalls = 0;
+    const countingSynth = {
+      backend: engine.backend,
+      initMs: engine.initMs,
+      cancel: () => engine.cancel(),
+      synthesizeStream: (text: string, opts?: { seed?: number; signal?: AbortSignal }) => {
+        synthCalls++;
+        return engine.synthesizeStream(text, opts);
+      },
+    };
+
+    const tlCalls: Array<{ type: string; [k: string]: unknown }> = [];
+    const endListeners = new Set<(id: number) => void>();
+    let curTlId = 0;
+    const mockPlayer: ScrubPlayerTarget = {
+      isReady: true,
+      loadClip() {},
+      appendClip() {},
+      finalizeClip() {},
+      seekClip() {},
+      setPlaybackRate() {},
+      stopClip() {},
+      onClipPosition: () => () => {},
+      onClipEnded: () => () => {},
+      resetTimeline(timelineId, sentenceCount, baseRate) {
+        curTlId = timelineId;
+        tlCalls.push({ type: 'resetTimeline', timelineId, sentenceCount, baseRate });
+      },
+      setTimelineSentence(timelineId, sentenceIndex, samples, final) {
+        tlCalls.push({ type: 'setTimelineSentence', timelineId, sentenceIndex, len: samples.length, final });
+      },
+      appendTimelineSentence(timelineId, sentenceIndex, samples, final) {
+        tlCalls.push({ type: 'appendTimelineSentence', timelineId, sentenceIndex, len: samples.length, final });
+      },
+      setTimelineTarget(timelineId, sentenceIndex, localSample, mode) {
+        tlCalls.push({ type: 'setTimelineTarget', timelineId, sentenceIndex, localSample, mode });
+      },
+      setTimelineBaseRate() {},
+      stopTimeline() {},
+      onTimelinePosition: () => () => {},
+      onTimelineEnded(cb) {
+        endListeners.add(cb);
+        return () => endListeners.delete(cb);
+      },
+      onTimelineNeedSentence: () => () => {},
+    };
+
+    const states: ScrubberVisualState[] = [];
+    const scrubber = new VeloxScrubber(countingSynth, mockPlayer, {
+      cacheMode: 'single-sentence',
+      baseRate: 1.5,
+      onState: (s) => states.push(s),
+    });
+
+    const doc = scrubber.setDocument('First live sentence. Second live sentence.');
+    expect(doc.sentences.length).toBe(2);
+
+    // Zero background pre-warming!
+    await new Promise((r) => setTimeout(r, 40));
+    expect(synthCalls).toBe(0);
+
+    // 1. Click word 0 -> synthesizes sentence 0 live (~1 ms TTFA) and reports latencyMs & synthSeq
+    scrubber.scrubToWord(0, { immediate: true });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(synthCalls).toBe(1);
+    expect(states.some((s) => s.synthSeq === 1 && (s.latencyMs ?? 0) > 0)).toBe(true);
+
+    // 2. Hover word 2 inside the SAME active sentence -> elastic WSOLA glide, NO re-synthesis!
+    scrubber.scrubToWord(2);
+    expect(synthCalls).toBe(1);
+    const glideCall = tlCalls[tlCalls.length - 1];
+    expect(glideCall.type).toBe('setTimelineTarget');
+    expect(glideCall.mode).toBe('glide');
+
+    // 3. Move to Sentence 1 (word 4) -> live synthesis fires again (no cross-sentence cache!)
+    scrubber.scrubToWord(4);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(synthCalls).toBe(2);
+    expect(states.some((s) => s.synthSeq === 2 && (s.latencyMs ?? 0) > 0)).toBe(true);
+
+    // 4. Move BACK to Sentence 0 -> authentic fresh live synthesis again (never cached across sentences!)
+    scrubber.scrubToWord(0);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(synthCalls).toBe(3);
+    expect(states.some((s) => s.synthSeq === 3)).toBe(true);
+
+    // 5. Natural sentence completion -> live synthesis of Sentence 1 immediately!
+    for (const cb of endListeners) cb(curTlId);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(synthCalls).toBe(4);
+
+    scrubber.dispose();
+  });
 });

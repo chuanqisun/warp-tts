@@ -592,7 +592,8 @@ class VeloxPcmRingProcessor extends AudioWorkletProcessor {
 
   _onTimelineReset(msg) {
     const wasPlaying = this.mode === 'timeline' && (this.clipPlaying || this.xfadeActive);
-    if (wasPlaying) this._snapshotCrossfadeTail(14);
+    const crossfadeMs = typeof msg.crossfadeMs === 'number' ? msg.crossfadeMs : 16;
+    if (wasPlaying) this._snapshotCrossfadeTail(crossfadeMs);
 
     this.mode = 'timeline';
     this.tlId = msg.timelineId | 0;
@@ -718,7 +719,9 @@ class VeloxPcmRingProcessor extends AudioWorkletProcessor {
     const wasPlaying = this.clipPlaying && !this.waitingForBuffer;
 
     if (targetMode === 'snap' || !wasPlaying) {
-      if (wasPlaying || this.xfadeActive) this._snapshotCrossfadeTail(crossfadeMs);
+      if (wasPlaying || (this.xfadeActive && this.xfadePos > 0)) {
+        this._snapshotCrossfadeTail(crossfadeMs);
+      }
       this.tlChasing = false;
       this.tlChaseSent = -1;
       this.tlWarping = false;

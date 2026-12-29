@@ -438,7 +438,7 @@ export class VeloxAudioPlayer {
 
   // ---- Unified Continuous Document Timeline API ----
 
-  resetTimeline(timelineId: number, sentenceCount: number, baseRate = 1.0): void {
+  resetTimeline(timelineId: number, sentenceCount: number, baseRate = 1.0, crossfadeMs = 16): void {
     this.fallbackTlId = timelineId;
     this.fallbackTlBuffers = new Array<Float32Array | null>(sentenceCount).fill(null);
     this.fallbackTlRate = baseRate;
@@ -450,6 +450,7 @@ export class VeloxAudioPlayer {
         timelineId,
         sentenceCount,
         baseRate,
+        crossfadeMs,
       });
       return;
     }

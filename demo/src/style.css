@@ -121,7 +121,8 @@ body {
   background: var(--accent-glow);
 }
 
-.status-btn.live-rate {
+.status-btn.live-rate,
+.status-btn.synth-pulse {
   color: var(--accent);
 }
 

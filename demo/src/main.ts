@@ -58,6 +58,9 @@ let focusVisible = false;
 let targetVisible = false;
 let lastScrubbedWord = -1;
 let lastTouchEndTime = 0;
+let lastSeenSynthSeq = 0;
+let lastLiveLatencyMs: number | null = null;
+let synthPulseTimer: ReturnType<typeof setTimeout> | null = null;
 
 const player = new VeloxAudioPlayer({
   onStateChange: ({ playing }) => {
@@ -306,19 +309,25 @@ function hideTargetPill(): void {
 
 // ---- Status & Visual Sync ----
 
+function formatLatency(ms: number): string {
+  return ms < 10 ? `${ms.toFixed(1)} ms` : `${Math.round(ms)} ms`;
+}
+
 function idleStatusText(): string {
   if (!synth) return 'Loading…';
   if (!scrubArmed) {
     return isCoarsePointer ? 'Tap any word' : 'Click any word';
   }
-  return `${baseRate.toFixed(2)}×`;
+  return lastLiveLatencyMs !== null
+    ? `${baseRate.toFixed(2)}× · ${formatLatency(lastLiveLatencyMs)}`
+    : `${baseRate.toFixed(2)}×`;
 }
 
 function updateStatusIdle(): void {
   statusDot.classList.remove('speaking', 'warping');
   if (synth) statusDot.classList.add('ready');
   statusBtn.classList.toggle('needs-start', !scrubArmed);
-  statusBtn.classList.remove('live-rate');
+  statusBtn.classList.remove('live-rate', 'synth-pulse');
   statusBtn.textContent = idleStatusText();
 }
 
@@ -351,23 +360,38 @@ function applyVisualState(state: ScrubberVisualState): void {
 
   statusBtn.classList.remove('needs-start');
 
+  if (state.latencyMs !== undefined) {
+    lastLiveLatencyMs = state.latencyMs;
+  }
+  if (state.synthSeq !== undefined && state.synthSeq !== lastSeenSynthSeq) {
+    lastSeenSynthSeq = state.synthSeq;
+    statusBtn.classList.add('synth-pulse');
+    if (synthPulseTimer !== null) clearTimeout(synthPulseTimer);
+    synthPulseTimer = setTimeout(() => {
+      synthPulseTimer = null;
+      statusBtn.classList.remove('synth-pulse');
+    }, 240);
+  }
+
   if (!state.playing) {
     statusBtn.classList.remove('live-rate');
     statusBtn.textContent = idleStatusText();
     return;
   }
 
+  const latSuffix = lastLiveLatencyMs !== null ? ` · ${formatLatency(lastLiveLatencyMs)}` : '';
+
   if (isWarp) {
     const absRate = Math.abs(state.rate);
     const dir = state.rate < 0 ? '« ' : '» ';
     statusBtn.classList.add('live-rate');
-    statusBtn.textContent = `${dir}${absRate.toFixed(1)}×`;
+    statusBtn.textContent = `${dir}${absRate.toFixed(1)}×${latSuffix}`;
   } else if (isElastic && state.rate > baseRate + 0.05) {
     statusBtn.classList.add('live-rate');
-    statusBtn.textContent = `${state.rate.toFixed(2)}×`;
+    statusBtn.textContent = `${state.rate.toFixed(2)}×${latSuffix}`;
   } else {
     statusBtn.classList.remove('live-rate');
-    statusBtn.textContent = `${state.rate.toFixed(2)}×`;
+    statusBtn.textContent = `${state.rate.toFixed(2)}×${latSuffix}`;
   }
 }
 
@@ -375,6 +399,7 @@ function applyVisualState(state: ScrubberVisualState): void {
 
 function stopAndDisarm(): void {
   scrubArmed = false;
+  lastLiveLatencyMs = null;
   scrubber?.stop();
   hideFocusPill();
   hideTargetPill();
@@ -488,7 +513,7 @@ function attachScrubber(): void {
   scrubber = new VeloxScrubber(synth, player, {
     baseRate,
     elasticCatchUp: true,
-    prewarm: true,
+    cacheMode: 'single-sentence',
     onState: applyVisualState,
   });
   doc = scrubber.setDocument(activeText);
