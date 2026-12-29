@@ -39,12 +39,35 @@ export interface SynthesizeOptions {
   signal?: AbortSignal;
 }
 
+export interface WordTiming {
+  /** Exact source substring from the synthesized text. */
+  text: string;
+  /** UTF-8 byte start offset in the synthesized text. */
+  byteStart: number;
+  /** UTF-8 byte end offset (exclusive) in the synthesized text. */
+  byteEnd: number;
+  /** UTF-16 character start offset in the synthesized text. */
+  charStart: number;
+  /** UTF-16 character end offset (exclusive) in the synthesized text. */
+  charEnd: number;
+  /** Acoustic onset sample index at 24 kHz. */
+  startSample: number;
+  /** Acoustic offset sample index at 24 kHz (exclusive). */
+  endSample: number;
+  /** Acoustic onset time in milliseconds. */
+  startMs: number;
+  /** Acoustic offset time in milliseconds. */
+  endMs: number;
+}
+
 export interface SynthesizeResult {
   /** Normalized mono Float32 PCM in `[-1, 1]` at 24 kHz. */
   pcm: Float32Array;
   /** Bit-exact raw signed 16-bit PCM at 24 kHz. */
   pcm16: Int16Array;
   sampleRate: typeof SAMPLE_RATE;
+  /** Exact per-word timestamps derived from encoder durations. */
+  timings: WordTiming[];
   /** Wall-clock compute time in milliseconds. */
   computeMs: number;
   /** Generated audio duration in seconds. */
@@ -73,6 +96,10 @@ export interface AudioChunk {
   computeMs: number;
   /** Time-to-first-audio in milliseconds (present on `chunkIndex === 0`). */
   ttfaMs?: number;
+  /** Per-word acoustic timestamps (present on `chunkIndex === 0` and whenever a new piece starts). */
+  timings?: WordTiming[];
+  /** Expected total samples for synthesized piece(s) so far (present alongside `timings`). */
+  expectedTotalSamples?: number;
 }
 
 export interface StreamingSynthesizer {
@@ -115,4 +142,21 @@ export interface WordSegment {
   isWordLike: boolean;
   /** Zero-based index among word-like tokens (`-1` for whitespace/punctuation). */
   wordIndex: number;
+}
+
+export interface SentenceSegment {
+  /** Zero-based index among speakable sentences in the document. */
+  sentenceIndex: number;
+  /** Trimmed sentence text ready for full-context synthesis. */
+  text: string;
+  /** UTF-16 start offset of `text` in the full document. */
+  charStart: number;
+  /** UTF-16 end offset (exclusive) of `text` in the full document. */
+  charEnd: number;
+  /** First global `wordIndex` contained in this sentence. */
+  firstWordIndex: number;
+  /** Last global `wordIndex` (inclusive) contained in this sentence. */
+  lastWordIndex: number;
+  /** Word-like `WordSegment`s belonging to this sentence in order. */
+  words: WordSegment[];
 }

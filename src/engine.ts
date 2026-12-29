@@ -14,6 +14,7 @@ import {
   type SynthesizeResult,
   type VeloxEngineOptions,
   type WasmBinaryLoader,
+  type WordTiming,
 } from './types.js';
 
 interface VeloxWasmExports {
@@ -21,6 +22,10 @@ interface VeloxWasmExports {
   velox_init(): void;
   velox_text_ptr(): number;
   velox_pcm_ptr(): number;
+  velox_word_count(): number;
+  velox_word_timings_ptr(): number;
+  velox_total_samples(): number;
+  velox_piece_index(): number;
   velox_begin(textLen: number, seed: number): number;
   velox_step(): number;
   velox_cancel(): void;
@@ -99,6 +104,24 @@ async function defaultLoadWasm(
   return new Uint8Array(await resp.arrayBuffer());
 }
 
+function buildUtf8ByteToCharMap(text: string, utf8Len: number): Int32Array {
+  const map = new Int32Array(utf8Len + 1);
+  let byteIdx = 0;
+  for (let charIdx = 0; charIdx < text.length && byteIdx < utf8Len; ) {
+    const cp = text.codePointAt(charIdx)!;
+    const charUnits = cp > 0xffff ? 2 : 1;
+    const byteUnits = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+    for (let b = 0; b < byteUnits && byteIdx <= utf8Len; b++) {
+      map[byteIdx++] = charIdx;
+    }
+    charIdx += charUnits;
+  }
+  while (byteIdx <= utf8Len) {
+    map[byteIdx++] = text.length;
+  }
+  return map;
+}
+
 export class VeloxEngine implements StreamingSynthesizer {
   readonly backend: ResolvedBackend;
   readonly initMs: number;
@@ -107,6 +130,7 @@ export class VeloxEngine implements StreamingSynthesizer {
   private readonly encoder = new TextEncoder();
   private readonly textPtr: number;
   private readonly pcmPtr: number;
+  private readonly timingsPtr: number;
   private utteranceCounter = 0;
 
   private constructor(
@@ -119,6 +143,7 @@ export class VeloxEngine implements StreamingSynthesizer {
     this.initMs = initMs;
     this.textPtr = exports.velox_text_ptr();
     this.pcmPtr = exports.velox_pcm_ptr();
+    this.timingsPtr = exports.velox_word_timings_ptr();
   }
 
   /**
@@ -174,6 +199,38 @@ export class VeloxEngine implements StreamingSynthesizer {
     return len;
   }
 
+  private readWordTimings(text: string, utf8Len: number): WordTiming[] {
+    const count = this.exports.velox_word_count();
+    if (count <= 0) return [];
+    const raw = new Int32Array(this.exports.memory.buffer, this.timingsPtr, count * 4);
+    const isAscii = utf8Len === text.length;
+    const byteToChar = isAscii ? null : buildUtf8ByteToCharMap(text, utf8Len);
+    const timings: WordTiming[] = new Array(count);
+    const invRateMs = 1000 / SAMPLE_RATE;
+
+    for (let i = 0; i < count; i++) {
+      const base = i * 4;
+      const byteStart = Math.max(0, Math.min(utf8Len, raw[base]));
+      const byteEnd = Math.max(byteStart, Math.min(utf8Len, raw[base + 1]));
+      const startSample = raw[base + 2];
+      const endSample = raw[base + 3];
+      const charStart = byteToChar ? byteToChar[byteStart] : byteStart;
+      const charEnd = byteToChar ? byteToChar[byteEnd] : byteEnd;
+      timings[i] = {
+        text: text.slice(charStart, charEnd),
+        byteStart,
+        byteEnd,
+        charStart,
+        charEnd,
+        startSample,
+        endSample,
+        startMs: startSample * invRateMs,
+        endMs: endSample * invRateMs,
+      };
+    }
+    return timings;
+  }
+
   /**
    * Immediately abort any active synthesis inside WASM.
    */
@@ -191,6 +248,7 @@ export class VeloxEngine implements StreamingSynthesizer {
         pcm: new Float32Array(0),
         pcm16: new Int16Array(0),
         sampleRate: SAMPLE_RATE,
+        timings: [],
         computeMs: 0,
         audioSec: 0,
         rtf: 0,
@@ -207,6 +265,7 @@ export class VeloxEngine implements StreamingSynthesizer {
         pcm: new Float32Array(0),
         pcm16: new Int16Array(0),
         sampleRate: SAMPLE_RATE,
+        timings: [],
         computeMs: nowMs() - t0,
         audioSec: 0,
         rtf: 0,
@@ -229,6 +288,7 @@ export class VeloxEngine implements StreamingSynthesizer {
       totalSamples += n;
     }
 
+    const timings = this.readWordTimings(trimmed, len);
     const pcm16 = new Int16Array(totalSamples);
     const pcm = new Float32Array(totalSamples);
     let offset = 0;
@@ -249,6 +309,7 @@ export class VeloxEngine implements StreamingSynthesizer {
       pcm,
       pcm16,
       sampleRate: SAMPLE_RATE,
+      timings,
       computeMs,
       audioSec,
       rtf,
@@ -275,7 +336,15 @@ export class VeloxEngine implements StreamingSynthesizer {
     const rc = this.exports.velox_begin(len, seed);
     if (rc < 0) return;
 
-    const pullNext = (): { pcm16: Int16Array; pcm: Float32Array; computeMs: number } | null => {
+    let lastPieceIdx = 0;
+
+    const pullNext = (): {
+      pcm16: Int16Array;
+      pcm: Float32Array;
+      computeMs: number;
+      timings?: WordTiming[];
+      expectedTotalSamples?: number;
+    } | null => {
       const tStep = nowMs();
       const n = this.exports.velox_step();
       const computeMs = nowMs() - tStep;
@@ -286,7 +355,15 @@ export class VeloxEngine implements StreamingSynthesizer {
       for (let i = 0; i < n; i++) {
         pcm[i] = pcm16[i] * INV_I16;
       }
-      return { pcm16, pcm, computeMs };
+      const pieceIdx = this.exports.velox_piece_index();
+      let timings: WordTiming[] | undefined;
+      let expectedTotalSamples: number | undefined;
+      if (pieceIdx !== lastPieceIdx) {
+        lastPieceIdx = pieceIdx;
+        timings = this.readWordTimings(trimmed, len);
+        expectedTotalSamples = this.exports.velox_total_samples();
+      }
+      return { pcm16, pcm, computeMs, timings, expectedTotalSamples };
     };
 
     try {
@@ -314,6 +391,10 @@ export class VeloxEngine implements StreamingSynthesizer {
           isFinal,
           computeMs: current.computeMs,
           ...(chunkIndex === 0 ? { ttfaMs } : {}),
+          ...(current.timings !== undefined ? { timings: current.timings } : {}),
+          ...(current.expectedTotalSamples !== undefined
+            ? { expectedTotalSamples: current.expectedTotalSamples }
+            : {}),
         };
 
         chunkIndex++;

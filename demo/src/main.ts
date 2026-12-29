@@ -1,24 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
-// Velox TTS - Real-Time Hover Word-Scrubbing Demo using Intl.Segmenter + Duplex Streaming
+// Velox TTS - Unified Lossless Real-Time Speech Scrubbing Demo
+// Uses Intl.Segmenter + WASM Host Word Timings + WSOLA Elastic Catch-Up + Equal-Power Crossfade Seek
 
 import './style.css';
 import {
   VeloxAudioPlayer,
   VeloxEngine,
+  VeloxScrubber,
   VeloxWorkerClient,
   detectCapabilities,
-  extractPhraseWindow,
-  extractSingleWord,
-  segmentWords,
-  type AudioChunk,
+  segmentDocument,
   type BackendKind,
+  type ScrubberMetrics,
+  type ScrubberVisualState,
+  type SegmentedDocument,
   type StreamingSynthesizer,
-  type VeloxDuplexSession,
-  type WordSegment,
 } from 'velox-tts';
 import { PASSAGES } from './passages.ts';
-
-type ScrubMode = 'word' | 'phrase';
 
 const BACKEND_LABELS: Record<Exclude<BackendKind, 'auto'>, string> = {
   'wat-relaxed': 'WAT Relaxed SIMD',
@@ -27,23 +25,31 @@ const BACKEND_LABELS: Record<Exclude<BackendKind, 'auto'>, string> = {
   'c-simd128': 'Modern C23 SIMD128',
 };
 
+const SPEED_PRESETS = [0.85, 1.0, 1.25, 1.5] as const;
+
 const caps = detectCapabilities();
 const wasmBaseUrl = new URL(`${import.meta.env.BASE_URL}wasm/`, window.location.href).href;
 
 let synth: StreamingSynthesizer | null = null;
 let workerClient: VeloxWorkerClient | null = null;
-let duplex: VeloxDuplexSession | null = null;
+let scrubber: VeloxScrubber | null = null;
 let currentBackend: BackendKind = 'auto';
-let scrubMode: ScrubMode = 'word';
+let baseRate = 1.0;
+let elasticEnabled = true;
 let audioUnlocked = false;
 let muted = false;
 let isPlaying = false;
 
-let segments: WordSegment[] = [];
+let activePassageText = PASSAGES[0].body;
+let doc: SegmentedDocument = segmentDocument(activePassageText, 'en');
 let wordSpans: HTMLSpanElement[] = [];
-let lastWordIdx = -1;
-let lastHoverTime = 0;
-let activeHighlight: number[] = [];
+let lastHoveredWord = -1;
+
+// Active CSS class tracking for O(changed) DOM highlight updates at 30 Hz
+let prevPlayheadWord = -1;
+let prevTargetWord = -1;
+let prevSentenceIdx = -1;
+let prevCatchupRange: [number, number] = [-1, -1];
 
 const player = new VeloxAudioPlayer({
   onStateChange: ({ playing }) => {
@@ -70,15 +76,20 @@ app.innerHTML = `
           <option value="c-simd128">Modern C23 Standard SIMD128</option>
         </select>
         <button id="mute-btn" type="button">Mute</button>
-        <button id="stop-btn" type="button" title="Cancel speech immediately (Esc)">Stop</button>
+        <button id="stop-btn" type="button" title="Stop speech immediately (Esc)">Stop</button>
       </div>
     </header>
 
     <div class="toolbar">
-      <div class="group" role="group" aria-label="Scrubbing Mode">
-        <span class="group-label">Scrub Mode</span>
-        <button id="mode-word" type="button" class="active-toggle">Word Glide</button>
-        <button id="mode-phrase" type="button">Read From Cursor</button>
+      <div class="group" role="group" aria-label="Scrubbing Feel">
+        <span class="group-label">Speed</span>
+        <div id="speed-btns" class="group"></div>
+        <button
+          id="elastic-btn"
+          type="button"
+          class="active-toggle"
+          title="Pitch-preserving WSOLA speeds up smoothly to catch your cursor 1–4 words ahead instead of cutting mid-word"
+        >Elastic Catch-Up</button>
       </div>
       <div class="group" role="group" aria-label="Passage">
         <span class="group-label">Text</span>
@@ -88,7 +99,7 @@ app.innerHTML = `
     </div>
 
     <div class="editor-wrap" id="editor-wrap">
-      <textarea id="custom-textarea" placeholder="Paste any English text to scrub word by word…"></textarea>
+      <textarea id="custom-textarea" placeholder="Paste any English text to scrub seamlessly in real time…"></textarea>
       <div class="editor-actions">
         <button id="cancel-edit-btn" type="button">Cancel</button>
         <button id="apply-edit-btn" type="button" class="primary">Apply &amp; Segment</button>
@@ -101,32 +112,33 @@ app.innerHTML = `
         <span class="metric-value" id="hud-engine"><span class="status-dot" id="status-dot"></span>Loading…</span>
       </div>
       <div class="metric">
-        <span class="metric-label">First Audio (TTFA)</span>
-        <span class="metric-value" id="hud-ttfa">—</span>
+        <span class="metric-label">Response / Cache</span>
+        <span class="metric-value" id="hud-latency">—</span>
       </div>
       <div class="metric">
-        <span class="metric-label">Compute Speed</span>
-        <span class="metric-value" id="hud-speed">—</span>
+        <span class="metric-label">Voice Rate (WSOLA)</span>
+        <span class="metric-value" id="hud-rate">1.00×</span>
       </div>
       <div class="metric">
-        <span class="metric-label">Active Scrub Token</span>
+        <span class="metric-label">Live Playhead</span>
         <span class="metric-value" id="hud-token">Hover any word…</span>
       </div>
     </section>
 
     <div class="unlock-banner" id="unlock-banner">
-      <span><strong>Click anywhere on the text</strong> (or press the button) once to unlock Web Audio, then hover words to scrub speech in real time.</span>
+      <span><strong>Click anywhere on the text</strong> once to unlock Web Audio. Hover ahead to accelerate smoothly without cutting words, or sweep anywhere to crossfade-scrub in real time.</span>
       <button id="unlock-btn" type="button" class="primary">Enable Audio</button>
     </div>
 
     <main class="reader-card">
       <h2 class="passage-title" id="passage-title"></h2>
-      <div class="text-wall" id="text-wall" aria-label="Hoverable text wall"></div>
+      <div class="text-wall" id="text-wall" aria-label="Lossless scrubbable text wall"></div>
     </main>
 
     <footer class="footer">
-      <strong>Velox TTS</strong> — 100% offline WebAssembly SIMD128 / Relaxed SIMD duplex-streaming speech engine
-      using native <code>Intl.Segmenter</code> + <code>AudioWorklet</code> ring buffer.
+      <strong>Velox TTS</strong> — 100% offline WebAssembly SIMD128 / Relaxed SIMD speech engine
+      combining native <code>Intl.Segmenter</code>, exact encoder word timestamps, pitch-preserving WSOLA
+      elastic catch-up, and 18 ms equal-power crossfade seeking inside an <code>AudioWorklet</code>.
       Licensed under Apache-2.0. Reuses the Apache-2.0 voice weights and English G2P lexicon from
       <a href="https://github.com/kantiai/kanti-tts" target="_blank" rel="noreferrer">Kanti AI (kanti-tts)</a>
       and the <a href="https://github.com/cmusphinx/cmudict" target="_blank" rel="noreferrer">CMU Pronouncing Dictionary</a>
@@ -139,8 +151,8 @@ const capBadge = document.querySelector<HTMLSpanElement>('#cap-badge')!;
 const backendSelect = document.querySelector<HTMLSelectElement>('#backend-select')!;
 const muteBtn = document.querySelector<HTMLButtonElement>('#mute-btn')!;
 const stopBtn = document.querySelector<HTMLButtonElement>('#stop-btn')!;
-const modeWordBtn = document.querySelector<HTMLButtonElement>('#mode-word')!;
-const modePhraseBtn = document.querySelector<HTMLButtonElement>('#mode-phrase')!;
+const speedBtnsWrap = document.querySelector<HTMLDivElement>('#speed-btns')!;
+const elasticBtn = document.querySelector<HTMLButtonElement>('#elastic-btn')!;
 const passageBtnsWrap = document.querySelector<HTMLDivElement>('#passage-btns')!;
 const editBtn = document.querySelector<HTMLButtonElement>('#edit-btn')!;
 const editorWrap = document.querySelector<HTMLDivElement>('#editor-wrap')!;
@@ -150,8 +162,8 @@ const applyEditBtn = document.querySelector<HTMLButtonElement>('#apply-edit-btn'
 const unlockBanner = document.querySelector<HTMLDivElement>('#unlock-banner')!;
 const unlockBtn = document.querySelector<HTMLButtonElement>('#unlock-btn')!;
 const hudEngine = document.querySelector<HTMLSpanElement>('#hud-engine')!;
-const hudTtfa = document.querySelector<HTMLSpanElement>('#hud-ttfa')!;
-const hudSpeed = document.querySelector<HTMLSpanElement>('#hud-speed')!;
+const hudLatency = document.querySelector<HTMLSpanElement>('#hud-latency')!;
+const hudRate = document.querySelector<HTMLSpanElement>('#hud-rate')!;
 const hudToken = document.querySelector<HTMLSpanElement>('#hud-token')!;
 const passageTitle = document.querySelector<HTMLHeadingElement>('#passage-title')!;
 const textWall = document.querySelector<HTMLDivElement>('#text-wall')!;
@@ -170,41 +182,138 @@ function setCapBadge(): void {
   else if (caps.simd128) parts.push('SIMD128');
   else parts.push('No SIMD');
   if (caps.segmenter) parts.push('Intl.Segmenter');
-  if (caps.audioWorklet) parts.push('AudioWorklet');
+  if (caps.audioWorklet) parts.push('WSOLA Worklet');
   capBadge.textContent = parts.join(' · ');
   if (caps.simd128) capBadge.classList.add('live');
 }
 
-function clearHighlights(): void {
-  for (const idx of activeHighlight) {
-    const el = wordSpans[idx];
-    if (el) el.classList.remove('active', 'in-phrase');
+function clearVisualHighlights(): void {
+  if (prevSentenceIdx >= 0 && prevSentenceIdx < doc.sentences.length) {
+    const sent = doc.sentences[prevSentenceIdx];
+    for (let i = sent.firstWordIndex; i <= sent.lastWordIndex; i++) {
+      wordSpans[i]?.classList.remove('sentence-active');
+    }
   }
-  activeHighlight = [];
+  if (prevCatchupRange[0] >= 0) {
+    for (let i = prevCatchupRange[0]; i <= prevCatchupRange[1]; i++) {
+      wordSpans[i]?.classList.remove('catchup-path');
+    }
+  }
+  if (prevPlayheadWord >= 0) wordSpans[prevPlayheadWord]?.classList.remove('playing');
+  if (prevTargetWord >= 0) wordSpans[prevTargetWord]?.classList.remove('cursor-target');
+
+  prevPlayheadWord = -1;
+  prevTargetWord = -1;
+  prevSentenceIdx = -1;
+  prevCatchupRange = [-1, -1];
 }
 
-function highlightWords(primaryIdx: number, phraseIndices: number[]): void {
-  clearHighlights();
-  for (const idx of phraseIndices) {
-    const el = wordSpans[idx];
-    if (el) el.classList.add('in-phrase');
+function applyVisualState(state: ScrubberVisualState): void {
+  isPlaying = state.playing;
+  updateStatusDot();
+
+  // 1. Update subtle sentence highlight only when active sentence changes
+  const nextSent = state.playing ? state.sentenceIndex : -1;
+  if (nextSent !== prevSentenceIdx) {
+    if (prevSentenceIdx >= 0 && prevSentenceIdx < doc.sentences.length) {
+      const oldSent = doc.sentences[prevSentenceIdx];
+      for (let i = oldSent.firstWordIndex; i <= oldSent.lastWordIndex; i++) {
+        wordSpans[i]?.classList.remove('sentence-active');
+      }
+    }
+    if (nextSent >= 0 && nextSent < doc.sentences.length) {
+      const newSent = doc.sentences[nextSent];
+      for (let i = newSent.firstWordIndex; i <= newSent.lastWordIndex; i++) {
+        wordSpans[i]?.classList.add('sentence-active');
+      }
+    }
+    prevSentenceIdx = nextSent;
   }
-  const primary = wordSpans[primaryIdx];
-  if (primary) primary.classList.add('active');
-  activeHighlight = phraseIndices.includes(primaryIdx)
-    ? [...phraseIndices]
-    : [primaryIdx, ...phraseIndices];
+
+  // 2. Update elastic catch-up trail between live playhead and cursor target
+  const nextRange: [number, number] =
+    state.playing &&
+    state.mode === 'catching-up' &&
+    state.playheadWordIndex >= 0 &&
+    state.targetWordIndex > state.playheadWordIndex
+      ? [state.playheadWordIndex + 1, state.targetWordIndex - 1]
+      : [-1, -1];
+
+  if (nextRange[0] !== prevCatchupRange[0] || nextRange[1] !== prevCatchupRange[1]) {
+    if (prevCatchupRange[0] >= 0) {
+      for (let i = prevCatchupRange[0]; i <= prevCatchupRange[1]; i++) {
+        wordSpans[i]?.classList.remove('catchup-path');
+      }
+    }
+    if (nextRange[0] >= 0 && nextRange[0] <= nextRange[1]) {
+      for (let i = nextRange[0]; i <= nextRange[1]; i++) {
+        wordSpans[i]?.classList.add('catchup-path');
+      }
+    }
+    prevCatchupRange = nextRange;
+  }
+
+  // 3. Update live spoken playhead highlight
+  const nextPlayhead = state.playing ? state.playheadWordIndex : -1;
+  if (nextPlayhead !== prevPlayheadWord) {
+    if (prevPlayheadWord >= 0) wordSpans[prevPlayheadWord]?.classList.remove('playing');
+    if (nextPlayhead >= 0) wordSpans[nextPlayhead]?.classList.add('playing');
+    prevPlayheadWord = nextPlayhead;
+  }
+
+  // 4. Update cursor catch-up target halo
+  const nextTarget =
+    state.playing && state.targetWordIndex >= 0 && state.targetWordIndex !== nextPlayhead
+      ? state.targetWordIndex
+      : -1;
+  if (nextTarget !== prevTargetWord) {
+    if (prevTargetWord >= 0) wordSpans[prevTargetWord]?.classList.remove('cursor-target');
+    if (nextTarget >= 0) wordSpans[nextTarget]?.classList.add('cursor-target');
+    prevTargetWord = nextTarget;
+  }
+
+  // 5. Update HUD voice rate & active token
+  const isElasticBoost = state.playing && state.mode === 'catching-up' && state.rate > baseRate + 0.04;
+  hudRate.textContent = isElasticBoost
+    ? `${state.rate.toFixed(2)}× elastic`
+    : `${state.rate.toFixed(2)}×`;
+  hudRate.classList.toggle('elastic-active', isElasticBoost);
+
+  if (!state.playing) {
+    hudToken.textContent = 'Hover any word…';
+  } else {
+    const spoken = doc.words[state.playheadWordIndex]?.segment ?? '';
+    if (nextTarget >= 0) {
+      const targetWord = doc.words[nextTarget]?.segment ?? '';
+      hudToken.textContent = `${spoken} → ${targetWord}`;
+    } else {
+      hudToken.textContent = spoken || '…';
+    }
+  }
+}
+
+function applyMetrics(metrics: ScrubberMetrics): void {
+  if (metrics.cached) {
+    const rt = metrics.xRealtime > 0 ? ` · ${metrics.xRealtime.toFixed(0)}× RT` : '';
+    hudLatency.textContent = `0.0 ms cache${rt}`;
+  } else if (metrics.xRealtime > 0) {
+    hudLatency.textContent = `${metrics.ttfaMs.toFixed(1)} ms · ${metrics.xRealtime.toFixed(0)}× RT`;
+  } else {
+    hudLatency.textContent = `${metrics.ttfaMs.toFixed(1)} ms TTFA`;
+  }
 }
 
 function renderPassage(title: string, text: string): void {
+  activePassageText = text;
   passageTitle.textContent = title;
-  segments = segmentWords(text, 'en');
+
+  clearVisualHighlights();
+  doc = scrubber ? scrubber.setDocument(text) : segmentDocument(text, 'en');
   wordSpans = [];
-  activeHighlight = [];
-  lastWordIdx = -1;
+  lastHoveredWord = -1;
 
   const frag = document.createDocumentFragment();
-  for (const seg of segments) {
+  for (const seg of doc.segments) {
     if (seg.isWordLike) {
       const span = document.createElement('span');
       span.className = 'word';
@@ -233,72 +342,35 @@ async function ensureAudioUnlocked(): Promise<boolean> {
 }
 
 function stopSpeech(): void {
-  duplex?.cancel();
-  player.clear();
-  clearHighlights();
-  lastWordIdx = -1;
+  scrubber?.stop();
+  clearVisualHighlights();
+  lastHoveredWord = -1;
   hudToken.textContent = 'Stopped';
+  hudRate.textContent = `${baseRate.toFixed(2)}×`;
+  hudRate.classList.remove('elastic-active');
 }
 
-function attachDuplex(): void {
-  duplex?.close();
+function attachScrubber(): void {
   if (!synth) return;
-
-  const session =
-    synth instanceof VeloxWorkerClient
-      ? synth.createDuplexStream({
-          mode: 'scrub',
-          flushDelayMs: 0,
-          onCancel: () => player.clear(),
-        })
-      : (synth as VeloxEngine).createDuplexStream({
-          mode: 'scrub',
-          flushDelayMs: 0,
-          onCancel: () => player.clear(),
-        });
-
-  duplex = session;
-
-  // Background audio output consumer piping chunks directly into the AudioWorklet ring buffer
-  let uttComputeMs = 0;
-  let uttSamples = 0;
-  let uttId = -1;
-
-  void (async () => {
-    try {
-      for await (const chunk of session as AsyncIterable<AudioChunk>) {
-        if (chunk.utteranceId !== uttId) {
-          uttId = chunk.utteranceId;
-          uttComputeMs = 0;
-          uttSamples = 0;
-        }
-        uttComputeMs += chunk.computeMs;
-        uttSamples += chunk.pcm.length;
-
-        if (chunk.ttfaMs !== undefined) {
-          hudTtfa.textContent = `${chunk.ttfaMs.toFixed(1)} ms`;
-        }
-        if (uttComputeMs > 0 && uttSamples > 0) {
-          const audioMs = (uttSamples / chunk.sampleRate) * 1000;
-          hudSpeed.textContent = `${(audioMs / uttComputeMs).toFixed(0)}× RT`;
-        }
-
-        if (audioUnlocked) {
-          player.enqueue(chunk.pcm, chunk.sampleRate, true);
-        }
-      }
-    } catch (err) {
-      console.error('Duplex audio stream error:', err);
-    }
-  })();
+  if (scrubber) {
+    scrubber.setSynthesizer(synth);
+    doc = scrubber.setDocument(activePassageText);
+    return;
+  }
+  scrubber = new VeloxScrubber(synth, player, {
+    baseRate,
+    elasticCatchUp: elasticEnabled,
+    onState: applyVisualState,
+    onMetrics: applyMetrics,
+  });
+  doc = scrubber.setDocument(activePassageText);
 }
 
 async function initEngine(backend: BackendKind): Promise<void> {
   currentBackend = backend;
   hudEngine.innerHTML = `<span class="status-dot" id="status-dot"></span>Loading ${backend}…`;
 
-  duplex?.close();
-  duplex = null;
+  scrubber?.stop();
   workerClient?.dispose();
   workerClient = null;
   synth = null;
@@ -319,77 +391,55 @@ async function initEngine(backend: BackendKind): Promise<void> {
 
     const label = BACKEND_LABELS[synth.backend];
     hudEngine.innerHTML = `<span class="status-dot ready" id="status-dot"></span>${label} (${synth.initMs.toFixed(0)} ms)`;
-    attachDuplex();
+    attachScrubber();
   } catch (err) {
     console.warn('Worker init failed, falling back to main-thread WASM:', err);
     try {
       synth = await VeloxEngine.create({ backend, wasmBaseUrl });
       const label = BACKEND_LABELS[synth.backend];
       hudEngine.innerHTML = `<span class="status-dot ready" id="status-dot"></span>${label} (${synth.initMs.toFixed(0)} ms)`;
-      attachDuplex();
+      attachScrubber();
     } catch (fatal) {
       hudEngine.textContent = `Error: ${fatal instanceof Error ? fatal.message : String(fatal)}`;
     }
   }
 }
 
-function handleWordHover(wordIdx: number, force = false): void {
-  if (!duplex || !audioUnlocked) return;
-  if (!force && wordIdx === lastWordIdx) return;
-
-  const now = performance.now();
-  const isSequentialGlide =
-    scrubMode === 'word' &&
-    lastWordIdx >= 0 &&
-    wordIdx > lastWordIdx &&
-    wordIdx - lastWordIdx <= 2 &&
-    now - lastHoverTime < 420;
-
-  lastWordIdx = wordIdx;
-  lastHoverTime = now;
-
-  if (scrubMode === 'word') {
-    const word = extractSingleWord(segments, wordIdx);
-    if (!word) return;
-    highlightWords(wordIdx, [wordIdx]);
-    hudToken.textContent = word;
-
-    if (isSequentialGlide) {
-      // Smooth word-by-word duplex stream when gliding steadily forward across words
-      duplex.push(`${word} `);
-    } else {
-      // Instant preemption when jumping to a non-adjacent word
-      duplex.replace(word);
-    }
-  } else {
-    const { text, wordIndices } = extractPhraseWindow(segments, wordIdx, 18);
-    if (!text) return;
-    highlightWords(wordIdx, wordIndices);
-    hudToken.textContent = text.length > 34 ? `${text.slice(0, 33)}…` : text;
-    duplex.replace(text);
-  }
-}
-
-// ---- Wire Events ----
+// ---- Wire Text Scrubbing Events ----
 textWall.addEventListener('pointerover', (e) => {
   const target = (e.target as HTMLElement | null)?.closest<HTMLSpanElement>('.word');
   if (!target || target.dataset.wordIdx === undefined) return;
   const idx = Number(target.dataset.wordIdx);
   if (Number.isNaN(idx)) return;
-  if (audioUnlocked) {
-    handleWordHover(idx);
+
+  if (audioUnlocked && scrubber) {
+    if (idx === lastHoveredWord) return;
+    lastHoveredWord = idx;
+    scrubber.scrubToWord(idx);
   } else {
-    // Visual hover preview even before AudioContext unlock
-    highlightWords(idx, [idx]);
-    hudToken.textContent = `${extractSingleWord(segments, idx)} (click to hear)`;
+    // Visual hover preview before AudioContext unlock
+    if (prevTargetWord >= 0) wordSpans[prevTargetWord]?.classList.remove('cursor-target');
+    wordSpans[idx]?.classList.add('cursor-target');
+    prevTargetWord = idx;
+    const word = doc.words[idx]?.segment ?? '';
+    hudToken.textContent = `${word} (click to enable audio)`;
   }
+});
+
+textWall.addEventListener('pointerleave', () => {
+  // Allow re-entering the same word later to actively scrub again
+  lastHoveredWord = -1;
 });
 
 textWall.addEventListener('click', (e) => {
   const target = (e.target as HTMLElement | null)?.closest<HTMLSpanElement>('.word');
   void ensureAudioUnlocked().then((ok) => {
-    if (ok && target?.dataset.wordIdx !== undefined) {
-      handleWordHover(Number(target.dataset.wordIdx), true);
+    if (ok && scrubber && target?.dataset.wordIdx !== undefined) {
+      const idx = Number(target.dataset.wordIdx);
+      if (!Number.isNaN(idx)) {
+        lastHoveredWord = idx;
+        scrubber.scrubToWord(idx, { immediate: true });
+      }
     }
   });
 });
@@ -398,7 +448,13 @@ unlockBtn.addEventListener('click', () => {
   void ensureAudioUnlocked();
 });
 
-stopBtn.addEventListener('click', stopSpeech);
+// ---- Wire Controls ----
+backendSelect.addEventListener('change', () => {
+  const next = backendSelect.value as BackendKind;
+  if (next !== currentBackend) {
+    void initEngine(next);
+  }
+});
 
 muteBtn.addEventListener('click', () => {
   muted = !muted;
@@ -407,59 +463,62 @@ muteBtn.addEventListener('click', () => {
   muteBtn.classList.toggle('active-toggle', muted);
 });
 
-modeWordBtn.addEventListener('click', () => {
-  scrubMode = 'word';
-  modeWordBtn.classList.add('active-toggle');
-  modePhraseBtn.classList.remove('active-toggle');
+stopBtn.addEventListener('click', () => {
   stopSpeech();
-});
-
-modePhraseBtn.addEventListener('click', () => {
-  scrubMode = 'phrase';
-  modePhraseBtn.classList.add('active-toggle');
-  modeWordBtn.classList.remove('active-toggle');
-  stopSpeech();
-});
-
-backendSelect.addEventListener('change', () => {
-  const chosen = backendSelect.value as BackendKind;
-  if (chosen !== currentBackend) {
-    stopSpeech();
-    void initEngine(chosen);
-  }
 });
 
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    stopSpeech();
-  }
+  if (e.key === 'Escape') stopSpeech();
 });
 
-// Passage buttons
-let activePassageId = PASSAGES[0].id;
-const passageButtons = new Map<string, HTMLButtonElement>();
-for (const p of PASSAGES) {
+// Speed preset buttons
+for (const preset of SPEED_PRESETS) {
   const btn = document.createElement('button');
   btn.type = 'button';
-  btn.textContent = p.label;
-  if (p.id === activePassageId) btn.classList.add('active-toggle');
+  btn.textContent = `${preset === 1.0 ? '1.0' : preset}×`;
+  btn.dataset.rate = String(preset);
+  if (preset === baseRate) btn.classList.add('active-toggle');
   btn.addEventListener('click', () => {
-    activePassageId = p.id;
-    for (const [id, b] of passageButtons) {
-      b.classList.toggle('active-toggle', id === p.id);
+    baseRate = preset;
+    scrubber?.setBaseRate(baseRate);
+    hudRate.textContent = `${baseRate.toFixed(2)}×`;
+    for (const child of speedBtnsWrap.querySelectorAll('button')) {
+      child.classList.toggle('active-toggle', child === btn);
     }
-    editorWrap.classList.remove('open');
-    stopSpeech();
-    renderPassage(p.title, p.body);
   });
-  passageButtons.set(p.id, btn);
-  passageBtnsWrap.appendChild(btn);
+  speedBtnsWrap.appendChild(btn);
 }
 
+// Elastic catch-up toggle
+elasticBtn.addEventListener('click', () => {
+  elasticEnabled = !elasticEnabled;
+  elasticBtn.classList.toggle('active-toggle', elasticEnabled);
+  elasticBtn.textContent = elasticEnabled ? 'Elastic Catch-Up' : 'Direct Crossfade';
+  scrubber?.setElasticCatchUp(elasticEnabled);
+});
+
+// Passage switcher buttons
+PASSAGES.forEach((passage, index) => {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.textContent = passage.label;
+  if (index === 0) btn.classList.add('active-toggle');
+  btn.addEventListener('click', () => {
+    for (const child of passageBtnsWrap.querySelectorAll('button')) {
+      child.classList.remove('active-toggle');
+    }
+    btn.classList.add('active-toggle');
+    editorWrap.classList.remove('open');
+    renderPassage(passage.title, passage.body);
+  });
+  passageBtnsWrap.appendChild(btn);
+});
+
 editBtn.addEventListener('click', () => {
-  const isOpen = editorWrap.classList.toggle('open');
-  if (isOpen) {
-    customTextarea.value = segments.map((s) => s.segment).join('');
+  const opening = !editorWrap.classList.contains('open');
+  editorWrap.classList.toggle('open', opening);
+  if (opening) {
+    customTextarea.value = activePassageText;
     customTextarea.focus();
   }
 });
@@ -469,12 +528,13 @@ cancelEditBtn.addEventListener('click', () => {
 });
 
 applyEditBtn.addEventListener('click', () => {
-  const custom = customTextarea.value.trim();
-  if (!custom) return;
-  for (const b of passageButtons.values()) b.classList.remove('active-toggle');
-  stopSpeech();
-  renderPassage('Custom Passage', custom);
+  const nextText = customTextarea.value.trim();
+  if (!nextText) return;
+  for (const child of passageBtnsWrap.querySelectorAll('button')) {
+    child.classList.remove('active-toggle');
+  }
   editorWrap.classList.remove('open');
+  renderPassage('Custom Passage', nextText);
 });
 
 // ---- Boot ----

@@ -103,6 +103,10 @@ export class VeloxWorkerClient implements StreamingSynthesizer {
         isFinal: msg.isFinal,
         computeMs: msg.computeMs,
         ...(msg.ttfaMs !== undefined ? { ttfaMs: msg.ttfaMs } : {}),
+        ...(msg.timings !== undefined ? { timings: msg.timings } : {}),
+        ...(msg.expectedTotalSamples !== undefined
+          ? { expectedTotalSamples: msg.expectedTotalSamples }
+          : {}),
       });
       job.notify?.();
       job.notify = null;

@@ -124,6 +124,18 @@ int esp_g2p_text_to_ids(const char *text,
                         uint8_t *out_prosody_flags);
 
 /**
+ * Same as esp_g2p_text_to_ids(), plus optional parallel arrays recording each
+ * emitted token's source UTF-8 byte range [out_byte_start[i], out_byte_end[i]).
+ * Pad and inter-word space tokens receive 0xFFFFu in both arrays.
+ */
+int esp_g2p_text_to_ids_with_spans(const char *text,
+                                   uint8_t *out_ids,
+                                   int max_ids,
+                                   uint8_t *out_prosody_flags,
+                                   uint16_t *out_byte_start,
+                                   uint16_t *out_byte_end);
+
+/**
  * Convert a single lowercase word using ONLY the compact LTS rule engine
  * (without the dictionary). Useful for differential mining
  * and debugging rule coverage.

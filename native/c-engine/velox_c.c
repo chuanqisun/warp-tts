@@ -1522,11 +1522,27 @@ static void questions(uint8_t *p, int n) {
 static uint8_t  g_text_in[16384] __attribute__((aligned(16)));
 static int16_t  g_pcm_out[8192]  __attribute__((aligned(16)));
 
+#define VELOX_MAX_WORDS 512
+
+typedef struct {
+    int32_t byte_start;
+    int32_t byte_end;
+    int32_t start_sample;
+    int32_t end_sample;
+} velox_word_timing;
+
 typedef struct {
     int active;
     uint32_t seed;
     /* Piece-level state (text -> ids[1024] -> <=256 token pieces) */
     uint8_t ids[1024];
+    uint16_t id_byte_start[1024];
+    uint16_t id_byte_end[1024];
+    velox_word_timing word_timings[VELOX_MAX_WORDS];
+    int word_count;
+    int piece_sample_offset;
+    int piece_total_samples;
+    int piece_index;
     int total_ids, piece_a, piece_active;
     /* Frame-level state inside current piece */
     uint8_t dur[KT_MAX_TOK];
@@ -1562,12 +1578,13 @@ static int start_next_piece(void) {
         }
         e = f ? f : c ? c : s ? s : e;
     }
+    const int p_start = S.piece_a;
     uint8_t pc[KT_MAX_TOK];
-    const int L = e - S.piece_a + 2;
+    const int L = e - p_start + 2;
     pc[0] = 0;
-    memcpy(pc + 1, S.ids + S.piece_a, (size_t)(e - S.piece_a));
+    memcpy(pc + 1, S.ids + p_start, (size_t)(e - p_start));
     pc[L - 1] = 0;
-    const uint32_t pseed = S.seed + (uint32_t)S.piece_a;
+    const uint32_t pseed = S.seed + (uint32_t)p_start;
     S.piece_a = e;
 
     encode(pc, L, S.dur);
@@ -1575,7 +1592,45 @@ static int start_next_piece(void) {
     for (int i = 0; i < L; i++) T2 += S.dur[i];
     if (T2 < 8) return -2;
 
+    /* Populate exact per-word 24 kHz sample timestamps from encoder durations (cold host pass).
+     * Acoustic CTC durations lag true phonetic onset by ~4 half-rate frames (64 ms = 1536 samples);
+     * subtracting that constant offset aligns predicted word bounds tightly with acoustic energy. */
+    {
+        const int base_sample = S.piece_sample_offset;
+        const int ctc_lead = 4 * (2 * HOP); /* 1536 samples = 64 ms */
+        int cum_t2 = S.dur[0];
+        for (int k = 1; k < L - 1; k++) {
+            const int tok_dur = S.dur[k];
+            const int src_idx = p_start + (k - 1);
+            const uint8_t ph = pc[k];
+            const uint16_t bs = S.id_byte_start[src_idx];
+            const uint16_t be = S.id_byte_end[src_idx];
+            int s0 = base_sample + cum_t2 * (2 * HOP) - ctc_lead;
+            int s1 = base_sample + (cum_t2 + tok_dur) * (2 * HOP) - ctc_lead;
+            if (s0 < base_sample) s0 = base_sample;
+            if (s1 < s0) s1 = s0;
+            cum_t2 += tok_dur;
+
+            if (ph <= ESP_PH_QUEST || bs == 0xFFFFu || be <= bs) continue;
+
+            if (S.word_count > 0 &&
+                S.word_timings[S.word_count - 1].byte_start == (int32_t)bs &&
+                S.word_timings[S.word_count - 1].byte_end == (int32_t)be) {
+                S.word_timings[S.word_count - 1].end_sample = s1;
+            } else if (S.word_count < VELOX_MAX_WORDS) {
+                velox_word_timing *wt = &S.word_timings[S.word_count++];
+                wt->byte_start = (int32_t)bs;
+                wt->byte_end = (int32_t)be;
+                wt->start_sample = s0;
+                wt->end_sample = s1;
+            }
+        }
+    }
+
     S.T2 = T2; S.T = 2 * T2; S.J = S.T + 1;
+    S.piece_total_samples = S.piece_sample_offset + S.T * HOP;
+    S.piece_sample_offset = S.piece_total_samples;
+    S.piece_index++;
     memset(&S.ra, 0, sizeof S.ra); memset(&S.rd, 0, sizeof S.rd);
     S.ra.hist = g_hist;
     S.rd.hist = g_hist + KT_HISTA * KT_DA;
@@ -1721,18 +1776,35 @@ uint8_t *velox_text_ptr(void) { return g_text_in; }
 EXPORT(velox_pcm_ptr)
 int16_t *velox_pcm_ptr(void) { return g_pcm_out; }
 
+EXPORT(velox_word_count)
+int velox_word_count(void) { return S.word_count; }
+
+EXPORT(velox_word_timings_ptr)
+const int32_t *velox_word_timings_ptr(void) { return &S.word_timings[0].byte_start; }
+
+EXPORT(velox_total_samples)
+int velox_total_samples(void) { return S.piece_total_samples; }
+
+EXPORT(velox_piece_index)
+int velox_piece_index(void) { return S.piece_index; }
+
 EXPORT(velox_begin)
 int velox_begin(int text_len, uint32_t seed) {
     velox_init();
     if (text_len <= 0 || text_len >= (int)sizeof g_text_in) return -1;
     g_text_in[text_len] = 0;
-    int n = esp_g2p_text_to_ids((const char *)g_text_in, S.ids, (int)sizeof S.ids, NULL);
-    if (n < 3) { S.active = 0; return -1; }
+    int n = esp_g2p_text_to_ids_with_spans((const char *)g_text_in, S.ids, (int)sizeof S.ids, NULL,
+                                           S.id_byte_start, S.id_byte_end);
+    if (n < 3) { S.active = 0; S.word_count = 0; S.piece_total_samples = 0; return -1; }
     n--;
     questions(S.ids, n);
     S.total_ids = n;
     S.piece_a = 1;
     S.piece_active = 0;
+    S.word_count = 0;
+    S.piece_sample_offset = 0;
+    S.piece_total_samples = 0;
+    S.piece_index = 0;
     S.seed = seed;
     S.active = 1;
     return 0;

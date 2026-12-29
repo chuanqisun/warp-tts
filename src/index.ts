@@ -10,21 +10,43 @@ export {
   type DuplexOptions,
   type ResolvedBackend,
   type RuntimeCapabilities,
+  type SentenceSegment,
   type StreamingSynthesizer,
   type SynthesizeOptions,
   type SynthesizeResult,
   type VeloxEngineOptions,
   type WasmBinaryLoader,
   type WordSegment,
+  type WordTiming,
 } from './types.js';
 
 export { detectCapabilities, resolveBackend } from './capabilities.js';
 export { VeloxEngine } from './engine.js';
 export { VeloxDuplexSession } from './duplex.js';
-export { VeloxAudioPlayer, type VeloxAudioPlayerOptions } from './audio-player.js';
+export {
+  VeloxAudioPlayer,
+  type ClipPosition,
+  type LoadClipOptions,
+  type VeloxAudioPlayerOptions,
+} from './audio-player.js';
 export { VeloxWorkerClient, type VeloxWorkerClientOptions } from './worker-client.js';
 export {
   extractPhraseWindow,
   extractSingleWord,
+  segmentDocument,
+  segmentSentences,
   segmentWords,
+  type SegmentedDocument,
 } from './segmenter.js';
+export {
+  VeloxScrubber,
+  computeElasticRate,
+  mapTimingsToWords,
+  refineSeekOnsets,
+  type MappedWordTiming,
+  type ScrubPlayerTarget,
+  type ScrubberMetrics,
+  type ScrubberMode,
+  type ScrubberVisualState,
+  type VeloxScrubberOptions,
+} from './scrubber.js';

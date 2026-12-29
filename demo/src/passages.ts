@@ -12,12 +12,12 @@ export const PASSAGES: readonly DemoPassage[] = [
   {
     id: 'velox',
     label: 'WebAssembly SIMD',
-    title: 'Scrubbing Speech at Three Hundred Times Real Time',
-    body: `Move your cursor across any word in this passage to hear neural speech synthesized directly inside your browser. Every single word boundary you touch is segmented with the native Intl.Segmenter API, streamed into a hand-written WebAssembly Relaxed SIMD engine, and piped out as twenty-four kilohertz audio through a lock-free AudioWorklet ring buffer.
+    title: 'Lossless Real-Time Speech Scrubbing at 300× Real Time',
+    body: `Hover over any word in this passage to start reading smoothly with full sentence prosody, then glide your cursor ahead to feel elastic scrubbing in action. Every sentence and word boundary is parsed with the native Intl.Segmenter API and synthesized by a hand-written WebAssembly Relaxed SIMD engine running completely inside your browser.
 
-Because synthesis runs over three hundred times faster than real time on modern hardware, the first audio tile arrives in roughly one millisecond. Glide smoothly across a sentence to read aloud in sequence, or dart back and forth between distant paragraphs to scrub speech like tape on a mixing console. When you jump to a new word, the previous utterance cancels between sixty-four millisecond tiles with a four millisecond click-free fade, so nothing ever queues up behind your cursor.
+When your cursor glides one to four words ahead of the live voice, nothing gets chopped off. Instead, a pitch-preserving WSOLA time-scaler inside the AudioWorklet smoothly accelerates speech to catch up to your cursor while keeping vocal timbre completely natural, then eases right back to normal speed as soon as it meets you.
 
-There is no cloud server, no network round-trip, and no heavyweight runtime. The entire neural acoustic model, grapheme-to-phoneme lexicon, and hand-tuned WebAssembly kernels fit in roughly two hundred sixty-seven kilobytes compressed over the wire.`,
+Sweep backward, leap across paragraphs, or click any word to jump instantaneously. Exact encoder word timestamps snap every jump to the quietest phonetic valley between words and blend over an eighteen millisecond equal-power crossfade, while the next sentence pre-warms silently in the background cache for zero millisecond handoffs.`,
   },
   {
     id: 'voyager',

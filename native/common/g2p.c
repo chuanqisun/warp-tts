@@ -543,12 +543,14 @@ static void fill_prosody_flags(const uint8_t *ids, int n_ids, uint8_t *flags) {
 }
 
 /* -------------------------------------------------------------------------
- * 7. Main Entrypoint: esp_g2p_text_to_ids
+ * 7. Main Entrypoint: esp_g2p_text_to_ids / esp_g2p_text_to_ids_with_spans
  * ------------------------------------------------------------------------- */
-int esp_g2p_text_to_ids(const char *text,
-                        uint8_t *out_ids,
-                        int max_ids,
-                        uint8_t *out_prosody_flags) {
+int esp_g2p_text_to_ids_with_spans(const char *text,
+                                   uint8_t *out_ids,
+                                   int max_ids,
+                                   uint8_t *out_prosody_flags,
+                                   uint16_t *out_byte_start,
+                                   uint16_t *out_byte_end) {
     if (!text || !out_ids || max_ids < 2) return -1;
 
     g2p_out_t out;
@@ -559,6 +561,10 @@ int esp_g2p_text_to_ids(const char *text,
 
     /* Leading BOS = 0 */
     out_push(&out, ESP_PH_PAD);
+    if (out_byte_start && out_byte_end) {
+        out_byte_start[0] = 0xFFFFu;
+        out_byte_end[0] = 0xFFFFu;
+    }
 
     const char *p = text;
     while (*p != '\0' && out.len < out.cap) {
@@ -568,221 +574,246 @@ int esp_g2p_text_to_ids(const char *text,
             continue;
         }
 
-        if (cx_norm(&out, text, &p)) continue;
+        const char *const seg_start = p;
+        const int prev_len = out.len;
 
-        /* UTF-8 degree sign U+00B0 (0xC2 0xB0) followed by C or F */
-        if ((unsigned char)p[0] == 0xC2u && (unsigned char)p[1] == 0xB0u) {
-            p += 2;
-            emit_word(&out, "degrees");
-            if (*p == 'C' || *p == 'c') { emit_word(&out, "celsius"); p++; }
-            else if (*p == 'F' || *p == 'f') { emit_word(&out, "fahrenheit"); p++; }
-            continue;
-        }
+        do {
+            if (cx_norm(&out, text, &p)) break;
 
-        /* Currency: $5, $12.50, $100 */
-        if (*p == '$' && is_digit(p[1])) {
-            p++;
-            const char *dstart = p;
-            while (is_digit(*p)) p++;
-            int dlen = (int)(p - dstart);
-            int dollars = (dlen <= 4) ? parse_uint(dstart, dlen) : -1;
-            if (dollars >= 0) emit_number_0_9999(&out, dollars, 0);
-            else emit_digits_individually(&out, dstart, dlen);
-            emit_word(&out, (dollars == 1) ? "dollar" : "dollars");
-            if (*p == '.' && is_digit(p[1])) {
+            /* UTF-8 degree sign U+00B0 (0xC2 0xB0) followed by C or F */
+            if ((unsigned char)p[0] == 0xC2u && (unsigned char)p[1] == 0xB0u) {
+                p += 2;
+                emit_word(&out, "degrees");
+                if (*p == 'C' || *p == 'c') { emit_word(&out, "celsius"); p++; }
+                else if (*p == 'F' || *p == 'f') { emit_word(&out, "fahrenheit"); p++; }
+                break;
+            }
+
+            /* Currency: $5, $12.50, $100 */
+            if (*p == '$' && is_digit(p[1])) {
                 p++;
-                const char *cstart = p;
+                const char *dstart = p;
                 while (is_digit(*p)) p++;
-                int clen = (int)(p - cstart);
-                if (clen == 2) {
-                    int cents = parse_uint(cstart, 2);
-                    if (cents > 0) {
-                        emit_word(&out, "and");
-                        emit_number_0_99(&out, cents, 0);
-                        emit_word(&out, (cents == 1) ? "cent" : "cents");
-                    }
-                } else {
-                    emit_word(&out, "point");
-                    emit_digits_individually(&out, cstart, clen);
-                }
-            }
-            continue;
-        }
-
-        /* Symbols with spoken words */
-        if (*p == '&') { emit_word(&out, "and"); p++; continue; }
-        if (*p == '+') { emit_word(&out, "plus"); p++; continue; }
-        if (*p == '@') { emit_word(&out, "at"); p++; continue; }
-        if (*p == '%') { emit_word(&out, "percent"); p++; continue; }
-
-        /* Clause punctuation */
-        if (*p == ',') { out_punct(&out, ESP_PH_COMMA); p++; continue; }
-        if (*p == '.') { out_punct(&out, ESP_PH_DOT);   p++; continue; }
-        if (*p == '!') { out_punct(&out, ESP_PH_EXCL);  p++; continue; }
-        if (*p == '?') { out_punct(&out, ESP_PH_QUEST); p++; continue; }
-        if (*p == ':') { out_punct(&out, ESP_PH_COLON); p++; continue; }
-        if (*p == ';') { out_punct(&out, ESP_PH_SEMI);  p++; continue; }
-
-        /* Negative sign directly before a digit (e.g. "-5", "-12.5") */
-        if (*p == '-' && is_digit(p[1]) && (p == text || is_space_ch(p[-1]))) {
-            emit_word(&out, "minus");
-            p++;
-            continue;
-        }
-
-        /* Numbers, Times (7:30), Decimals (3.14), Percentages (85%), Ordinals (1st..), Years */
-        if (is_digit(*p)) {
-            const char *start = p;
-            while (is_digit(*p)) p++;
-            int dlen = (int)(p - start);
-
-            /* Time: H:MM or HH:MM (e.g. 7:30, 12:05, 3:00, 7:30am) */
-            if (*p == ':' && is_digit(p[1]) && is_digit(p[2]) && !is_digit(p[3]) && dlen <= 2) {
-                int hour = parse_uint(start, dlen);
-                int mins = parse_uint(p + 1, 2);
-                p += 3;
-                emit_number_0_99(&out, hour, 0);
-                if (mins == 0) {
-                    /* Check for trailing am/pm before saying o'clock */
-                    if (!((to_lower(p[0]) == 'a' || to_lower(p[0]) == 'p') && to_lower(p[1]) == 'm')) {
-                        emit_word(&out, "o'clock");
-                    }
-                } else if (mins < 10) {
-                    emit_word(&out, "oh");
-                    emit_number_0_99(&out, mins, 0);
-                } else {
-                    emit_number_0_99(&out, mins, 0);
-                }
-                if ((to_lower(p[0]) == 'a' || to_lower(p[0]) == 'p') && to_lower(p[1]) == 'm' && !is_alpha(p[2])) {
-                    emit_acronym(&out, (to_lower(p[0]) == 'a') ? "AM" : "PM", 2);
-                    p += 2;
-                }
-                continue;
-            }
-
-            /* Decimal: 3.14, 12.5% */
-            if (*p == '.' && is_digit(p[1])) {
-                int val = (dlen <= 4) ? parse_uint(start, dlen) : -1;
-                if (val >= 0) emit_number_0_9999(&out, val, 0);
-                else emit_digits_individually(&out, start, dlen);
-                p++;
-                emit_word(&out, "point");
-                const char *fstart = p;
-                while (is_digit(*p)) p++;
-                emit_digits_individually(&out, fstart, (int)(p - fstart));
-                if (*p == '%') { emit_word(&out, "percent"); p++; }
-                continue;
-            }
-
-            /* Ordinal suffix: 1st, 2nd, 3rd, 4th, 21st, etc. */
-            int ordinal = 0;
-            if (is_alpha(p[0]) && is_alpha(p[1]) && !is_alpha(p[2])) {
-                char a = to_lower(p[0]), b = to_lower(p[1]);
-                if ((a == 's' && b == 't') || (a == 'n' && b == 'd') ||
-                    (a == 'r' && b == 'd') || (a == 't' && b == 'h')) {
-                    ordinal = 1;
-                    p += 2;
-                }
-            }
-
-            /* 4-digit year heuristic (1900..2099 when not ordinal and not followed by %) */
-            if (!ordinal && dlen == 4 && *p != '%') {
-                int val = parse_uint(start, 4);
-                if (val >= 1900 && val <= 2099) {
-                    emit_year(&out, val);
-                    continue;
-                }
-            }
-
-            if (dlen <= 4) {
-                emit_number_0_9999(&out, parse_uint(start, dlen), ordinal);
-            } else {
-                emit_digits_individually(&out, start, dlen);
-            }
-            if (*p == '%') { emit_word(&out, "percent"); p++; }
-            continue;
-        }
-
-        /* Special hyphenated compound: Wi-Fi / wi-fi */
-        if ((p[0] == 'W' || p[0] == 'w') && (p[1] == 'i' || p[1] == 'I') &&
-            p[2] == '-' && (p[3] == 'F' || p[3] == 'f') && (p[4] == 'i' || p[4] == 'I') &&
-            !is_alpha(p[5])) {
-            handle_abbreviation(&out, "wifi", 4, 0, p + 5);
-            p += 5;
-            continue;
-        }
-
-        /* Alphabetic word (allowing internal apostrophe like don't, I'm, o'clock) */
-        if (is_alpha(*p)) {
-            char raw[32];
-            char low[32];
-            int wlen = 0;
-            const char *word_at = p;
-            while (*p && wlen < 30) {
-                if (is_alpha(*p)) {
-                    raw[wlen] = *p;
-                    low[wlen] = to_lower(*p);
-                    wlen++;
+                int dlen = (int)(p - dstart);
+                int dollars = (dlen <= 4) ? parse_uint(dstart, dlen) : -1;
+                if (dollars >= 0) emit_number_0_9999(&out, dollars, 0);
+                else emit_digits_individually(&out, dstart, dlen);
+                emit_word(&out, (dollars == 1) ? "dollar" : "dollars");
+                if (*p == '.' && is_digit(p[1])) {
                     p++;
-                } else if ((*p == '\'' || ((unsigned char)p[0] == 0xE2u &&
-                                           (unsigned char)p[1] == 0x80u &&
-                                           (unsigned char)p[2] == 0x99u)) &&
-                           wlen > 0) {
-                    /* ASCII apostrophe ' or UTF-8 right single quote ’ followed by letter */
-                    const char *next = (*p == '\'') ? (p + 1) : (p + 3);
-                    if (is_alpha(*next)) {
-                        raw[wlen] = '\'';
-                        low[wlen] = '\'';
+                    const char *cstart = p;
+                    while (is_digit(*p)) p++;
+                    int clen = (int)(p - cstart);
+                    if (clen == 2) {
+                        int cents = parse_uint(cstart, 2);
+                        if (cents > 0) {
+                            emit_word(&out, "and");
+                            emit_number_0_99(&out, cents, 0);
+                            emit_word(&out, (cents == 1) ? "cent" : "cents");
+                        }
+                    } else {
+                        emit_word(&out, "point");
+                        emit_digits_individually(&out, cstart, clen);
+                    }
+                }
+                break;
+            }
+
+            /* Symbols with spoken words */
+            if (*p == '&') { emit_word(&out, "and"); p++; break; }
+            if (*p == '+') { emit_word(&out, "plus"); p++; break; }
+            if (*p == '@') { emit_word(&out, "at"); p++; break; }
+            if (*p == '%') { emit_word(&out, "percent"); p++; break; }
+
+            /* Clause punctuation */
+            if (*p == ',') { out_punct(&out, ESP_PH_COMMA); p++; break; }
+            if (*p == '.') { out_punct(&out, ESP_PH_DOT);   p++; break; }
+            if (*p == '!') { out_punct(&out, ESP_PH_EXCL);  p++; break; }
+            if (*p == '?') { out_punct(&out, ESP_PH_QUEST); p++; break; }
+            if (*p == ':') { out_punct(&out, ESP_PH_COLON); p++; break; }
+            if (*p == ';') { out_punct(&out, ESP_PH_SEMI);  p++; break; }
+
+            /* Negative sign directly before a digit (e.g. "-5", "-12.5") */
+            if (*p == '-' && is_digit(p[1]) && (p == text || is_space_ch(p[-1]))) {
+                emit_word(&out, "minus");
+                p++;
+                break;
+            }
+
+            /* Numbers, Times (7:30), Decimals (3.14), Percentages (85%), Ordinals (1st..), Years */
+            if (is_digit(*p)) {
+                const char *start = p;
+                while (is_digit(*p)) p++;
+                int dlen = (int)(p - start);
+
+                /* Time: H:MM or HH:MM (e.g. 7:30, 12:05, 3:00, 7:30am) */
+                if (*p == ':' && is_digit(p[1]) && is_digit(p[2]) && !is_digit(p[3]) && dlen <= 2) {
+                    int hour = parse_uint(start, dlen);
+                    int mins = parse_uint(p + 1, 2);
+                    p += 3;
+                    emit_number_0_99(&out, hour, 0);
+                    if (mins == 0) {
+                        /* Check for trailing am/pm before saying o'clock */
+                        if (!((to_lower(p[0]) == 'a' || to_lower(p[0]) == 'p') && to_lower(p[1]) == 'm')) {
+                            emit_word(&out, "o'clock");
+                        }
+                    } else if (mins < 10) {
+                        emit_word(&out, "oh");
+                        emit_number_0_99(&out, mins, 0);
+                    } else {
+                        emit_number_0_99(&out, mins, 0);
+                    }
+                    if ((to_lower(p[0]) == 'a' || to_lower(p[0]) == 'p') && to_lower(p[1]) == 'm' && !is_alpha(p[2])) {
+                        emit_acronym(&out, (to_lower(p[0]) == 'a') ? "AM" : "PM", 2);
+                        p += 2;
+                    }
+                    break;
+                }
+
+                /* Decimal: 3.14, 12.5% */
+                if (*p == '.' && is_digit(p[1])) {
+                    int val = (dlen <= 4) ? parse_uint(start, dlen) : -1;
+                    if (val >= 0) emit_number_0_9999(&out, val, 0);
+                    else emit_digits_individually(&out, start, dlen);
+                    p++;
+                    emit_word(&out, "point");
+                    const char *fstart = p;
+                    while (is_digit(*p)) p++;
+                    emit_digits_individually(&out, fstart, (int)(p - fstart));
+                    if (*p == '%') { emit_word(&out, "percent"); p++; }
+                    break;
+                }
+
+                /* Ordinal suffix: 1st, 2nd, 3rd, 4th, 21st, etc. */
+                int ordinal = 0;
+                if (is_alpha(p[0]) && is_alpha(p[1]) && !is_alpha(p[2])) {
+                    char a = to_lower(p[0]), b = to_lower(p[1]);
+                    if ((a == 's' && b == 't') || (a == 'n' && b == 'd') ||
+                        (a == 'r' && b == 'd') || (a == 't' && b == 'h')) {
+                        ordinal = 1;
+                        p += 2;
+                    }
+                }
+
+                /* 4-digit year heuristic (1900..2099 when not ordinal and not followed by %) */
+                if (!ordinal && dlen == 4 && *p != '%') {
+                    int val = parse_uint(start, 4);
+                    if (val >= 1900 && val <= 2099) {
+                        emit_year(&out, val);
+                        break;
+                    }
+                }
+
+                if (dlen <= 4) {
+                    emit_number_0_9999(&out, parse_uint(start, dlen), ordinal);
+                } else {
+                    emit_digits_individually(&out, start, dlen);
+                }
+                if (*p == '%') { emit_word(&out, "percent"); p++; }
+                break;
+            }
+
+            /* Special hyphenated compound: Wi-Fi / wi-fi */
+            if ((p[0] == 'W' || p[0] == 'w') && (p[1] == 'i' || p[1] == 'I') &&
+                p[2] == '-' && (p[3] == 'F' || p[3] == 'f') && (p[4] == 'i' || p[4] == 'I') &&
+                !is_alpha(p[5])) {
+                handle_abbreviation(&out, "wifi", 4, 0, p + 5);
+                p += 5;
+                break;
+            }
+
+            /* Alphabetic word (allowing internal apostrophe like don't, I'm, o'clock) */
+            if (is_alpha(*p)) {
+                char raw[32];
+                char low[32];
+                int wlen = 0;
+                const char *word_at = p;
+                while (*p && wlen < 30) {
+                    if (is_alpha(*p)) {
+                        raw[wlen] = *p;
+                        low[wlen] = to_lower(*p);
                         wlen++;
-                        p = next;
+                        p++;
+                    } else if ((*p == '\'' || ((unsigned char)p[0] == 0xE2u &&
+                                               (unsigned char)p[1] == 0x80u &&
+                                               (unsigned char)p[2] == 0x99u)) &&
+                               wlen > 0) {
+                        /* ASCII apostrophe ' or UTF-8 right single quote ’ followed by letter */
+                        const char *next = (*p == '\'') ? (p + 1) : (p + 3);
+                        if (is_alpha(*next)) {
+                            raw[wlen] = '\'';
+                            low[wlen] = '\'';
+                            wlen++;
+                            p = next;
+                        } else {
+                            break;
+                        }
                     } else {
                         break;
                     }
-                } else {
+                }
+                raw[wlen] = '\0';
+                low[wlen] = '\0';
+
+                /* Check for alphanumeric maker part like ESP8266, I2C, I2S */
+                if (is_digit(*p) && wlen == 1 && (raw[0] == 'I' || raw[0] == 'i') &&
+                    p[0] == '2' && (p[1] == 'C' || p[1] == 'c' || p[1] == 'S' || p[1] == 's') && !is_alpha(p[2])) {
+                    emit_acronym(&out, "I", 1);
+                    emit_word(&out, "squared");
+                    emit_acronym(&out, p + 1, 1);
+                    p += 2;
                     break;
                 }
-            }
-            raw[wlen] = '\0';
-            low[wlen] = '\0';
 
-            /* Check for alphanumeric maker part like ESP8266, I2C, I2S */
-            if (is_digit(*p) && wlen == 1 && (raw[0] == 'I' || raw[0] == 'i') &&
-                p[0] == '2' && (p[1] == 'C' || p[1] == 'c' || p[1] == 'S' || p[1] == 's') && !is_alpha(p[2])) {
-                emit_acronym(&out, "I", 1);
-                emit_word(&out, "squared");
-                emit_acronym(&out, p + 1, 1);
-                p += 2;
-                continue;
+                /* Check trailing dot for abbreviations (Dr., Mr., Mrs., Ms., St., Prof., etc.) */
+                int had_dot = 0;
+                if (*p == '.' && wlen <= 4) {
+                    int k = cx_find("Adr mr mrs ms prof vs sgt Bjr sr blvd Cetc hrs lb lbs ltd.", low, 0);
+                    if (k && (k == 'A' || cx_next(p) < (k == 'B' ? 2 : 1))) {      /* "etc. We": the full stop stays */
+                        had_dot = 1;
+                        p++;
+                    }
+                }
+
+                if (handle_abbreviation(&out, raw, wlen, had_dot, p)) {
+                    break;
+                }
+
+                /* Context-aware "the" -> ðɪ before vowel, ðə before consonant */
+                if (strcmp(low, "the") == 0) {
+                    out_begin_word(&out);
+                    out_push(&out, ESP_PH_DH);
+                    out_push(&out, next_word_starts_vowel(p) ? ESP_PH_IH : ESP_PH_SCHWA);
+                    break;
+                }
+
+                cx_emit_word(&out, low, text, word_at);
+                break;
             }
 
-            /* Check trailing dot for abbreviations (Dr., Mr., Mrs., Ms., St., Prof., etc.) */
-            int had_dot = 0;
-            if (*p == '.' && wlen <= 4) {
-                int k = cx_find("Adr mr mrs ms prof vs sgt Bjr sr blvd Cetc hrs lb lbs ltd.", low, 0);
-                if (k && (k == 'A' || cx_next(p) < (k == 'B' ? 2 : 1))) {      /* "etc. We": the full stop stays */
-                    had_dot = 1;
-                    p++;
+            /* Skip unhandled punctuation/quotes/hyphens (word separators) */
+            p++;
+        } while (0);
+
+        if (out_byte_start && out_byte_end) {
+            ptrdiff_t bs_off = seg_start - text;
+            ptrdiff_t be_off = p - text;
+            uint16_t bs = (bs_off >= 0 && bs_off < 0xFFFE) ? (uint16_t)bs_off : 0xFFFEu;
+            uint16_t be = (be_off >= 0 && be_off < 0xFFFE) ? (uint16_t)be_off : 0xFFFEu;
+            int k = prev_len;
+            if (out.len == prev_len && prev_len > 1 && is_punct_id(out.buf[prev_len - 1])) {
+                k = prev_len - 1;
+            }
+            for (; k < out.len; k++) {
+                if (out.buf[k] == ESP_PH_SPACE) {
+                    out_byte_start[k] = 0xFFFFu;
+                    out_byte_end[k] = 0xFFFFu;
+                } else {
+                    out_byte_start[k] = bs;
+                    out_byte_end[k] = be;
                 }
             }
-
-            if (handle_abbreviation(&out, raw, wlen, had_dot, p)) {
-                continue;
-            }
-
-            /* Context-aware "the" -> ðɪ before vowel, ðə before consonant */
-            if (strcmp(low, "the") == 0) {
-                out_begin_word(&out);
-                out_push(&out, ESP_PH_DH);
-                out_push(&out, next_word_starts_vowel(p) ? ESP_PH_IH : ESP_PH_SCHWA);
-                continue;
-            }
-
-            cx_emit_word(&out, low, text, word_at);
-            continue;
         }
-
-        /* Skip unhandled punctuation/quotes/hyphens (word separators) */
-        p++;
     }
 
     /* Strip trailing space before EOS */
@@ -791,12 +822,23 @@ int esp_g2p_text_to_ids(const char *text,
     }
 
     /* Trailing EOS = 0 */
+    if (out_byte_start && out_byte_end) {
+        out_byte_start[out.len] = 0xFFFFu;
+        out_byte_end[out.len] = 0xFFFFu;
+    }
     out.buf[out.len++] = ESP_PH_PAD;
 
     /* Fill optional prosody flags */
     fill_prosody_flags(out.buf, out.len, out_prosody_flags);
 
     return out.len;
+}
+
+int esp_g2p_text_to_ids(const char *text,
+                        uint8_t *out_ids,
+                        int max_ids,
+                        uint8_t *out_prosody_flags) {
+    return esp_g2p_text_to_ids_with_spans(text, out_ids, max_ids, out_prosody_flags, NULL, NULL);
 }
 
 /* -------------------------------------------------------------------------

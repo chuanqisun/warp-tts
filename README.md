@@ -95,15 +95,32 @@ duplex.replace('Instant cancellation works cleanly!');
 duplex.end();
 ```
 
-### Real-Time `Intl.Segmenter` Word Scrubbing
+### Lossless Real-Time `Intl.Segmenter` Speech Scrubbing & Host Word Timings
+
+Velox exports exact per-word 24 kHz sample timestamps (`WordTiming[]`) from the encoder's own duration vector with zero SIMD kernel overhead, paired with an addressable `AudioWorklet` timeline supporting **pitch-preserving WSOLA time-scaling** (`0.55×..2.15×`, bit-exact `1.0×` COLA passthrough) and **18 ms equal-power crossfade seeks**:
 
 ```ts
-import { segmentWords, extractSingleWord, extractPhraseWindow } from 'velox-tts';
+import { VeloxWorkerClient, VeloxAudioPlayer, VeloxScrubber } from 'velox-tts';
 
-const segments = segmentWords('Hover over any word to scrub speech in real time.', 'en');
-const single = extractSingleWord(segments, 3);      // "word"
-const clause = extractPhraseWindow(segments, 3, 8); // { text: "word to scrub speech in real time.", wordIndices: [...] }
+const synth = await VeloxWorkerClient.create({ backend: 'auto' });
+const player = new VeloxAudioPlayer();
+await player.unlock();
+
+const scrubber = new VeloxScrubber(synth, player, {
+  baseRate: 1.0,
+  elasticCatchUp: true, // smoothly speeds up 1..4 words ahead without chopping syllables
+  onState: ({ playheadWordIndex, targetWordIndex, rate, mode }) => {
+    // Sync 30 Hz spoken playhead highlight + elastic catch-up halo
+  },
+});
+
+const doc = scrubber.setDocument('Hover any word to start speaking, then glide forward to scrub.');
+scrubber.scrubToWord(0);                      // Streams full sentence + prefetches next sentence
+scrubber.scrubToWord(3);                      // Elastic WSOLA catch-up (natural pitch, zero cuts)
+scrubber.scrubToWord(1, { immediate: true }); // Instant 18 ms equal-power acoustic-valley crossfade
 ```
+
+Low-level `synthesize()` / `synthesizeStream()` also expose exact `timings: WordTiming[]` (available on `chunkIndex === 0` alongside `expectedTotalSamples`).
 
 ---
 
@@ -113,7 +130,7 @@ const clause = extractPhraseWindow(segments, 3, 8); // { text: "word to scrub sp
 # Install dependencies
 npm install
 
-# Run all 20 Vitest tests (4-backend 50/50 parity, duplex streaming, cancel, Intl.Segmenter, WAT assembler)
+# Run all 27 Vitest tests (4-backend 50/50 parity, host word timings, WSOLA/crossfade DSP, scrubber, duplex streaming, Intl.Segmenter, WAT assembler)
 npm test
 
 # Run full benchmark suite against original kanti-tts and sam-js

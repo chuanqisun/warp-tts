@@ -2,7 +2,7 @@
 // Velox TTS - Dedicated Web Worker for Off-Main-Thread WASM Synthesis with Instant Cancellation
 
 import { VeloxEngine } from './engine.js';
-import type { BackendKind, ResolvedBackend } from './types.js';
+import type { BackendKind, ResolvedBackend, WordTiming } from './types.js';
 
 export type WorkerRequest =
   | { type: 'init'; id: number; backend?: BackendKind; wasmBaseUrl?: string }
@@ -23,6 +23,8 @@ export type WorkerResponse =
       isFinal: boolean;
       computeMs: number;
       ttfaMs?: number;
+      timings?: WordTiming[];
+      expectedTotalSamples?: number;
     }
   | { type: 'done'; jobId: number; cancelled: boolean }
   | { type: 'error'; id?: number; jobId?: number; message: string };
@@ -126,6 +128,10 @@ self.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
               isFinal: chunk.isFinal,
               computeMs: chunk.computeMs,
               ...(chunk.ttfaMs !== undefined ? { ttfaMs: chunk.ttfaMs } : {}),
+              ...(chunk.timings !== undefined ? { timings: chunk.timings } : {}),
+              ...(chunk.expectedTotalSamples !== undefined
+                ? { expectedTotalSamples: chunk.expectedTotalSamples }
+                : {}),
             },
             [chunk.pcm.buffer, chunk.pcm16.buffer],
           );
