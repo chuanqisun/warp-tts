@@ -158,6 +158,24 @@ npm run build:wasm
 
 ---
 
+## Citation
+
+Machine-readable citation metadata lives in [`CITATION.cff`](CITATION.cff), which powers GitHub's "Cite this repository" button. If you use Warp in academic work or software, cite it with the following BibTeX entry:
+
+```bibtex
+@software{sun2026warp,
+  author  = {Sun, Chuanqi},
+  title   = {{Warp}: Faster-than-light speech synthesis for the web},
+  year    = {2026},
+  month   = dec,
+  version = {0.1.0},
+  license = {Apache-2.0},
+  url     = {https://github.com/chuanqisun/warp}
+}
+```
+
+---
+
 ## License and Attribution
 
 Warp is licensed under the **Apache License 2.0** (see [`LICENSE`](LICENSE)).

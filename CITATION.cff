@@ -1,0 +1,40 @@
+cff-version: 1.2.0
+message: "If you use Warp in your research or software, please cite it using these metadata."
+type: software
+title: "Warp: Faster-than-light speech synthesis for the web"
+abstract: >-
+  Warp is a local WebAssembly SIMD neural text-to-speech engine built for
+  modern web browsers. It synthesizes 24 kHz English speech at over 300x real
+  time with sub-millisecond time to first audio in a 262 KB gzipped footprint,
+  supporting progressive tile streaming, exact word-level timings, and
+  AudioWorklet playback.
+authors:
+  - family-names: Sun
+    given-names: Chuanqi
+version: 0.1.0
+date-released: 2026-12-29
+license: Apache-2.0
+repository-code: "https://github.com/chuanqisun/warp"
+url: "https://github.com/chuanqisun/warp"
+keywords:
+  - text-to-speech
+  - neural-speech-synthesis
+  - speech-synthesis
+  - webassembly
+  - wasm-simd
+  - relaxed-simd
+  - audioworklet
+  - streaming-audio
+references:
+  - type: software
+    title: "Kanti Tiny (kanti-tts)"
+    authors:
+      - name: "Kanti AI"
+    year: 2026
+    license: Apache-2.0
+    url: "https://github.com/kantiai/kanti-tts"
+  - type: dataset
+    title: "The CMU Pronouncing Dictionary"
+    authors:
+      - name: "Carnegie Mellon University"
+    url: "http://www.speech.cs.cmu.edu/cgi-bin/cmudict"
