@@ -41,7 +41,8 @@ html,
 body {
   margin: 0;
   padding: 0;
-  min-height: 100%;
+  height: 100%;
+  overflow: hidden;
   background: var(--desk);
   color: var(--oled-ink);
   font-family: var(--sans);
@@ -49,24 +50,30 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-/* ---- Obsidian Studio Bench ---- */
+/* ---- Obsidian Studio Bench (Locked Viewport, Zero Outer Scroll) ---- */
 .desk {
-  min-height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: clamp(12px, 2vw, 22px) clamp(12px, 2.5vw, 24px) 18px;
+  overflow: hidden;
+  padding: clamp(12px, 1.8vh, 22px) clamp(12px, 2.5vw, 24px) clamp(10px, 1.6vh, 18px);
   background:
     radial-gradient(ellipse 75% 42% at 50% 0%, rgba(160, 175, 200, 0.06) 0%, transparent 65%),
     #000000;
 }
 
-/* ---- Heavy CNC-Machined Gunmetal Aluminum Unibody Chassis ---- */
+/* ---- Heavy CNC-Machined Gunmetal Aluminum Unibody Chassis (Zero Shell Resize) ---- */
 .chassis {
   position: relative;
+  z-index: 2;
   width: 100%;
   max-width: 960px;
+  height: min(760px, calc(100dvh - 58px));
+  min-height: 520px;
+  display: flex;
+  flex-direction: column;
   border-radius: 20px;
   color: var(--silk-hi);
   background-color: #16181c;
@@ -87,9 +94,8 @@ body {
     inset 0 -2px 4px rgba(0, 0, 0, 0.65),
     0 1px 0 #383c45,
     0 3px 0 #16181c,
-    0 7px 0 #0a0b0e,
-    0 18px 36px rgba(0, 0, 0, 0.85),
-    0 42px 96px rgba(0, 0, 0, 0.98);
+    0 6px 0 #0a0b0e,
+    0 14px 28px rgba(0, 0, 0, 0.78);
   overflow: hidden;
 }
 
@@ -134,6 +140,7 @@ body {
 .faceplate-head {
   position: relative;
   z-index: 2;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -212,10 +219,14 @@ body {
     0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
-/* ---- Flush Recessed Obsidian Sapphire OLED Display Bay ---- */
+/* ---- Flush Recessed Obsidian Sapphire OLED Display Bay (Fixed Flex Viewport) ---- */
 .display-bezel {
   position: relative;
   z-index: 2;
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   margin: 0 24px;
   padding: 3px;
   border-radius: 14px;
@@ -227,6 +238,10 @@ body {
 
 .display-screen {
   position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   border-radius: 11px;
   background:
     linear-gradient(162deg, rgba(255, 255, 255, 0.032) 0%, rgba(255, 255, 255, 0) 24%),
@@ -239,6 +254,7 @@ body {
 }
 
 .oled-bar {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -377,9 +393,35 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---- Serene Editorial Reading & Live-Typing Bay ---- */
+/* ---- Scrollable Editorial Reading & Live-Typing Bay Inside Fixed OLED ---- */
 .display-stage {
-  padding: clamp(16px, 2.2vw, 22px) clamp(20px, 3vw, 30px) clamp(18px, 2.4vw, 24px);
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+  padding: clamp(16px, 2.2vw, 22px) clamp(20px, 3vw, 30px) clamp(20px, 2.4vw, 26px);
+}
+
+.display-stage::-webkit-scrollbar {
+  width: 6px;
+}
+
+.display-stage::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.display-stage::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 3px;
+}
+
+.display-stage::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 46, 147, 0.55);
 }
 
 .title {
@@ -574,17 +616,18 @@ body {
 .deck {
   position: relative;
   z-index: 2;
+  flex-shrink: 0;
   display: grid;
-  grid-template-columns: 168px 192px 1fr 164px;
+  grid-template-columns: 154px 178px 118px 1fr 158px;
   gap: 0;
-  margin: 13px 24px 18px;
+  margin: 12px 24px 16px;
   border-top: 1px solid var(--gm-groove-dk);
   box-shadow: inset 0 1px 0 var(--gm-groove-hi);
 }
 
 .bay {
   position: relative;
-  padding: 13px 16px 4px;
+  padding: 12px 14px 4px;
   display: flex;
   flex-direction: column;
 }
@@ -909,13 +952,132 @@ body {
   pointer-events: none;
 }
 
-/* ---- BAY 03: Photorealistic Steel Toggles, Kill Switch & Core Bank ---- */
+/* ---- BAY 03: Prominent Aerospace Guarded Safety Switch (LIVE TYPE) ---- */
+.bay-type {
+  align-items: center;
+}
+
+.bay-type .bay-head {
+  width: 100%;
+  justify-content: center;
+  margin-bottom: 6px;
+}
+
+.guarded-bay {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.guarded-switch {
+  appearance: none;
+  position: relative;
+  width: 100%;
+  padding: 6px 4px 5px;
+  border: 1px solid rgba(255, 46, 147, 0.28);
+  border-radius: 10px;
+  background:
+    linear-gradient(180deg, rgba(255, 46, 147, 0.09) 0%, rgba(8, 9, 12, 0.65) 100%);
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.85),
+    0 1px 0 rgba(255, 255, 255, 0.1);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+
+.guarded-switch:hover {
+  border-color: rgba(255, 46, 147, 0.56);
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.85),
+    0 0 14px rgba(255, 46, 147, 0.22);
+}
+
+.guarded-switch.is-on {
+  border-color: rgba(255, 46, 147, 0.85);
+  background:
+    linear-gradient(180deg, rgba(255, 46, 147, 0.18) 0%, rgba(16, 8, 14, 0.8) 100%);
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.88),
+    0 0 18px rgba(255, 46, 147, 0.34);
+}
+
+.guarded-switch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.guarded-stage {
+  position: relative;
+  width: 48px;
+  height: 105px;
+  display: block;
+  filter: drop-shadow(0 5px 7px rgba(0, 0, 0, 0.82));
+  transition: transform 80ms ease, filter 110ms ease;
+}
+
+.guarded-switch:hover .guarded-stage {
+  filter: drop-shadow(0 5px 7px rgba(0, 0, 0, 0.85)) brightness(1.07);
+}
+
+.guarded-switch:active .guarded-stage {
+  transform: scale(0.97);
+}
+
+.guarded-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+}
+
+.guarded-img-closed {
+  opacity: 1;
+}
+
+.guarded-img-open {
+  opacity: 0;
+}
+
+.guarded-switch.is-on .guarded-img-closed {
+  opacity: 0;
+}
+
+.guarded-switch.is-on .guarded-img-open {
+  opacity: 1;
+}
+
+.guarded-caption {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--mono);
+  font-size: 0.52rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #e4a3c3;
+  white-space: nowrap;
+}
+
+.guarded-switch.is-on .guarded-caption {
+  color: var(--accent-hi);
+}
+
+/* ---- BAY 04: Stop Kill Switch, UI SFX & Core Bank ---- */
 .actuator-row {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 0 6px;
+  justify-content: space-around;
+  gap: 14px;
+  padding: 0 8px;
 }
 
 .actuator-unit {
@@ -1310,20 +1472,25 @@ body {
   user-select: none;
 }
 
-/* ---- Studio Desk Attribution Strip (Off-Chassis) ---- */
+/* ---- Studio Desk Attribution Strip (Clear Above Chassis Shadow, Quiet & Legible) ---- */
 .desk-foot {
+  position: relative;
+  z-index: 6;
+  flex-shrink: 0;
   margin-top: 14px;
+  padding: 2px 12px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  font-size: 0.72rem;
-  color: #787b86;
+  font-size: 0.76rem;
+  letter-spacing: 0.01em;
+  color: #9ba1b0;
 }
 
 .desk-foot a {
-  color: #a6aab8;
+  color: #d2d7e4;
   text-decoration: none;
   transition: color 100ms ease;
 }
@@ -1333,34 +1500,50 @@ body {
 }
 
 /* ---- Responsive Refinements ---- */
-@media (max-width: 820px) {
+@media (max-width: 900px) {
+  html,
+  body {
+    height: auto;
+    overflow: auto;
+  }
+
+  .desk {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+  }
+
+  .chassis {
+    height: auto;
+    min-height: 0;
+  }
+
+  .display-stage {
+    height: clamp(280px, 46dvh, 420px);
+    flex: none;
+  }
+
   .deck {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(3, 1fr);
     gap: 10px 0;
   }
 
-  .bay:nth-child(odd) {
-    padding-left: 4px;
-    padding-right: 16px;
+  .bay-controls {
+    grid-column: span 2;
   }
 
-  .bay:nth-child(even) {
-    padding-left: 16px;
-    padding-right: 4px;
-  }
-
-  .bay:nth-child(3)::before {
+  .bay:nth-child(4)::before {
     display: none;
   }
 
-  .bay:nth-child(3),
-  .bay:nth-child(4) {
+  .bay:nth-child(4),
+  .bay:nth-child(5) {
     border-top: 1px solid var(--gm-groove-dk);
     box-shadow: inset 0 1px 0 var(--gm-groove-hi);
   }
 }
 
-@media (max-width: 580px) {
+@media (max-width: 620px) {
   .desk {
     padding: 10px 8px 22px;
   }
@@ -1396,16 +1579,25 @@ body {
     display: none;
   }
 
+  .display-stage {
+    height: clamp(250px, 44dvh, 360px);
+  }
+
   .deck {
-    grid-template-columns: 1fr;
+    grid-template-columns: 1fr 1fr;
     margin: 12px 14px 16px;
   }
 
-  .bay {
-    padding: 14px 2px 4px !important;
+  .bay-passages,
+  .bay-controls {
+    grid-column: span 2;
   }
 
-  .bay + .bay::before {
+  .bay {
+    padding: 14px 6px 4px !important;
+  }
+
+  .bay::before {
     display: none;
   }
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Tactile hardware rotary dial and mechanical switch controllers.
+// Tactile hardware rotary dial controller with true circular polar-angle pointer tracking.
 
 import type { TactileAudio } from './haptics.ts';
 
@@ -14,12 +14,12 @@ export interface RotaryDialOptions {
   stepCount: number;
   /** Initial zero-based detent index. */
   initialIndex: number;
-  /** Minimum angle in degrees (default -135). */
+  /** Minimum angle in degrees (default -135, bottom-left). */
   minDeg?: number;
-  /** Maximum angle in degrees (default +135). */
+  /** Maximum angle in degrees (default +135, bottom-right). */
   maxDeg?: number;
-  /** Pixels of drag required to advance one detent (default 24). */
-  pixelsPerStep?: number;
+  /** Minimum radius in px from knob center before angular tracking engages (default 8). */
+  minDragRadiusPx?: number;
   /** Whether a single tap without dragging wraps to the next detent (default true). */
   tapStepsForward?: boolean;
   /** Tactile audio instance and sound profile. */
@@ -31,7 +31,7 @@ export interface RotaryDialOptions {
   onChange: (index: number) => void;
 }
 
-/** Map a discrete detent index linearly across the rotary sweep arc. */
+/** Map a discrete detent index linearly across the rotary sweep arc (0 deg = 12 o'clock). */
 export function detentIndexToAngle(
   index: number,
   stepCount: number,
@@ -43,7 +43,43 @@ export function detentIndexToAngle(
   return minDeg + (clamped / (stepCount - 1)) * (maxDeg - minDeg);
 }
 
-/** Clamp a raw drag delta into the next valid detent index. */
+/**
+ * Map a pointer offset `(dx, dy)` relative to the dial center directly onto the nearest detent
+ * along the circular sweep arc (`0 deg = 12 o'clock`, `-135 deg = min`, `+135 deg = max`).
+ * Clamps cleanly in the lower dead-zone (`|angle| > 135 deg`) without wrapping jumps across 6 o'clock.
+ */
+export function pointerAngleToDetentIndex(
+  dx: number,
+  dy: number,
+  stepCount: number,
+  currentIndex: number,
+  minDeg = -135,
+  maxDeg = 135,
+  minRadiusPx = 8,
+): number {
+  if (stepCount <= 1) return 0;
+  if (Math.hypot(dx, dy) < minRadiusPx) return currentIndex;
+
+  // 0 deg = straight up (12 o'clock), +90 = 3 o'clock, -90 = 9 o'clock, +/-180 = 6 o'clock
+  const rawDeg = (Math.atan2(dx, -dy) * 180) / Math.PI;
+  const midIdx = (stepCount - 1) * 0.5;
+
+  let clampedDeg: number;
+  if (rawDeg < minDeg) {
+    // Inside lower-left dead-zone: prevent sudden wrap from max stop across 6 o'clock
+    clampedDeg = currentIndex > midIdx && rawDeg < -150 ? maxDeg : minDeg;
+  } else if (rawDeg > maxDeg) {
+    // Inside lower-right dead-zone: prevent sudden wrap from min stop across 6 o'clock
+    clampedDeg = currentIndex < midIdx && rawDeg > 150 ? minDeg : maxDeg;
+  } else {
+    clampedDeg = rawDeg;
+  }
+
+  const t = (clampedDeg - minDeg) / Math.max(1e-6, maxDeg - minDeg);
+  return Math.max(0, Math.min(stepCount - 1, Math.round(t * (stepCount - 1))));
+}
+
+/** Legacy helper preserved for linear drag delta calculations. */
 export function computeDragDetentIndex(
   startIndex: number,
   dragDeltaPx: number,
@@ -61,7 +97,7 @@ export class RotaryDialController {
   private readonly stepCount: number;
   private readonly minDeg: number;
   private readonly maxDeg: number;
-  private readonly pixelsPerStep: number;
+  private readonly minDragRadiusPx: number;
   private readonly tapStepsForward: boolean;
   private readonly haptics: TactileAudio;
   private readonly soundKind: 'knob' | 'gain';
@@ -70,11 +106,12 @@ export class RotaryDialController {
 
   private index: number;
   private dragging = false;
-  private draggedSteps = false;
+  private draggedMoved = false;
   private pointerId = -1;
   private startX = 0;
   private startY = 0;
-  private startIndex = 0;
+  private centerX = 0;
+  private centerY = 0;
   private wheelAccum = 0;
 
   constructor(opts: RotaryDialOptions) {
@@ -84,7 +121,7 @@ export class RotaryDialController {
     this.stepCount = opts.stepCount;
     this.minDeg = opts.minDeg ?? -135;
     this.maxDeg = opts.maxDeg ?? 135;
-    this.pixelsPerStep = opts.pixelsPerStep ?? 24;
+    this.minDragRadiusPx = opts.minDragRadiusPx ?? 8;
     this.tapStepsForward = opts.tapStepsForward ?? true;
     this.haptics = opts.haptics;
     this.soundKind = opts.soundKind ?? 'knob';
@@ -133,12 +170,14 @@ export class RotaryDialController {
     this.el.addEventListener('pointerdown', (e: PointerEvent) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
       e.preventDefault();
+      const rect = this.el.getBoundingClientRect();
+      this.centerX = rect.left + rect.width * 0.5;
+      this.centerY = rect.top + rect.height * 0.5;
       this.dragging = true;
-      this.draggedSteps = false;
+      this.draggedMoved = false;
       this.pointerId = e.pointerId;
       this.startX = e.clientX;
       this.startY = e.clientY;
-      this.startIndex = this.index;
       this.el.classList.add('is-grabbing');
       try {
         this.el.setPointerCapture(e.pointerId);
@@ -150,16 +189,23 @@ export class RotaryDialController {
 
     this.el.addEventListener('pointermove', (e: PointerEvent) => {
       if (!this.dragging || e.pointerId !== this.pointerId) return;
-      // Moving up (-dy) or right (+dx) rotates clockwise cleanly
-      const delta = (this.startY - e.clientY) + (e.clientX - this.startX) * 0.65;
-      const next = computeDragDetentIndex(
-        this.startIndex,
-        delta,
-        this.pixelsPerStep,
+      if (!this.draggedMoved && Math.hypot(e.clientX - this.startX, e.clientY - this.startY) < 4) {
+        return;
+      }
+      this.draggedMoved = true;
+
+      const dx = e.clientX - this.centerX;
+      const dy = e.clientY - this.centerY;
+      const next = pointerAngleToDetentIndex(
+        dx,
+        dy,
         this.stepCount,
+        this.index,
+        this.minDeg,
+        this.maxDeg,
+        this.minDragRadiusPx,
       );
       if (next !== this.index) {
-        this.draggedSteps = true;
         this.setIndex(next);
       }
     });
@@ -176,9 +222,28 @@ export class RotaryDialController {
       } catch {
         // Ignore release errors
       }
-      if (allowTap && !this.draggedSteps && this.tapStepsForward) {
-        const dist = Math.hypot(e.clientX - this.startX, e.clientY - this.startY);
-        if (dist < 6) {
+      if (allowTap && !this.draggedMoved) {
+        const dx = e.clientX - this.centerX;
+        const dy = e.clientY - this.centerY;
+        const rect = this.el.getBoundingClientRect();
+        const outerTapThreshold = rect.width * 0.24;
+        if (Math.hypot(dx, dy) >= outerTapThreshold) {
+          // Clicking directly on the outer rim points the indicator toward that spot
+          const aimed = pointerAngleToDetentIndex(
+            dx,
+            dy,
+            this.stepCount,
+            this.index,
+            this.minDeg,
+            this.maxDeg,
+            this.minDragRadiusPx,
+          );
+          if (aimed !== this.index) {
+            this.setIndex(aimed);
+            return;
+          }
+        }
+        if (this.tapStepsForward) {
           this.setIndex((this.index + 1) % this.stepCount);
         }
       }

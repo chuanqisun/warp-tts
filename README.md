@@ -134,7 +134,7 @@ Every engine below was measured single-threaded in WebAssembly on **Node v26.7.0
 | `espeak-ng` WASM *(v0.3.5, non-neural)* | Formant 22 kHz | 23.7 MB | 12.0 MB | 967.6× RT | non-neural | 5.3× smaller | 0.39 ms |
 | `sam-js` v0.3.1 *(1982 retro, non-neural)* | Formant 22 kHz | 20.9 KB | 10.0 KB | 1,046.3× RT | non-neural | 6,500× smaller | 1.44 ms |
 
-All four Warp backends match upstream `kanti-tts` across **50/50** bit-exact FNV-1a sentence checksums (`422.9 ms` for `128.53 s` of audio on WAT Relaxed, **32.1× faster** than `kanti-tts`). Sizes use binary KB and MB (KiB and MiB). Piper and Kokoro totals include the `onnxruntime-web` WASM binary (`14.2 MB` raw, `3.7 MB` gzip) and `phonemizer` (`1.3 MB` raw, `0.7 MB` gzip); model weights alone are `60.3 MB` raw for Piper `en_US-lessac-medium` (Piper voices range from ~15 to 79 MB across languages), `88.6 MB` raw for Kokoro-82M `q8` (`311 MB` `fp32`), and `23.7 MB` raw for `espeak-ng` WASM (`19` to `25 MB` across Emscripten builds). Median TTFA measures time to the first emitted audio chunk across short interactive phrases.
+All four Warp backends match upstream `kanti-tts` across **50/50** bit-exact FNV-1a sentence checksums (`422.9 ms` for `128.53 s` of audio on WAT Relaxed, **32.1× faster** than `kanti-tts`). Because Warp compiles unrolled SIMD kernels alongside the same 4-bit voice weights, its gzipped binary is `23.2 KB` larger than scalar `kanti-tts` (`261.6 KB` vs. `238.4 KB`), while remaining **47× smaller** than `espeak-ng` WASM, **235× smaller** than Piper ONNX, and **248× smaller** than Kokoro-82M `q8`. Sizes use binary KB and MB (KiB and MiB). Piper and Kokoro totals include the `onnxruntime-web` WASM binary (`14.2 MB` raw, `3.7 MB` gzip) and `phonemizer` (`1.3 MB` raw, `0.7 MB` gzip); model weights alone are `60.3 MB` raw for Piper `en_US-lessac-medium` (Piper voices range from ~15 to 79 MB across languages), `88.6 MB` raw for Kokoro-82M `q8` (`311 MB` `fp32`), and `23.7 MB` raw for `espeak-ng` WASM (`19` to `25 MB` across Emscripten builds). Median TTFA measures time to the first emitted audio chunk across short interactive phrases.
 
 ---
 
@@ -142,7 +142,7 @@ All four Warp backends match upstream `kanti-tts` across **50/50** bit-exact FNV
 
 ```bash
 npm install          # Install dev dependencies
-npm test             # Run all 45 Vitest tests (4-backend parity, timings, WSOLA, duplex, live type, demo UI)
+npm test             # Run all 46 Vitest tests (4-backend parity, timings, WSOLA, duplex, live type, demo UI)
 npm run bench        # Run benchmark suite vs. kanti-tts and sam-js
 npm run build:lib    # Build ESM library and TypeScript declarations (dist/)
 npm run dev:demo     # Launch the interactive scrubbable speech demo

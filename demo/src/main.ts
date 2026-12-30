@@ -10,6 +10,8 @@ import {
   type BackendKind,
   type StreamingSynthesizer,
 } from 'warp-tts';
+import guardedClosedUrl from './assets/hw/guarded-closed.png';
+import guardedOpenUrl from './assets/hw/guarded-open.png';
 import gunmetalSurfaceUrl from './assets/hw/gunmetal-surface.jpg';
 import keycapGunmetalUrl from './assets/hw/keycap-gunmetal.png';
 import killStopUrl from './assets/hw/kill-stop.png';
@@ -213,7 +215,7 @@ app.innerHTML = `
             </div>
           </div>
 
-          <main class="display-stage">
+          <main class="display-stage" id="display-stage">
             <h1 class="title" id="passage-title"></h1>
             <div class="prose-slot" id="prose-slot">
               <div class="focus-layer" aria-hidden="true">
@@ -272,38 +274,42 @@ app.innerHTML = `
           </div>
         </div>
 
-        <!-- Bay 03: Real Macro-Photographed Steel Toggles, Kill Switch & Core Bank -->
-        <div class="bay bay-controls">
+        <!-- Bay 03: Prominent Aerospace Guarded Safety Switch (LIVE TYPE) -->
+        <div class="bay bay-type">
           <div class="bay-head">
             <span class="bay-idx">03</span>
-            <span class="bay-name">CONTROL &amp; CORE</span>
+            <span class="bay-name">LIVE TYPE</span>
+          </div>
+          <div class="guarded-bay">
+            <button
+              id="mode-toggle"
+              class="guarded-switch"
+              type="button"
+              role="switch"
+              aria-checked="false"
+              aria-label="Lift safety guard to toggle live type-to-speak mode"
+              title="Flip safety cover to arm Live Type-to-Speak mode"
+            >
+              <span class="guarded-stage">
+                <img class="guarded-img guarded-img-closed" src="${guardedClosedUrl}" alt="" draggable="false" />
+                <img class="guarded-img guarded-img-open" src="${guardedOpenUrl}" alt="" draggable="false" />
+              </span>
+              <span class="guarded-caption">
+                <span class="mini-led" id="type-led" aria-hidden="true"></span>
+                <span id="type-guard-label">LIFT TO TYPE</span>
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Bay 04: Stop Kill Switch, UI SFX & Frosted WASM Core Bank -->
+        <div class="bay bay-controls">
+          <div class="bay-head">
+            <span class="bay-idx">04</span>
+            <span class="bay-name">CORE &amp; STOP</span>
           </div>
 
           <div class="actuator-row">
-            <!-- Photorealistic Machined Steel Bat-Handle Toggle (SCRUB / TYPE) -->
-            <div class="actuator-unit">
-              <span class="unit-label">MODE</span>
-              <button
-                id="mode-toggle"
-                class="photo-toggle"
-                type="button"
-                role="switch"
-                aria-checked="false"
-                aria-label="Toggle live type-to-speak mode"
-                title="Flip between Scrub and Live Type mode"
-              >
-                <span class="toggle-side-lbl toggle-top">SCRUB</span>
-                <span class="photo-toggle-stage">
-                  <img class="toggle-img toggle-img-up" src="${toggleUpUrl}" alt="" draggable="false" />
-                  <img class="toggle-img toggle-img-dn" src="${toggleDownUrl}" alt="" draggable="false" />
-                </span>
-                <span class="toggle-side-lbl toggle-bot">
-                  <span class="mini-led" id="type-led" aria-hidden="true"></span>
-                  TYPE
-                </span>
-              </button>
-            </div>
-
             <!-- Photorealistic CNC Recessed Concave Kill Switch (STOP) -->
             <div class="actuator-unit">
               <span class="unit-label">STOP</span>
@@ -361,10 +367,10 @@ app.innerHTML = `
           </div>
         </div>
 
-        <!-- Bay 04: Gunmetal Perforated Emitter Grille & CNC Level Micro-Knob -->
+        <!-- Bay 05: Gunmetal Perforated Emitter Grille & CNC Level Micro-Knob -->
         <div class="bay bay-emitter">
           <div class="bay-head">
-            <span class="bay-idx">04</span>
+            <span class="bay-idx">05</span>
             <span class="bay-name">EMITTER</span>
           </div>
 
@@ -427,6 +433,7 @@ const rateScale = document.querySelector<HTMLDivElement>('#rate-scale')!;
 
 const modeToggle = document.querySelector<HTMLButtonElement>('#mode-toggle')!;
 const typeLed = document.querySelector<HTMLSpanElement>('#type-led')!;
+const typeGuardLabel = document.querySelector<HTMLSpanElement>('#type-guard-label')!;
 const stopBtn = document.querySelector<HTMLButtonElement>('#stop-btn')!;
 const sfxToggle = document.querySelector<HTMLButtonElement>('#sfx-toggle')!;
 const sfxLed = document.querySelector<HTMLSpanElement>('#sfx-led')!;
@@ -436,6 +443,7 @@ const gainKnobEl = document.querySelector<HTMLDivElement>('#gain-knob')!;
 const gainKnobCap = document.querySelector<HTMLDivElement>('#gain-knob-cap')!;
 const gainReadout = document.querySelector<HTMLSpanElement>('#gain-readout')!;
 
+const displayStage = document.querySelector<HTMLElement>('#display-stage')!;
 const passageTitle = document.querySelector<HTMLHeadingElement>('#passage-title')!;
 const proseSlot = document.querySelector<HTMLDivElement>('#prose-slot')!;
 const focusGhost = document.querySelector<HTMLDivElement>('#focus-ghost')!;
@@ -499,6 +507,65 @@ function applyBoxStyle(el: HTMLElement, box: WordBox, immediate: boolean, dx = 0
   }
 }
 
+let lastUserScrollTime = 0;
+
+displayStage.addEventListener(
+  'wheel',
+  () => {
+    lastUserScrollTime = performance.now();
+  },
+  { passive: true },
+);
+
+/** Keep the currently spoken word inside the scrollable OLED viewport without overriding user wheel scroll. */
+function ensureWordBoxVisible(box: WordBox, force = false): void {
+  if (!force && performance.now() - lastUserScrollTime < 900) return;
+  const stageRect = displayStage.getBoundingClientRect();
+  const slotRect = proseSlot.getBoundingClientRect();
+  const boxTopInStage = slotRect.top - stageRect.top + box.y;
+  const boxBotInStage = boxTopInStage + box.h;
+  const pad = 28;
+
+  if (boxTopInStage < pad) {
+    displayStage.scrollTo({
+      top: Math.max(0, displayStage.scrollTop + boxTopInStage - pad),
+      behavior: 'smooth',
+    });
+  } else if (boxBotInStage > stageRect.height - pad) {
+    displayStage.scrollTo({
+      top: displayStage.scrollTop + (boxBotInStage - (stageRect.height - pad)),
+      behavior: 'smooth',
+    });
+  }
+}
+
+/** Keep the live typing caret visible inside `.display-stage` as new lines grow downward. */
+function ensureTypingCaretVisible(): void {
+  if (!isTypingMode) return;
+  const val = textEditor.value;
+  const caret = textEditor.selectionStart ?? val.length;
+  const linesBefore = val.slice(0, caret).split('\n').length - 1;
+  const totalLines = Math.max(1, val.split('\n').length);
+  const style = getComputedStyle(textEditor);
+  const lineH = parseFloat(style.lineHeight) || 29;
+  const slotOffsetTop = proseSlot.offsetTop;
+
+  // Estimate caret vertical position cleanly inside `.display-stage`
+  const caretY =
+    caret >= val.length - 1
+      ? slotOffsetTop + proseSlot.offsetHeight - lineH * 0.4
+      : slotOffsetTop + Math.min(totalLines - 1, linesBefore) * lineH + lineH * 0.5;
+
+  const viewTop = displayStage.scrollTop;
+  const viewH = displayStage.clientHeight;
+  const margin = 36;
+  if (caretY < viewTop + margin) {
+    displayStage.scrollTop = Math.max(0, caretY - margin);
+  } else if (caretY > viewTop + viewH - margin) {
+    displayStage.scrollTop = caretY - (viewH - margin);
+  }
+}
+
 function moveFocusPill(wordIdx: number, rate: number, isWarp: boolean): void {
   const box = wordIdx >= 0 ? wordBoxes[wordIdx] : undefined;
   if (!box) {
@@ -526,6 +593,7 @@ function moveFocusPill(wordIdx: number, rate: number, isWarp: boolean): void {
     focusVisible = true;
     curFocusWord = wordIdx;
     curFocusBox = box;
+    ensureWordBoxVisible(box);
     return;
   }
 
@@ -569,6 +637,7 @@ function moveFocusPill(wordIdx: number, rate: number, isWarp: boolean): void {
 
   curFocusWord = wordIdx;
   curFocusBox = box;
+  ensureWordBoxVisible(box);
 }
 
 function hideFocusPill(): void {
@@ -763,6 +832,7 @@ function renderTextWall(title: string, text: string): void {
   hideFocusPill();
   hideTargetPill();
   lastScrubbedWord = -1;
+  displayStage.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
 
   const nextDoc = scrubber ? scrubber.setDocument(text) : segmentDocument(text, 'en');
   rebuildWordSpans(nextDoc, text, false);
@@ -770,25 +840,29 @@ function renderTextWall(title: string, text: string): void {
   requestAnimationFrame(measureWordBoxes);
 }
 
-const LIVE_TYPE_MIN_HEIGHT = 210;
+const LIVE_TYPE_MIN_HEIGHT = 240;
 
 function syncEditorHeight(): void {
+  const prevScroll = displayStage.scrollTop;
   textEditor.style.height = 'auto';
+  const availH = Math.max(LIVE_TYPE_MIN_HEIGHT, displayStage.clientHeight - 88);
   const wallHeight = textWall.getBoundingClientRect().height;
-  textEditor.style.height = `${Math.max(LIVE_TYPE_MIN_HEIGHT, wallHeight, textEditor.scrollHeight)}px`;
+  textEditor.style.height = `${Math.max(availH, wallHeight, textEditor.scrollHeight)}px`;
+  displayStage.scrollTop = prevScroll;
 }
 
 function syncModeSwitchUI(typing: boolean): void {
   modeToggle.classList.toggle('is-on', typing);
   modeToggle.setAttribute('aria-checked', typing ? 'true' : 'false');
   typeLed.classList.toggle('is-lit', typing);
+  typeGuardLabel.textContent = typing ? 'ARMED · LIVE' : 'LIFT TO TYPE';
   oledModeChip.textContent = typing ? 'LIVE TYPE' : 'SCRUB';
   oledModeChip.classList.toggle('is-type', typing);
 }
 
 function enterTypeMode(playSwitchSound = true): void {
   if (isTypingMode) return;
-  if (playSwitchSound) haptics.playToggle(true);
+  if (playSwitchSound) haptics.playGuardedToggle(true);
   void ensureAudioUnlocked();
   scrubber?.stop();
   scrubArmed = false;
@@ -796,6 +870,7 @@ function enterTypeMode(playSwitchSound = true): void {
   hideFocusPill();
   hideTargetPill();
   lastScrubbedWord = -1;
+  displayStage.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
 
   const startFresh = activePassageIdx >= 0;
   if (startFresh) {
@@ -821,14 +896,15 @@ function enterTypeMode(playSwitchSound = true): void {
   syncEditorHeight();
   updateStatusIdle();
 
-  textEditor.focus();
+  textEditor.focus({ preventScroll: true });
   const end = textEditor.value.length;
   textEditor.setSelectionRange(end, end);
+  ensureTypingCaretVisible();
 }
 
 function exitTypeMode(playSwitchSound = true, restorePassage = true): void {
   if (!isTypingMode) return;
-  if (playSwitchSound) haptics.playToggle(false);
+  if (playSwitchSound) haptics.playGuardedToggle(false);
   isTypingMode = false;
   syncModeSwitchUI(false);
   liveTyper?.deactivate();
@@ -1176,7 +1252,7 @@ const rateDial = new RotaryDialController({
   initialIndex: speedIdx,
   minDeg: -135,
   maxDeg: 135,
-  pixelsPerStep: 22,
+  minDragRadiusPx: 8,
   tapStepsForward: true,
   haptics,
   soundKind: 'knob',
@@ -1191,7 +1267,7 @@ rateStopEls.forEach((stopEl) => {
   });
 });
 
-// 2. Photorealistic Gunmetal Level Micro-Knob
+// 2. Photorealistic Gunmetal Level Micro-Knob (circular polar drag + scroll wheel)
 function applyGainStep(step: number): void {
   gainStep = step;
   const pct = Math.round((step / (GAIN_STEPS - 1)) * 100);
@@ -1206,7 +1282,7 @@ new RotaryDialController({
   initialIndex: gainStep,
   minDeg: -135,
   maxDeg: 135,
-  pixelsPerStep: 14,
+  minDragRadiusPx: 6,
   tapStepsForward: false,
   haptics,
   soundKind: 'gain',
@@ -1268,6 +1344,7 @@ textEditor.addEventListener('input', () => {
   rebuildWordSpans(nextDoc, val, true);
   measureWordBoxes();
   syncEditorHeight();
+  ensureTypingCaretVisible();
 });
 
 textEditor.addEventListener('pointerdown', () => {
@@ -1353,9 +1430,11 @@ PASSAGES.forEach((passage, idx) => {
 if (typeof ResizeObserver === 'function') {
   const ro = new ResizeObserver(() => {
     measureWordBoxes();
+    if (isTypingMode) syncEditorHeight();
     spectrum.resize();
   });
   ro.observe(proseSlot);
+  ro.observe(displayStage);
   ro.observe(spectrumCanvas);
 }
 if (typeof document !== 'undefined' && document.fonts?.ready) {

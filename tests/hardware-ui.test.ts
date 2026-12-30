@@ -2,7 +2,11 @@
 // Unit tests for demo tactile hardware controls and real-time PCM formant spectrum analyzer
 
 import { describe, expect, it } from 'vitest';
-import { computeDragDetentIndex, detentIndexToAngle } from '../demo/src/controls.ts';
+import {
+  computeDragDetentIndex,
+  detentIndexToAngle,
+  pointerAngleToDetentIndex,
+} from '../demo/src/controls.ts';
 import { computePeakNormGain } from '../demo/src/haptics.ts';
 import {
   SPECTRUM_BANDS,
@@ -26,6 +30,23 @@ describe('Rotary dial detent math', () => {
     expect(computeDragDetentIndex(3, 200, 22, 6)).toBe(5);
     expect(computeDragDetentIndex(3, -50, 22, 6)).toBe(1);
     expect(computeDragDetentIndex(3, -500, 22, 6)).toBe(0);
+  });
+
+  it('tracks circular pointer angles around the dial without 6-o-clock wrap jumps', () => {
+    // 12 o'clock (dx=0, dy=-40) sits directly between stop 2 (-27 deg) and stop 3 (+27 deg)
+    expect(pointerAngleToDetentIndex(-40, 40, 6, 3)).toBe(0); // -135 deg -> 0.5x
+    expect(pointerAngleToDetentIndex(-40, 0, 6, 3)).toBe(1); // -90 deg -> 0.75x
+    expect(pointerAngleToDetentIndex(-18, -36, 6, 3)).toBe(2); // ~-26.6 deg -> 1x
+    expect(pointerAngleToDetentIndex(18, -36, 6, 2)).toBe(3); // ~+26.6 deg -> 1.5x
+    expect(pointerAngleToDetentIndex(40, 0, 6, 3)).toBe(4); // +90 deg -> 2x
+    expect(pointerAngleToDetentIndex(40, 40, 6, 3)).toBe(5); // +135 deg -> 4x
+
+    // Lower dead-zone protection: dragging slightly past 6 o'clock from max stays clamped at max
+    expect(pointerAngleToDetentIndex(-4, 40, 6, 5)).toBe(5);
+    // And from min stays clamped at min
+    expect(pointerAngleToDetentIndex(4, 40, 6, 0)).toBe(0);
+    // Pointer inside dead center preserves current stop
+    expect(pointerAngleToDetentIndex(2, 2, 6, 3)).toBe(3);
   });
 });
 
