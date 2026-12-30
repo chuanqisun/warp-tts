@@ -6,9 +6,9 @@ Warp is a local WebAssembly neural speech engine built for the browser. It synth
 
 **[Live demo](https://chuanqisun.github.io/warp-tts/)**
 
----
-
 ## Getting Started
+
+See **[API Reference](docs/API.md)**
 
 ### Minimal Browser Page (`esm.sh`)
 
@@ -68,7 +68,7 @@ duplex.push("directly in the browser.");
 duplex.end();
 ```
 
-In browser apps that synthesize continuously alongside animations, swap `SpeechEngine.create()` for `WorkerClient.create()` from `warp-tts/worker` to keep WebAssembly execution off the main thread. See the complete [API Reference](docs/API.md) for every class, option, `AudioTimeline` scrubbing handle, and custom Web Audio routing recipe.
+In browser apps that synthesize continuously alongside animations, swap `SpeechEngine.create()` for `WorkerClient.create()` from `warp-tts/worker` to keep WebAssembly execution off the main thread.
 
 ---
 

@@ -344,3 +344,15 @@ async function speakTokenStream(tokens: AsyncIterable<string>) {
   await playback;
 }
 ```
+
+---
+
+## Bundler Setup and Operational Limits
+
+- **Serving `.wasm` assets in bundlers:** `SpeechEngine.create()` defaults to `new URL('../dist-wasm/<file>', import.meta.url)`. When bundlers rewrite asset paths, copy `node_modules/warp-tts/dist-wasm/*.wasm` into your static directory (served as `application/wasm`) and pass `{ wasmBaseUrl: '/wasm/' }`, or supply a custom `loadWasm` loader. Use `SpeechEngine.getBackendFiles(backend)` to inspect required filenames (`wat-relaxed` uses `tts_wat_host_relaxed.wasm` and `wat_kernels_relaxed.wasm`).
+- **Vite with `WorkerClient`:** Add `optimizeDeps: { exclude: ['warp-tts'] }` in `vite.config.ts` so Vite preserves the internal module Worker URL, or pass a custom `createWorker` factory.
+- **Browser autoplay unlock:** Invoke `player.unlock()` or `player.play()` synchronously inside a click, tap, or keydown handler before unrelated `await` calls. Synchronous `enqueue()` and `AudioTimeline` methods no-op until `unlock()` completes.
+- **Text length and concurrency:** Each `synthesize()` or `synthesizeStream()` call accepts up to `16,380` UTF-8 bytes of English text and uses a single WASM utterance state per engine instance. Split long documents into sentences (for example with `Intl.Segmenter`) and cancel an active stream before starting another, or use `DuplexSession` for automatic queueing and preemption.
+- **Ring buffer vs. `AudioTimeline`:** `AudioPlayer`'s FIFO ring buffer (`play` / `enqueue`) holds 8 seconds of 24 kHz PCM (`192,000` samples). Because Warp synthesizes at ~300× real time, feed long continuous passages via `AudioTimeline` (which grows segment buffers dynamically) or pace sentence playback.
+- **Zero-copy buffer transfer:** Passing `{ transfer: true }` to `enqueue()`, `setSegment()`, or `appendSegment()` detaches the caller's `ArrayBuffer` when `pcm` covers the entire buffer. Leave `transfer` at its default (`false`) if you need to read `pcm` afterward.
+
