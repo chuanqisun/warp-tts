@@ -202,18 +202,13 @@ export class FocusOverlay {
       this.hideTarget();
       return;
     }
-    if (!this.targetVisible) {
-      applyBoxStyle(this.el.targetPill, box, true);
-      this.el.targetPill.style.opacity = '1';
-      this.targetVisible = true;
-      this.curTargetWord = wordIdx;
-      return;
-    }
-    if (wordIdx === this.curTargetWord) return;
-    const prev = this.curTargetWord >= 0 ? this.wordBoxes[this.curTargetWord] : null;
-    const wrapJump = Boolean(prev && box.lineIdx !== prev.lineIdx && Math.abs(box.x - prev.x) > 140);
-    applyBoxStyle(this.el.targetPill, box, wrapJump);
-    this.el.targetPill.style.opacity = '1';
+    if (this.targetVisible && wordIdx === this.curTargetWord) return;
+    const el = this.el.targetPill;
+    el.style.transform = `translate3d(${box.x.toFixed(1)}px, ${box.y.toFixed(1)}px, 0)`;
+    el.style.width = `${box.w.toFixed(1)}px`;
+    el.style.height = `${box.h.toFixed(1)}px`;
+    el.style.opacity = '1';
+    this.targetVisible = true;
     this.curTargetWord = wordIdx;
   }
 

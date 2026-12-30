@@ -35,7 +35,7 @@ import { PASSAGES } from './passages.ts';
 import { segmentLiveTypeDocument } from './punctuation.ts';
 import { SpeechScrubber, type ScrubberVisualState } from './scrubber.ts';
 import { segmentDocument, type SegmentedDocument } from './segmenter.ts';
-import { VintageLcdMeter } from './spectrum.ts';
+import { VintageLcdMeter, VintageTelemetryLcd } from './spectrum.ts';
 
 type ChassisFinish = 'beige' | 'gunmetal';
 
@@ -90,18 +90,27 @@ let activePassageIdx = 0;
 let lastPresetPassageIdx = 0;
 let activeText = PASSAGES[0].body;
 let doc: SegmentedDocument = segmentDocument(activeText, 'en');
+let hoveredWord = -1;
 let lastScrubbedWord = -1;
 let lastTouchEndTime = 0;
 let lastSeenSynthSeq = 0;
 let lastLiveLatencyMs: number | null = null;
+let liveDisplayRate: number = SPEED_PRESETS[speedIdx];
+let liveSpeaking = false;
+let liveWarping = false;
+let synthPulseActive = false;
 let synthPulseTimer: ReturnType<typeof setTimeout> | null = null;
 
 const player = new AudioPlayer({
   onStateChange: ({ playing }) => {
     if (!playing) {
+      liveSpeaking = false;
+      liveWarping = false;
+      liveDisplayRate = baseRate;
       statusDot.classList.remove('speaking', 'warping');
       stopBtn.classList.remove('is-live');
       if (synth) statusDot.classList.add('ready');
+      renderTelemetryLcd();
     }
   },
 });
@@ -121,6 +130,18 @@ function buildRadialTicksHtml(): string {
       <span class="dial-pip${activeCls}" data-pip="${i}" style="left:${px.toFixed(2)}%;top:${py.toFixed(2)}%"></span>
       <button type="button" class="dial-stop${activeCls}" data-speed-idx="${i}" style="left:${tx.toFixed(2)}%;top:${ty.toFixed(2)}%" aria-label="Set speed to ${rate}x">${rate}×</button>
     `;
+  }).join('');
+}
+
+function buildGainTicksHtml(): string {
+  return Array.from({ length: GAIN_STEPS }, (_, i) => {
+    const angle = detentIndexToAngle(i, GAIN_STEPS, -135, 135);
+    const rad = ((angle - 90) * Math.PI) / 180;
+    const px = 50 + Math.cos(rad) * 42.5;
+    const py = 50 + Math.sin(rad) * 42.5;
+    const litCls = i <= gainStep ? ' is-lit' : '';
+    const endCls = i === 0 || i === GAIN_STEPS - 1 ? ' is-end' : '';
+    return `<span class="mini-pip${litCls}${endCls}" data-gain-pip="${i}" style="left:${px.toFixed(2)}%;top:${py.toFixed(2)}%"></span>`;
   }).join('');
 }
 
@@ -177,8 +198,10 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
           <div class="oled-bar">
             <div class="oled-left">
               <span class="led-jewel" id="status-dot" aria-hidden="true"></span>
-              <button id="status-btn" class="oled-status needs-start" type="button">
-                ${isCoarsePointer ? 'TAP ANY WORD' : 'CLICK ANY WORD'}
+              <button id="status-btn" class="lcd-btn" type="button" aria-label="Telemetry display and audio start">
+                <span class="lcd-bezel lcd-bezel-telemetry">
+                  <canvas id="telemetry-canvas" class="lcd-canvas"></canvas>
+                </span>
               </button>
             </div>
             <div class="oled-right">
@@ -208,7 +231,7 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
         </div>
 
         <div class="bay bay-rate">
-          <div class="bay-head"><span class="bay-name">SPEED</span><span class="bay-readout" id="rate-readout">1.5×</span></div>
+          <div class="bay-head"><span class="bay-name">SPEED</span></div>
           <div class="dial-stage">
             <div class="dial-scale" id="rate-scale">${buildRadialTicksHtml()}</div>
             <div id="rate-knob" class="rotary-knob" tabindex="0" aria-label="Reading speed dial" title="Drag in a circle, scroll, or click to adjust speed">
@@ -264,11 +287,14 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
           <div class="bay-head"><span class="bay-name">OUTPUT</span></div>
           <div class="speaker-grille" aria-hidden="true"><div class="grille-grid">${'<span class="grille-hole"></span>'.repeat(55)}</div></div>
           <div class="gain-strip">
-            <div class="gain-meta"><span class="unit-label">LEVEL</span><span class="gain-val" id="gain-readout">100%</span></div>
-            <div id="gain-knob" class="mini-knob" tabindex="0" aria-label="Speech output level" title="Drag in a circle or scroll to adjust speech volume">
-              <div class="mini-knob-shadow"></div>
-              <div class="mini-knob-rotor" id="gain-knob-cap"><img class="mini-knob-img" src="${knobGunmetalUrl}" alt="" draggable="false" /></div>
-              <div class="knob-fixed-sheen" aria-hidden="true"></div>
+            <span class="unit-label">LEVEL</span>
+            <div class="mini-dial-stage" id="gain-scale">
+              ${buildGainTicksHtml()}
+              <div id="gain-knob" class="mini-knob" tabindex="0" aria-label="Speech output level" title="Drag in a circle or scroll to adjust speech volume">
+                <div class="mini-knob-shadow"></div>
+                <div class="mini-knob-rotor" id="gain-knob-cap"><img class="mini-knob-img" src="${knobGunmetalUrl}" alt="" draggable="false" /></div>
+                <div class="knob-fixed-sheen" aria-hidden="true"></div>
+              </div>
             </div>
           </div>
         </div>
@@ -289,20 +315,20 @@ const finishBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.fin
 const githubBtn = $<HTMLAnchorElement>('#github-btn');
 const statusDot = $<HTMLSpanElement>('#status-dot');
 const statusBtn = $<HTMLButtonElement>('#status-btn');
+const telemetryCanvas = $<HTMLCanvasElement>('#telemetry-canvas');
 const spectrumCanvas = $<HTMLCanvasElement>('#spectrum-canvas');
 const passageTabs = $<HTMLDivElement>('#passage-tabs');
 const rateKnobEl = $<HTMLDivElement>('#rate-knob');
 const rateKnobCap = $<HTMLDivElement>('#rate-knob-cap');
-const rateReadout = $<HTMLSpanElement>('#rate-readout');
 const rateScale = $<HTMLDivElement>('#rate-scale');
 const modeToggle = $<HTMLButtonElement>('#mode-toggle');
 const stopBtn = $<HTMLButtonElement>('#stop-btn');
 const sfxToggle = $<HTMLButtonElement>('#sfx-toggle');
 const sfxLed = $<HTMLSpanElement>('#sfx-led');
 const backendBank = $<HTMLDivElement>('#backend-bank');
+const gainScale = $<HTMLDivElement>('#gain-scale');
 const gainKnobEl = $<HTMLDivElement>('#gain-knob');
 const gainKnobCap = $<HTMLDivElement>('#gain-knob-cap');
-const gainReadout = $<HTMLSpanElement>('#gain-readout');
 const displayStage = $<HTMLElement>('#display-stage');
 const passageTitle = $<HTMLHeadingElement>('#passage-title');
 const proseSlot = $<HTMLDivElement>('#prose-slot');
@@ -318,6 +344,7 @@ const overlay = new FocusOverlay({
   targetPill: $<HTMLDivElement>('#target-pill'),
 });
 
+const telemetryLcd = new VintageTelemetryLcd(telemetryCanvas);
 const lcdMeter = new VintageLcdMeter(spectrumCanvas);
 lcdMeter.start();
 
@@ -348,35 +375,51 @@ finishBtns.forEach((btn) => {
 });
 haptics.bindPushButton(githubBtn, 'core');
 
-// ---- OLED Status & Visual State Sync ----
+// ---- OLED Status & Monochrome Telemetry LCD Sync ----
 
-const formatLatency = (ms: number) => (ms < 10 ? `${ms.toFixed(1)} ms` : `${Math.round(ms)} ms`);
-
-function idleStatusText(): string {
-  if (!synth) return 'LOADING…';
+function currentPromptText(): string | null {
+  if (!synth) return 'LOADING...';
   if (isTypingMode) {
-    return lastLiveLatencyMs !== null
-      ? `${baseRate.toFixed(2)}× · ${formatLatency(lastLiveLatencyMs)}`
-      : 'TYPE + SPACE';
+    return lastLiveLatencyMs === null && !liveSpeaking ? 'TYPE + SPC' : null;
   }
-  if (!scrubArmed) return isCoarsePointer ? 'TAP ANY WORD' : 'CLICK ANY WORD';
-  return lastLiveLatencyMs !== null
-    ? `${baseRate.toFixed(2)}× · ${formatLatency(lastLiveLatencyMs)}`
-    : `${baseRate.toFixed(2)}×`;
+  if (!scrubArmed) return isCoarsePointer ? 'TAP WORD' : 'CLICK WORD';
+  return null;
+}
+
+function renderTelemetryLcd(): void {
+  const prompt = currentPromptText();
+  telemetryLcd.update({
+    prompt,
+    rate: liveSpeaking ? liveDisplayRate : baseRate,
+    latencyMs: lastLiveLatencyMs,
+    playing: liveSpeaking,
+    warping: liveWarping,
+    synthPulse: synthPulseActive,
+  });
+  statusBtn.setAttribute(
+    'aria-label',
+    prompt
+      ? prompt
+      : `Speed ${Math.abs(liveSpeaking ? liveDisplayRate : baseRate).toFixed(2)}x${lastLiveLatencyMs !== null ? `, latency ${Math.round(lastLiveLatencyMs)} ms` : ''}`,
+  );
 }
 
 function updateStatusIdle(): void {
+  liveSpeaking = false;
+  liveWarping = false;
+  liveDisplayRate = baseRate;
   statusDot.classList.remove('speaking', 'warping');
   stopBtn.classList.remove('is-live');
   if (synth) statusDot.classList.add('ready');
   statusBtn.classList.toggle('needs-start', !scrubArmed && !isTypingMode);
-  statusBtn.classList.remove('live-rate', 'synth-pulse');
-  statusBtn.textContent = idleStatusText();
+  renderTelemetryLcd();
 }
 
 function applyVisualState(state: ScrubberVisualState): void {
   const isWarp = state.playing && state.mode === 'warping';
-  const isElastic = state.playing && state.mode === 'catching-up';
+  liveSpeaking = state.playing;
+  liveWarping = isWarp;
+  liveDisplayRate = state.playing ? state.rate : baseRate;
 
   statusDot.classList.remove('ready', 'speaking', 'warping');
   stopBtn.classList.toggle('is-live', state.playing);
@@ -390,12 +433,15 @@ function applyVisualState(state: ScrubberVisualState): void {
     overlay.hideFocus();
   }
 
-  const nextTarget =
-    state.playing && state.targetWordIndex >= 0 && state.targetWordIndex !== state.playheadWordIndex
-      ? state.targetWordIndex
-      : -1;
-  if (nextTarget >= 0) overlay.moveTarget(nextTarget);
-  else if (scrubArmed || isTypingMode) overlay.hideTarget();
+  // Keep the hover reticle locked 1:1 to the physical pointer; only drive it from state in typing mode.
+  if (isTypingMode) {
+    const nextTarget =
+      state.playing && state.targetWordIndex >= 0 && state.targetWordIndex !== state.playheadWordIndex
+        ? state.targetWordIndex
+        : -1;
+    if (nextTarget >= 0) overlay.moveTarget(nextTarget);
+    else overlay.hideTarget();
+  }
 
   if (!scrubArmed && !isTypingMode) {
     updateStatusIdle();
@@ -406,28 +452,16 @@ function applyVisualState(state: ScrubberVisualState): void {
   if (state.latencyMs !== undefined) lastLiveLatencyMs = state.latencyMs;
   if (state.synthSeq !== undefined && state.synthSeq !== lastSeenSynthSeq) {
     lastSeenSynthSeq = state.synthSeq;
-    statusBtn.classList.add('synth-pulse');
+    synthPulseActive = true;
     if (synthPulseTimer !== null) clearTimeout(synthPulseTimer);
     synthPulseTimer = setTimeout(() => {
       synthPulseTimer = null;
-      statusBtn.classList.remove('synth-pulse');
+      synthPulseActive = false;
+      renderTelemetryLcd();
     }, 240);
   }
 
-  if (!state.playing) {
-    statusBtn.classList.remove('live-rate');
-    statusBtn.textContent = idleStatusText();
-    return;
-  }
-
-  const latSuffix = lastLiveLatencyMs !== null ? ` · ${formatLatency(lastLiveLatencyMs)}` : '';
-  if (isWarp) {
-    statusBtn.classList.add('live-rate');
-    statusBtn.textContent = `${state.rate < 0 ? '« ' : '» '}${Math.abs(state.rate).toFixed(1)}×${latSuffix}`;
-  } else {
-    statusBtn.classList.toggle('live-rate', isElastic && state.rate > baseRate + 0.05);
-    statusBtn.textContent = `${state.rate.toFixed(2)}×${latSuffix}`;
-  }
+  renderTelemetryLcd();
 }
 
 function stopAndDisarm(): void {
@@ -435,7 +469,8 @@ function stopAndDisarm(): void {
   lastLiveLatencyMs = null;
   scrubber?.stop();
   liveTyper?.stopSpeech();
-  overlay.hideAll();
+  overlay.hideFocus();
+  if (hoveredWord < 0) overlay.hideTarget();
   lastScrubbedWord = -1;
   updateStatusIdle();
 }
@@ -446,6 +481,7 @@ function renderTextWall(title: string, text: string): void {
   activeText = text;
   passageTitle.textContent = title;
   scrubArmed = false;
+  hoveredWord = -1;
   overlay.hideAll();
   lastScrubbedWord = -1;
   displayStage.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
@@ -496,6 +532,7 @@ function enterTypeMode(playSwitchSound = true): void {
   scrubber?.stop();
   scrubArmed = false;
   lastLiveLatencyMs = null;
+  hoveredWord = -1;
   overlay.hideAll();
   lastScrubbedWord = -1;
   displayStage.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
@@ -614,10 +651,10 @@ async function initEngine(backend: BackendKind): Promise<void> {
   currentBackend = backend;
   updateCoreBankUI(backend);
   scrubArmed = false;
-  statusBtn.textContent = 'LOADING…';
   scrubber?.stop();
   synth?.dispose();
   synth = null;
+  renderTelemetryLcd();
 
   try {
     synth = caps.webWorker
@@ -636,7 +673,8 @@ async function initEngine(backend: BackendKind): Promise<void> {
       attachControllers();
       updateStatusIdle();
     } catch (fatal) {
-      statusBtn.textContent = `ERR: ${fatal instanceof Error ? fatal.message : String(fatal)}`;
+      telemetryLcd.update({ prompt: 'LOAD ERR' });
+      statusBtn.setAttribute('aria-label', `Error: ${fatal instanceof Error ? fatal.message : String(fatal)}`);
     }
   }
 }
@@ -684,7 +722,26 @@ textWall.addEventListener('pointerdown', (e) => {
   mouseDragging = true;
   handledPointerDownTime = performance.now();
   const idx = wordIndexFromEvent(e);
-  if (idx >= 0) void armAndStartAt(idx, true);
+  if (idx >= 0) {
+    hoveredWord = idx;
+    overlay.moveTarget(idx);
+    void armAndStartAt(idx, true);
+  }
+});
+
+textWall.addEventListener('pointermove', (e) => {
+  if (isTypingMode || e.pointerType === 'touch') return;
+  const idx = wordIndexFromEvent(e);
+  if (idx >= 0) {
+    if (idx !== hoveredWord) {
+      hoveredWord = idx;
+      overlay.moveTarget(idx);
+    }
+    if (scrubArmed && audioUnlocked && scrubber && idx !== lastScrubbedWord) {
+      lastScrubbedWord = idx;
+      scrubber.scrubToWord(idx);
+    }
+  }
 });
 
 window.addEventListener('pointermove', (e) => {
@@ -694,12 +751,18 @@ window.addEventListener('pointermove', (e) => {
     return;
   }
   const idx = overlay.findWordAtPoint(e.clientX, e.clientY);
-  if (idx >= 0 && idx !== lastScrubbedWord) {
-    if (scrubArmed && audioUnlocked && scrubber) {
-      lastScrubbedWord = idx;
-      scrubber.scrubToWord(idx);
-    } else {
-      void armAndStartAt(idx, true);
+  if (idx >= 0) {
+    if (idx !== hoveredWord) {
+      hoveredWord = idx;
+      overlay.moveTarget(idx);
+    }
+    if (idx !== lastScrubbedWord) {
+      if (scrubArmed && audioUnlocked && scrubber) {
+        lastScrubbedWord = idx;
+        scrubber.scrubToWord(idx);
+      } else {
+        void armAndStartAt(idx, true);
+      }
     }
   }
 });
@@ -711,25 +774,11 @@ window.addEventListener('pointercancel', () => {
   mouseDragging = false;
 });
 
-textWall.addEventListener('pointerover', (e) => {
-  if (isTypingMode || e.pointerType === 'touch' || mouseDragging) return;
-  const span = (e.target as HTMLElement | null)?.closest<HTMLSpanElement>('.word');
-  if (!span?.dataset.w) return;
-  const idx = Number(span.dataset.w);
-  if (Number.isNaN(idx)) return;
-  if (scrubArmed && audioUnlocked && scrubber) {
-    if (idx === lastScrubbedWord) return;
-    lastScrubbedWord = idx;
-    scrubber.scrubToWord(idx);
-  } else {
-    overlay.moveTarget(idx);
-  }
-});
-
 textWall.addEventListener('pointerleave', () => {
   if (mouseDragging) return;
+  hoveredWord = -1;
   lastScrubbedWord = -1;
-  if (!scrubArmed) overlay.hideTarget();
+  overlay.hideTarget();
 });
 
 textWall.addEventListener('click', (e) => {
@@ -797,12 +846,15 @@ textWall.addEventListener(
     if (touchMode === 'scrub') {
       e.preventDefault();
       const idx = overlay.findWordAtPoint(t.clientX, t.clientY);
-      if (idx >= 0 && idx !== lastScrubbedWord) {
-        if (scrubArmed && audioUnlocked && scrubber) {
-          lastScrubbedWord = idx;
-          scrubber.scrubToWord(idx);
-        } else {
-          void armAndStartAt(idx, true);
+      if (idx >= 0) {
+        overlay.moveTarget(idx);
+        if (idx !== lastScrubbedWord) {
+          if (scrubArmed && audioUnlocked && scrubber) {
+            lastScrubbedWord = idx;
+            scrubber.scrubToWord(idx);
+          } else {
+            void armAndStartAt(idx, true);
+          }
         }
       }
     }
@@ -815,10 +867,14 @@ textWall.addEventListener('touchend', () => {
   const wasTap = touchMode === 'undecided';
   const tapWord = touchStartWord;
   clearTouchState();
+  overlay.hideTarget();
   lastTouchEndTime = performance.now();
   if (wasTap && tapWord >= 0) void armAndStartAt(tapWord, true);
 });
-textWall.addEventListener('touchcancel', clearTouchState);
+textWall.addEventListener('touchcancel', () => {
+  clearTouchState();
+  overlay.hideTarget();
+});
 
 // ---- Hardware Control Deck Bindings ----
 
@@ -849,14 +905,14 @@ const rateDial = new RotaryDialController({
   onChange: (idx) => {
     speedIdx = idx;
     baseRate = SPEED_PRESETS[speedIdx];
-    rateReadout.textContent = `${baseRate}×`;
     ratePipEls.forEach((pip, i) => {
       pip.classList.toggle('is-active', i === speedIdx);
       pip.classList.toggle('is-passed', i <= speedIdx);
     });
     scrubber?.setBaseRate(baseRate);
     liveTyper?.setBaseRate(baseRate);
-    updateStatusIdle();
+    if (!liveSpeaking) liveDisplayRate = baseRate;
+    renderTelemetryLcd();
   },
 });
 
@@ -866,6 +922,8 @@ rateStopEls.forEach((stopEl) => {
     if (!Number.isNaN(idx)) rateDial.setIndex(idx);
   });
 });
+
+const gainPipEls = Array.from(gainScale.querySelectorAll<HTMLSpanElement>('.mini-pip'));
 
 new RotaryDialController({
   element: gainKnobEl,
@@ -881,8 +939,7 @@ new RotaryDialController({
   formatValue: (i) => `${Math.round((i / (GAIN_STEPS - 1)) * 100)}% output level`,
   onChange: (step) => {
     gainStep = step;
-    const pct = Math.round((step / (GAIN_STEPS - 1)) * 100);
-    gainReadout.textContent = pct === 0 ? 'MUTE' : `${pct}%`;
+    gainPipEls.forEach((pip, i) => pip.classList.toggle('is-lit', i <= gainStep));
     player.setVolume(step / (GAIN_STEPS - 1));
   },
 });
@@ -1003,10 +1060,12 @@ if (typeof ResizeObserver === 'function') {
   const ro = new ResizeObserver(() => {
     overlay.measure();
     if (isTypingMode) syncEditorHeight();
+    telemetryLcd.resize();
     lcdMeter.resize();
   });
   ro.observe(proseSlot);
   ro.observe(displayStage);
+  ro.observe(telemetryCanvas);
   ro.observe(spectrumCanvas);
 }
 if (document.fonts?.ready) {

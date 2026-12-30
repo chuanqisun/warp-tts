@@ -8,7 +8,7 @@ import {
   pointerAngleToDetentIndex,
 } from '../demo/src/controls.ts';
 import { computePeakNormGain } from '../demo/src/haptics.ts';
-import { SPECTRUM_COLS, mapFftBinsToBands } from '../demo/src/spectrum.ts';
+import { SPECTRUM_COLS, formatTelemetryDigits, mapFftBinsToBands } from '../demo/src/spectrum.ts';
 
 describe('Rotary dial detent math', () => {
   it('maps discrete speed stops symmetrically from -135 deg to +135 deg', () => {
@@ -63,6 +63,27 @@ describe('AnalyserNode vocal spectrum band mapper', () => {
     expect(maxIdx).toBeGreaterThanOrEqual(4);
     expect(maxIdx).toBeLessThanOrEqual(8);
     expect(bands[SPECTRUM_COLS - 1]).toBe(0);
+  });
+
+  it('formats 7-segment rate and latency telemetry digits cleanly across ranges', () => {
+    expect(formatTelemetryDigits(1.5, null)).toEqual({
+      rateChars: ['1', '5', '0'],
+      rateDotAfter: 0,
+      latChars: [' ', '-', '-'],
+      latDotAfter: -1,
+    });
+    expect(formatTelemetryDigits(2.35, 0.64)).toEqual({
+      rateChars: ['2', '3', '5'],
+      rateDotAfter: 0,
+      latChars: [' ', '0', '6'],
+      latDotAfter: 1,
+    });
+    expect(formatTelemetryDigits(4.0, 19.4)).toEqual({
+      rateChars: ['4', '0', '0'],
+      rateDotAfter: 0,
+      latChars: [' ', '1', '9'],
+      latDotAfter: -1,
+    });
   });
 });
 
