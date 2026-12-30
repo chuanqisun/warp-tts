@@ -184,7 +184,6 @@ export class RotaryDialController {
       } catch {
         // Ignore pointer capture errors on synthetic tests
       }
-      this.el.focus({ preventScroll: true });
     });
 
     this.el.addEventListener('pointermove', (e: PointerEvent) => {

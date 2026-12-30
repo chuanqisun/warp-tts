@@ -382,10 +382,17 @@ body {
   transform: translateY(1px);
 }
 
+.github-btn:focus,
+.finish-btn:focus,
 .github-btn:focus-visible,
 .finish-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: none;
+}
+
+:root[data-input-modality='keyboard'] .github-btn:focus-visible,
+:root[data-input-modality='keyboard'] .finish-btn:focus-visible {
+  outline: 1.5px solid var(--etch-mid);
+  outline-offset: 2px;
 }
 
 /* ---- Flush Recessed Obsidian OLED Display Bay ---- */
@@ -486,8 +493,13 @@ body {
   border-radius: 5px;
 }
 
+.lcd-btn:focus,
 .lcd-btn:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: none;
+}
+
+:root[data-input-modality='keyboard'] .lcd-btn:focus-visible {
+  outline: 1.5px solid rgba(255, 255, 255, 0.35);
   outline-offset: 2px;
 }
 
@@ -871,8 +883,13 @@ body {
   filter: drop-shadow(0 0.5px 1px rgba(0, 0, 0, 0.6)) brightness(0.92);
 }
 
+.mech-key:focus,
 .mech-key:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: none;
+}
+
+:root[data-input-modality='keyboard'] .mech-key:focus-visible {
+  outline: 1.5px solid var(--etch-mid);
   outline-offset: 1px;
 }
 
@@ -920,8 +937,8 @@ body {
 
 .dial-pip {
   position: absolute;
-  width: 4.5px;
-  height: 4.5px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   transform: translate(-50%, -50%);
   background: var(--pip-off);
@@ -977,8 +994,14 @@ body {
   cursor: grabbing;
 }
 
+.rotary-knob:focus,
 .rotary-knob:focus-visible {
-  box-shadow: 0 0 0 2px var(--accent);
+  outline: none;
+  box-shadow: none;
+}
+
+:root[data-input-modality='keyboard'] .rotary-knob:focus-visible {
+  box-shadow: 0 0 0 1.5px var(--etch-mid);
 }
 
 .knob-shadow {
@@ -1066,8 +1089,13 @@ body {
   justify-content: center;
 }
 
+.rocker-switch:focus,
 .rocker-switch:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: none;
+}
+
+:root[data-input-modality='keyboard'] .rocker-switch:focus-visible {
+  outline: 1.5px solid var(--etch-mid);
   outline-offset: 3px;
 }
 
@@ -1151,8 +1179,13 @@ body {
   border-radius: 50%;
 }
 
+.kill-btn:focus,
 .kill-btn:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: none;
+}
+
+:root[data-input-modality='keyboard'] .kill-btn:focus-visible {
+  outline: 1.5px solid var(--etch-mid);
   outline-offset: 2px;
 }
 
@@ -1207,8 +1240,13 @@ body {
   border-radius: 8px;
 }
 
+.photo-toggle:focus,
 .photo-toggle:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: none;
+}
+
+:root[data-input-modality='keyboard'] .photo-toggle:focus-visible {
+  outline: 1.5px solid var(--etch-mid);
   outline-offset: 2px;
 }
 
@@ -1337,8 +1375,13 @@ body {
   filter: brightness(0.9);
 }
 
+.core-key:focus,
 .core-key:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: none;
+}
+
+:root[data-input-modality='keyboard'] .core-key:focus-visible {
+  outline: 1.5px solid var(--etch-mid);
   outline-offset: 1px;
 }
 
@@ -1402,36 +1445,50 @@ body {
 
 .mini-dial-stage {
   position: relative;
-  width: 72px;
-  height: 68px;
+  width: 76px;
+  height: 76px;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
 }
 
-.mini-pip {
+.mini-dial-svg {
   position: absolute;
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  transform: translate(-50%, -50%);
-  background: var(--pip-off);
-  box-shadow:
-    inset 0 0.8px 0.8px rgba(0, 0, 0, 0.65),
-    0 0.8px 0 var(--pip-hi);
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
   pointer-events: none;
-  transition: background-color 100ms ease, box-shadow 100ms ease;
 }
 
-.mini-pip.is-end {
-  width: 3.8px;
-  height: 3.8px;
+.mini-pip-hi {
+  fill: var(--pip-hi);
 }
 
-.mini-pip.is-lit {
-  background: var(--etch-hi);
-  box-shadow: 0 0.5px 0 var(--groove-hi);
+.mini-pip-well {
+  fill: var(--pip-off);
+}
+
+.mini-pip-glow,
+.mini-pip-led,
+.mini-pip-spec {
+  opacity: 0;
+  transition: opacity 90ms ease;
+}
+
+.mini-pip-led {
+  fill: var(--accent);
+}
+
+.mini-pip-spec {
+  fill: #ffd0e7;
+}
+
+.mini-pip-node.is-active .mini-pip-glow,
+.mini-pip-node.is-active .mini-pip-led,
+.mini-pip-node.is-active .mini-pip-spec {
+  opacity: 1;
 }
 
 .mini-knob {
@@ -1449,8 +1506,14 @@ body {
   cursor: grabbing;
 }
 
+.mini-knob:focus,
 .mini-knob:focus-visible {
-  box-shadow: 0 0 0 2px var(--accent);
+  outline: none;
+  box-shadow: none;
+}
+
+:root[data-input-modality='keyboard'] .mini-knob:focus-visible {
+  box-shadow: 0 0 0 1.5px var(--etch-mid);
 }
 
 .mini-knob-shadow {

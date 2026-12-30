@@ -248,8 +248,8 @@ export interface TelemetryLcdState {
   latencyMs: number | null;
   /** True while audio is actively speaking. */
   playing: boolean;
-  /** True during high-speed warp. */
-  warping: boolean;
+  /** Direction of speed warp: -1 rewinding/slowing, 0 steady, +1 accelerating/warping ahead. */
+  warpDir: -1 | 0 | 1;
   /** True briefly right after a fresh synthesis lands (lights `SYN` annunciator). */
   synthPulse: boolean;
 }
@@ -414,6 +414,49 @@ function drawDecimalDot(ctx: CanvasRenderingContext2D, x: number, y: number, r: 
   }
 }
 
+/** Draw a pair of crisp geometric LCD double-chevrons (`<<` or `>>`) with backplane shadow. */
+function drawLcdDoubleChevron(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  cy: number,
+  dir: -1 | 1,
+  h: number,
+  lit: boolean,
+): void {
+  const triW = h * 0.64;
+  const gap = Math.max(0.9, h * 0.18);
+  const halfH = h * 0.5;
+
+  const tracePair = (ox: number, oy: number) => {
+    ctx.beginPath();
+    for (let k = 0; k < 2; k++) {
+      const tx = x + k * (triW + gap) + ox;
+      const y = cy + oy;
+      if (dir === -1) {
+        ctx.moveTo(tx, y);
+        ctx.lineTo(tx + triW, y - halfH);
+        ctx.lineTo(tx + triW, y + halfH);
+      } else {
+        ctx.moveTo(tx + triW, y);
+        ctx.lineTo(tx, y - halfH);
+        ctx.lineTo(tx, y + halfH);
+      }
+      ctx.closePath();
+    }
+    ctx.fill();
+  };
+
+  if (lit) {
+    ctx.fillStyle = LCD_INK_SHADOW;
+    tracePair(0.85, 0.95);
+    ctx.fillStyle = LCD_INK_ON;
+    tracePair(0, 0);
+  } else {
+    ctx.fillStyle = LCD_INK_GHOST;
+    tracePair(0, 0);
+  }
+}
+
 /** Draw a row of miniature segmented LCD gauge bars with ghosted unlit blocks + drop shadows. */
 function drawMicroBar(
   ctx: CanvasRenderingContext2D,
@@ -483,7 +526,7 @@ export class VintageTelemetryLcd {
     rate: 1.5,
     latencyMs: null,
     playing: false,
-    warping: false,
+    warpDir: 0,
     synthPulse: false,
   };
 
@@ -578,45 +621,63 @@ export class VintageTelemetryLcd {
       this.state.latencyMs,
     );
 
-    const midX = Math.round(w * 0.51);
-    const padX = compact ? 6 : 9;
-    const digitH = compact ? Math.min(15, h - 10) : Math.min(17.5, h - 14);
-    const digitW = digitH * 0.54;
-    const digitStep = digitW + (compact ? 2.4 : 3.4);
-    const dotSize = Math.max(1.7, digitH * 0.13);
-    const digitY = compact ? (h - digitH) * 0.5 : 4.5;
-    const barY = h - 7;
-    const barH = 2.8;
+    const midX = Math.round(w * (compact ? 0.53 : 0.52));
+    const padX = compact ? 5 : 8;
+    const digitH = compact ? Math.min(14.5, h - 9) : Math.min(17.5, h - 13.5);
+    const digitW = digitH * 0.52;
+    const digitStep = digitW + (compact ? 2.2 : 3.1);
+    const dotSize = Math.max(1.6, digitH * 0.13);
+    const digitY = compact ? (h - digitH) * 0.5 : 4.2;
+    const digitCy = digitY + digitH * 0.5;
+    const barY = h - 6.2;
+    const barH = 2.6;
 
     // Hairline etched LCD bay divider
     ctx.fillStyle = 'rgba(20, 30, 18, 0.20)';
     ctx.fillRect(midX, 4, 1, h - 8);
 
-    // ---- Left Bay: RATE 7-Segment + Speed Micro-Bar ----
-    const rateLabelW = compact ? 0 : 25;
+    // ---- Left Bay: RATE + symmetric << [X.XX×] >> + Speed Micro-Bar ----
     if (!compact) {
-      ctx.font = '700 6.8px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.font = '700 6.2px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textBaseline = 'top';
       ctx.fillStyle = LCD_INK_DIM;
-      ctx.fillText('RATE', padX, 4.5);
-      // Warp chevron annunciator
-      ctx.fillStyle = this.state.warping ? LCD_INK_ON : LCD_INK_GHOST;
-      ctx.fillText(this.state.rate < 0 ? '<<' : '>>', padX, 14);
+      ctx.fillText('RATE', padX, 4.2);
     }
 
-    const rStartX = padX + rateLabelW + (compact ? 2 : 5);
+    const chevH = compact ? 5.0 : 6.2;
+    const chevW = chevH * 0.64 * 2 + Math.max(0.9, chevH * 0.18);
+    const chevGap = compact ? 4.0 : 6.5;
+    const rateDotGap = compact ? 1.8 : 2.1;
+    const rateDigitsW = 2 * digitStep + digitW + rateDotGap;
+    const unitGap = compact ? 1.8 : 2.5;
+    const unitW = compact ? 5.5 : 6.5;
+    const totalRateGroupW = chevW + chevGap + rateDigitsW + unitGap + unitW + chevGap + chevW;
+
+    const rateAreaLeft = compact ? 4 : padX + 21;
+    const rateAreaRight = midX - (compact ? 4 : 6);
+    const groupX = rateAreaLeft + Math.max(0, (rateAreaRight - rateAreaLeft - totalRateGroupW) * 0.5);
+
+    // Left chevron (`<<` for rewinding or slowing)
+    drawLcdDoubleChevron(ctx, groupX, digitCy, -1, chevH, this.state.warpDir < 0);
+
+    // 7-segment speed readout
+    const rStartX = groupX + chevW + chevGap;
     for (let i = 0; i < 3; i++) {
-      const dx = rStartX + i * digitStep + (i > 0 ? 2.2 : 0);
+      const dx = rStartX + i * digitStep + (i > 0 ? rateDotGap : 0);
       drawSevenSegDigit(ctx, dx, digitY, digitW, digitH, rateChars[i]);
       if (i === rateDotAfter) {
-        drawDecimalDot(ctx, dx + digitW + 0.9, digitY + digitH - dotSize, dotSize, true);
+        drawDecimalDot(ctx, dx + digitW + 0.85, digitY + digitH - dotSize, dotSize, true);
       }
     }
-    const rUnitX = rStartX + 3 * digitStep + 3;
+    const rUnitX = rStartX + rateDigitsW + unitGap;
     ctx.font = `700 ${compact ? 8 : 9}px ui-monospace, SFMono-Regular, Menlo, monospace`;
     ctx.textBaseline = 'bottom';
     ctx.fillStyle = LCD_INK_ON;
     ctx.fillText('×', rUnitX, digitY + digitH + 0.5);
+
+    // Right chevron (`>>` for accelerating or warping forward)
+    const rightChevX = rUnitX + unitW + chevGap;
+    drawLcdDoubleChevron(ctx, rightChevX, digitCy, 1, chevH, this.state.warpDir > 0);
 
     if (!compact) {
       // Log-scaled speed micro-bar from 0.5x to 4.5x
@@ -626,27 +687,32 @@ export class VintageTelemetryLcd {
     }
 
     // ---- Right Bay: LATENCY 7-Segment + Latency Micro-Bar ----
-    const lBayX = midX + (compact ? 6 : 9);
-    const latLabelW = compact ? 0 : 21;
+    const lBayX = midX + (compact ? 6 : 8);
     if (!compact) {
-      ctx.font = '700 6.8px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.font = '700 6.2px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.textBaseline = 'top';
       ctx.fillStyle = LCD_INK_DIM;
-      ctx.fillText('LAT', lBayX, 4.5);
+      ctx.fillText('LAT', lBayX, 4.2);
       ctx.fillStyle = this.state.synthPulse ? LCD_INK_ON : LCD_INK_GHOST;
-      ctx.fillText('SYN', lBayX, 14);
+      ctx.fillText('SYN', lBayX, 14.2);
     }
 
-    const lStartX = lBayX + latLabelW + (compact ? 1 : 4);
+    const latDotGap = latDotAfter === 1 ? (compact ? 1.8 : 2.1) : 0;
+    const latDigitsW = 2 * digitStep + digitW + latDotGap;
+    const msW = compact ? 10.5 : 12.5;
+    const latAreaLeft = compact ? lBayX : lBayX + 22;
+    const latAreaRight = w - (compact ? 5 : 8);
+    const lStartX = latAreaLeft + Math.max(0, (latAreaRight - latAreaLeft - (latDigitsW + 2.5 + msW)) * 0.5);
+
     for (let i = 0; i < 3; i++) {
-      const dx = lStartX + i * digitStep + (latDotAfter === 1 && i === 2 ? 2.2 : 0);
+      const dx = lStartX + i * digitStep + (latDotAfter === 1 && i === 2 ? latDotGap : 0);
       drawSevenSegDigit(ctx, dx, digitY, digitW, digitH, latChars[i]);
       if (i === 1) {
-        drawDecimalDot(ctx, dx + digitW + 0.9, digitY + digitH - dotSize, dotSize, latDotAfter === 1);
+        drawDecimalDot(ctx, dx + digitW + 0.85, digitY + digitH - dotSize, dotSize, latDotAfter === 1);
       }
     }
 
-    const lUnitX = lStartX + 3 * digitStep + (latDotAfter === 1 ? 3 : 1.5);
+    const lUnitX = lStartX + latDigitsW + 2.5;
     ctx.font = `700 ${compact ? 7 : 7.5}px ui-monospace, SFMono-Regular, Menlo, monospace`;
     ctx.textBaseline = 'bottom';
     ctx.fillStyle = this.state.latencyMs !== null ? LCD_INK_ON : LCD_INK_DIM;

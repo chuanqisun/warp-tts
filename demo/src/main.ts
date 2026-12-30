@@ -134,15 +134,35 @@ function buildRadialTicksHtml(): string {
 }
 
 function buildGainTicksHtml(): string {
-  return Array.from({ length: GAIN_STEPS }, (_, i) => {
+  const dots = Array.from({ length: GAIN_STEPS }, (_, i) => {
     const angle = detentIndexToAngle(i, GAIN_STEPS, -135, 135);
     const rad = ((angle - 90) * Math.PI) / 180;
-    const px = 50 + Math.cos(rad) * 42.5;
-    const py = 50 + Math.sin(rad) * 42.5;
-    const litCls = i <= gainStep ? ' is-lit' : '';
-    const endCls = i === 0 || i === GAIN_STEPS - 1 ? ' is-end' : '';
-    return `<span class="mini-pip${litCls}${endCls}" data-gain-pip="${i}" style="left:${px.toFixed(2)}%;top:${py.toFixed(2)}%"></span>`;
+    const cx = (38 + Math.cos(rad) * 32.5).toFixed(2);
+    const cy = (38 + Math.sin(rad) * 32.5).toFixed(2);
+    const hiCy = (38 + Math.sin(rad) * 32.5 + 0.65).toFixed(2);
+    const activeCls = i === gainStep ? ' is-active' : '';
+    return `
+      <g class="mini-pip-node${activeCls}" data-gain-pip="${i}">
+        <circle class="mini-pip-hi" cx="${cx}" cy="${hiCy}" r="1.75" />
+        <circle class="mini-pip-well" cx="${cx}" cy="${cy}" r="1.75" />
+        <circle class="mini-pip-glow" cx="${cx}" cy="${cy}" r="5.6" fill="url(#gain-led-glow)" />
+        <circle class="mini-pip-led" cx="${cx}" cy="${cy}" r="2.2" />
+        <circle class="mini-pip-spec" cx="${cx}" cy="${(Number(cy) - 0.55).toFixed(2)}" r="0.65" />
+      </g>
+    `;
   }).join('');
+  return `
+    <svg class="mini-dial-svg" viewBox="0 0 76 76" aria-hidden="true">
+      <defs>
+        <radialGradient id="gain-led-glow" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#ff2e93" stop-opacity="0.72" />
+          <stop offset="60%" stop-color="#ff2e93" stop-opacity="0.22" />
+          <stop offset="100%" stop-color="#ff2e93" stop-opacity="0" />
+        </radialGradient>
+      </defs>
+      ${dots}
+    </svg>
+  `;
 }
 
 function buildCoreButtonsHtml(): string {
@@ -388,19 +408,26 @@ function currentPromptText(): string | null {
 
 function renderTelemetryLcd(): void {
   const prompt = currentPromptText();
+  const rate = liveSpeaking ? liveDisplayRate : baseRate;
+  let warpDir: -1 | 0 | 1 = 0;
+  if (liveSpeaking) {
+    if (liveWarping) warpDir = rate < 0 ? -1 : 1;
+    else if (rate < baseRate - 0.08) warpDir = -1;
+    else if (rate > baseRate + 0.08) warpDir = 1;
+  }
   telemetryLcd.update({
     prompt,
-    rate: liveSpeaking ? liveDisplayRate : baseRate,
+    rate,
     latencyMs: lastLiveLatencyMs,
     playing: liveSpeaking,
-    warping: liveWarping,
+    warpDir,
     synthPulse: synthPulseActive,
   });
   statusBtn.setAttribute(
     'aria-label',
     prompt
       ? prompt
-      : `Speed ${Math.abs(liveSpeaking ? liveDisplayRate : baseRate).toFixed(2)}x${lastLiveLatencyMs !== null ? `, latency ${Math.round(lastLiveLatencyMs)} ms` : ''}`,
+      : `Speed ${Math.abs(rate).toFixed(2)}x${lastLiveLatencyMs !== null ? `, latency ${Math.round(lastLiveLatencyMs)} ms` : ''}`,
   );
 }
 
@@ -923,7 +950,7 @@ rateStopEls.forEach((stopEl) => {
   });
 });
 
-const gainPipEls = Array.from(gainScale.querySelectorAll<HTMLSpanElement>('.mini-pip'));
+const gainPipEls = Array.from(gainScale.querySelectorAll<SVGGElement>('.mini-pip-node'));
 
 new RotaryDialController({
   element: gainKnobEl,
@@ -939,10 +966,28 @@ new RotaryDialController({
   formatValue: (i) => `${Math.round((i / (GAIN_STEPS - 1)) * 100)}% output level`,
   onChange: (step) => {
     gainStep = step;
-    gainPipEls.forEach((pip, i) => pip.classList.toggle('is-lit', i <= gainStep));
+    gainPipEls.forEach((pip, i) => pip.classList.toggle('is-active', i === gainStep));
     player.setVolume(step / (GAIN_STEPS - 1));
   },
 });
+
+// Track keyboard vs pointer modality so focus cues stay strictly keyboard-only
+document.addEventListener(
+  'keydown',
+  (e) => {
+    if (e.key === 'Tab' || e.key.startsWith('Arrow')) {
+      document.documentElement.dataset.inputModality = 'keyboard';
+    }
+  },
+  { capture: true },
+);
+document.addEventListener(
+  'pointerdown',
+  () => {
+    delete document.documentElement.dataset.inputModality;
+  },
+  { capture: true },
+);
 
 modeToggle.addEventListener('click', () => {
   if (isTypingMode) exitTypeMode(true);
