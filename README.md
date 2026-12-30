@@ -170,7 +170,7 @@ Machine-readable citation metadata lives in [`CITATION.cff`](CITATION.cff), whic
   month   = dec,
   version = {0.1.0},
   license = {Apache-2.0},
-  url     = {https://github.com/chuanqisun/warp}
+  url     = {https://github.com/chuanqisun/warp-tts}
 }
 ```
 

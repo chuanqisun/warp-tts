@@ -14,8 +14,8 @@ authors:
 version: 0.1.0
 date-released: 2026-12-29
 license: Apache-2.0
-repository-code: "https://github.com/chuanqisun/warp"
-url: "https://github.com/chuanqisun/warp"
+repository-code: "https://github.com/chuanqisun/warp-tts"
+url: "https://github.com/chuanqisun/warp-tts"
 keywords:
   - text-to-speech
   - neural-speech-synthesis
