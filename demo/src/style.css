@@ -187,6 +187,9 @@ body {
   background-position: center, center;
   box-shadow: var(--chassis-shadow);
   overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 /* ---- Macro-Photographed Flush Torx Corner Fasteners ---- */
@@ -678,6 +681,8 @@ body {
   white-space: pre-wrap;
   word-break: break-word;
   touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
 

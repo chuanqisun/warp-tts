@@ -961,6 +961,7 @@ function exitTypeMode(playSwitchSound = true, restorePassage = true): void {
   syncModeSwitchUI(false);
   liveTyper?.deactivate();
   proseSlot.classList.remove('typing-mode');
+  window.getSelection()?.removeAllRanges();
 
   const typed = textEditor.value.trim();
   textEditor.classList.add('hidden');
@@ -1113,10 +1114,66 @@ function findWordAtPoint(clientX: number, clientY: number): number {
   return bestScore < 64 ? bestIdx : -1;
 }
 
-// ---- Desktop Hover & Click ----
+// ---- Desktop Hover, Click & Pointer Drag Scrubbing (Zero Selection in Non-Typing Mode) ----
+
+displayStage.addEventListener('selectstart', (e) => {
+  if (!isTypingMode) e.preventDefault();
+});
+
+textWall.addEventListener('contextmenu', (e) => {
+  if (!isTypingMode && (isCoarsePointer || touchMode !== 'none')) {
+    e.preventDefault();
+  }
+});
+
+let mouseDragging = false;
+let handledPointerDownTime = 0;
+
+textWall.addEventListener('pointerdown', (e) => {
+  if (isTypingMode || e.pointerType === 'touch' || e.button !== 0) return;
+  e.preventDefault();
+  window.getSelection()?.removeAllRanges();
+  mouseDragging = true;
+  handledPointerDownTime = performance.now();
+
+  const target = (e.target as HTMLElement | null)?.closest<HTMLSpanElement>('.word');
+  const idx =
+    target?.dataset.w !== undefined
+      ? Number(target.dataset.w)
+      : findWordAtPoint(e.clientX, e.clientY);
+
+  if (idx >= 0 && !Number.isNaN(idx)) {
+    void armAndStartAt(idx, true);
+  }
+});
+
+window.addEventListener('pointermove', (e) => {
+  if (!mouseDragging || isTypingMode || e.pointerType === 'touch') return;
+  if ((e.buttons & 1) === 0) {
+    mouseDragging = false;
+    return;
+  }
+  const idx = findWordAtPoint(e.clientX, e.clientY);
+  if (idx >= 0 && idx !== lastScrubbedWord) {
+    if (scrubArmed && audioUnlocked && scrubber) {
+      lastScrubbedWord = idx;
+      scrubber.scrubToWord(idx);
+    } else {
+      void armAndStartAt(idx, true);
+    }
+  }
+});
+
+window.addEventListener('pointerup', () => {
+  mouseDragging = false;
+});
+
+window.addEventListener('pointercancel', () => {
+  mouseDragging = false;
+});
 
 textWall.addEventListener('pointerover', (e) => {
-  if (isTypingMode || e.pointerType === 'touch') return;
+  if (isTypingMode || e.pointerType === 'touch' || mouseDragging) return;
   const target = (e.target as HTMLElement | null)?.closest<HTMLSpanElement>('.word');
   if (!target || target.dataset.w === undefined) return;
   const idx = Number(target.dataset.w);
@@ -1132,6 +1189,7 @@ textWall.addEventListener('pointerover', (e) => {
 });
 
 textWall.addEventListener('pointerleave', () => {
+  if (mouseDragging) return;
   lastScrubbedWord = -1;
   if (!scrubArmed) hideTargetPill();
 });
@@ -1139,6 +1197,7 @@ textWall.addEventListener('pointerleave', () => {
 textWall.addEventListener('click', (e) => {
   if (isTypingMode) return;
   if (performance.now() - lastTouchEndTime < 450) return;
+  if (performance.now() - handledPointerDownTime < 450) return;
   const target = (e.target as HTMLElement | null)?.closest<HTMLSpanElement>('.word');
   const idx =
     target?.dataset.w !== undefined
