@@ -12,20 +12,20 @@ import {
 import { AudioPlayer } from 'warp-tts/player';
 import { WorkerClient } from 'warp-tts/worker';
 
-import beigeSurfaceUrl from './assets/hw/beige-surface.jpg';
-import gunmetalSurfaceUrl from './assets/hw/gunmetal-surface.jpg';
-import keycapBeigeUrl from './assets/hw/keycap-beige.png';
-import keycapGunmetalUrl from './assets/hw/keycap-gunmetal.png';
-import killStopUrl from './assets/hw/kill-stop.png';
-import knobGunmetalUrl from './assets/hw/knob-gunmetal.png';
-import knobPinkBezelUrl from './assets/hw/knob-pink-bezel.png';
-import knobPinkRotorUrl from './assets/hw/knob-pink-rotor.png';
-import rockerMidUrl from './assets/hw/rocker-mid.png';
-import rockerOffUrl from './assets/hw/rocker-off.png';
-import rockerOnUrl from './assets/hw/rocker-on.png';
-import toggleDownUrl from './assets/hw/toggle-down.png';
-import toggleUpUrl from './assets/hw/toggle-up.png';
-import torxScrewUrl from './assets/hw/torx-screw.png';
+import beigeSurfaceUrl from './assets/hw/beige-surface.webp';
+import gunmetalSurfaceUrl from './assets/hw/gunmetal-surface.webp';
+import keycapBeigeUrl from './assets/hw/keycap-beige.webp';
+import keycapGunmetalUrl from './assets/hw/keycap-gunmetal.webp';
+import killStopUrl from './assets/hw/kill-stop.webp';
+import knobGunmetalUrl from './assets/hw/knob-gunmetal.webp';
+import knobPinkBezelUrl from './assets/hw/knob-pink-bezel.webp';
+import knobPinkRotorUrl from './assets/hw/knob-pink-rotor.webp';
+import rockerMidUrl from './assets/hw/rocker-mid.webp';
+import rockerOffUrl from './assets/hw/rocker-off.webp';
+import rockerOnUrl from './assets/hw/rocker-on.webp';
+import toggleDownUrl from './assets/hw/toggle-down.webp';
+import toggleUpUrl from './assets/hw/toggle-up.webp';
+import torxScrewUrl from './assets/hw/torx-screw.webp';
 
 import { RotaryDialController, detentIndexToAngle } from './controls.ts';
 import { TactileAudio } from './haptics.ts';
