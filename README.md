@@ -10,7 +10,7 @@ Warp is a local WebAssembly neural speech engine built for the browser. It synth
 
 ### Minimal Browser Page (`esm.sh`)
 
-You can run Warp directly in a plain HTML page with no bundler or build step (see [`examples/minimal.html`](examples/minimal.html)):
+You can run Warp directly in a plain HTML page with no bundler or build step (see [`demo/public/minimal.html`](demo/public/minimal.html)):
 
 ```html
 <!doctype html>
