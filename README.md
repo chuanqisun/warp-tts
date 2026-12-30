@@ -12,7 +12,7 @@ Warp is a local WebAssembly neural speech engine built for the browser. It synth
 
 ### Minimal Browser Page (`esm.sh`)
 
-You can run Warp directly in a plain HTML page with no bundler or build step (`minimal.html`: [source](https://github.com/chuanqisun/warp-tts/blob/master/demo/public/minimal.html) | [live](https://chuanqisun.github.io/warp-tts/minimal.html)):
+You can run Warp directly in a plain HTML page with no bundler or build step. See [`minimal.html`](https://github.com/chuanqisun/warp-tts/blob/master/demo/public/minimal.html), or [try it live](https://chuanqisun.github.io/warp-tts/minimal.html).
 
 ```html
 <!doctype html>
@@ -23,12 +23,12 @@ You can run Warp directly in a plain HTML page with no bundler or build step (`m
     <button id="speak">Speak</button>
 
     <script type="module">
-      import { SpeechEngine, AudioPlayer } from 'https://esm.sh/warp-tts';
+      import { SpeechEngine, AudioPlayer } from "https://esm.sh/warp-tts";
 
       const engine = await SpeechEngine.create();
       const player = new AudioPlayer();
 
-      document.getElementById('speak').onclick = () => {
+      document.getElementById("speak").onclick = () => {
         player.stop();
         void player.play(engine.synthesizeStream(text.value));
       };
@@ -50,8 +50,8 @@ Warp separates synthesis from playback into three focused subpaths (`warp-tts/en
 When text arrives incrementally, open a duplex session to stream words in while audio tiles stream out. Calling `replace()` or `cancel()` aborts in-flight synthesis between 64 ms tiles and fades out the player cleanly:
 
 ```ts
-import { SpeechEngine } from 'warp-tts/engine';
-import { AudioPlayer } from 'warp-tts/player';
+import { SpeechEngine } from "warp-tts/engine";
+import { AudioPlayer } from "warp-tts/player";
 
 const engine = await SpeechEngine.create();
 const player = new AudioPlayer();
@@ -63,8 +63,8 @@ const duplex = engine.createDuplexStream({
 
 void player.play(duplex);
 
-duplex.push('Real-time speech ');
-duplex.push('directly in the browser.');
+duplex.push("Real-time speech ");
+duplex.push("directly in the browser.");
 duplex.end();
 ```
 
@@ -122,17 +122,17 @@ Every engine below was measured single-threaded in WebAssembly on **Node v26.7.0
   </picture>
 </p>
 
-| Engine | Quality | Raw Footprint | Gzip Footprint | Speed | vs. Kokoro Speed | vs. Kokoro Gzip | Median TTFA |
-| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Warp WAT Relaxed SIMD** *(Approach 1B)* | Neural 24 kHz | **343.8 KB** | **261.6 KB** | **303.9× RT** | **205× faster** | **248× smaller** | **0.64 ms** |
-| **Warp C23 Relaxed SIMD** *(Approach 2B)* | Neural 24 kHz | 355.6 KB | 261.9 KB | **286.5× RT** | 194× faster | 248× smaller | **0.68 ms** |
-| **Warp WAT Standard SIMD128** *(Approach 1A)* | Neural 24 kHz | 318.3 KB | **256.4 KB** | **190.1× RT** | 128× faster | 253× smaller | **1.08 ms** |
-| **Warp C23 Standard SIMD128** *(Approach 2A)* | Neural 24 kHz | 339.8 KB | 258.5 KB | **156.3× RT** | 106× faster | 251× smaller | **1.43 ms** |
-| `kanti-tts` v1.0.0 *(upstream `-Oz` scalar)* | Neural 24 kHz | 259.0 KB | 238.4 KB | 9.5× RT | 6.4× faster | 273× smaller | 43.41 ms |
-| **Piper ONNX WASM** *(`en_US-lessac-medium`)* | Neural 22 kHz | 75.7 MB | 60.0 MB | 6.4× RT | 4.3× faster | 1.1× smaller | 245.6 ms |
-| **Kokoro-82M ONNX WASM** *(`q8` quantized)* | Neural 24 kHz | 104.0 MB | 63.5 MB | 1.5× RT | 1.0× | 1.0× | 1,108.4 ms |
-| `espeak-ng` WASM *(v0.3.5, non-neural)* | Formant 22 kHz | 23.7 MB | 12.0 MB | 967.6× RT | non-neural | 5.3× smaller | 0.39 ms |
-| `sam-js` v0.3.1 *(1982 retro, non-neural)* | Formant 22 kHz | 20.9 KB | 10.0 KB | 1,046.3× RT | non-neural | 6,500× smaller | 1.44 ms |
+| Engine                                        | Quality        | Raw Footprint | Gzip Footprint |         Speed | vs. Kokoro Speed |  vs. Kokoro Gzip | Median TTFA |
+| :-------------------------------------------- | :------------- | ------------: | -------------: | ------------: | ---------------: | ---------------: | ----------: |
+| **Warp WAT Relaxed SIMD** _(Approach 1B)_     | Neural 24 kHz  |  **343.8 KB** |   **261.6 KB** | **303.9× RT** |  **205× faster** | **248× smaller** | **0.64 ms** |
+| **Warp C23 Relaxed SIMD** _(Approach 2B)_     | Neural 24 kHz  |      355.6 KB |       261.9 KB | **286.5× RT** |      194× faster |     248× smaller | **0.68 ms** |
+| **Warp WAT Standard SIMD128** _(Approach 1A)_ | Neural 24 kHz  |      318.3 KB |   **256.4 KB** | **190.1× RT** |      128× faster |     253× smaller | **1.08 ms** |
+| **Warp C23 Standard SIMD128** _(Approach 2A)_ | Neural 24 kHz  |      339.8 KB |       258.5 KB | **156.3× RT** |      106× faster |     251× smaller | **1.43 ms** |
+| `kanti-tts` v1.0.0 _(upstream `-Oz` scalar)_  | Neural 24 kHz  |      259.0 KB |       238.4 KB |       9.5× RT |      6.4× faster |     273× smaller |    43.41 ms |
+| **Piper ONNX WASM** _(`en_US-lessac-medium`)_ | Neural 22 kHz  |       75.7 MB |        60.0 MB |       6.4× RT |      4.3× faster |     1.1× smaller |    245.6 ms |
+| **Kokoro-82M ONNX WASM** _(`q8` quantized)_   | Neural 24 kHz  |      104.0 MB |        63.5 MB |       1.5× RT |             1.0× |             1.0× |  1,108.4 ms |
+| `espeak-ng` WASM _(v0.3.5, non-neural)_       | Formant 22 kHz |       23.7 MB |        12.0 MB |     967.6× RT |       non-neural |     5.3× smaller |     0.39 ms |
+| `sam-js` v0.3.1 _(1982 retro, non-neural)_    | Formant 22 kHz |       20.9 KB |        10.0 KB |   1,046.3× RT |       non-neural |   6,500× smaller |     1.44 ms |
 
 All four Warp backends match upstream `kanti-tts` across **50/50** bit-exact FNV-1a sentence checksums (`422.9 ms` for `128.53 s` of audio on WAT Relaxed, **32.1× faster** than `kanti-tts`). Because Warp compiles unrolled SIMD kernels alongside the same 4-bit voice weights, its gzipped binary is `23.2 KB` larger than scalar `kanti-tts` (`261.6 KB` vs. `238.4 KB`), while remaining **47× smaller** than `espeak-ng` WASM, **235× smaller** than Piper ONNX, and **248× smaller** than Kokoro-82M `q8`. Sizes use binary KB and MB (KiB and MiB). Piper and Kokoro totals include the `onnxruntime-web` WASM binary (`14.2 MB` raw, `3.7 MB` gzip) and `phonemizer` (`1.3 MB` raw, `0.7 MB` gzip); model weights alone are `60.3 MB` raw for Piper `en_US-lessac-medium` (Piper voices range from ~15 to 79 MB across languages), `88.6 MB` raw for Kokoro-82M `q8` (`311 MB` `fp32`), and `23.7 MB` raw for `espeak-ng` WASM (`19` to `25 MB` across Emscripten builds). Median TTFA measures time to the first emitted audio chunk across short interactive phrases.
 
