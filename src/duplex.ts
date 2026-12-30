@@ -6,7 +6,7 @@ import {
   type AudioChunk,
   type DuplexMode,
   type DuplexOptions,
-  type StreamingSynthesizer,
+  type SpeechSynthesizer,
 } from './types.js';
 
 const HARD_BREAK_RE = /[.!?;:\n]+(?:\s+|$)/;
@@ -14,15 +14,16 @@ const SOFT_COMMA_RE = /,\s+/;
 
 /**
  * Full-duplex streaming session:
- * - **Input side (text stream):** `push(chunk)`, `replace(text)`, `flush()`, `end()`, `pipeFrom()`, or Web Streams `writable`.
- * - **Output side (audio stream):** `for await (const chunk of session)` or Web Streams `readable` (`ReadableStream<AudioChunk>`).
- * - **Cancellation:** `cancel()` aborts in-flight synthesis + queued text immediately while keeping the session reusable; `close()` terminates the session.
+ * - Input side: `push(chunk)`, `replace(text)`, `flush()`, `end()`, `pipeFrom()`, or `writable`.
+ * - Output side: `for await (const chunk of session)` or Web Streams `readable`.
+ * - Cancellation: `cancel()` aborts active and queued work while keeping the session open;
+ *   `close()` terminates the session permanently.
  */
 export class DuplexSession implements AsyncIterable<AudioChunk> {
   readonly readable: ReadableStream<AudioChunk>;
   readonly writable: WritableStream<string>;
 
-  private readonly synth: StreamingSynthesizer;
+  private readonly synth: SpeechSynthesizer;
   private readonly baseSeed: number;
   private readonly mode: DuplexMode;
   private readonly minWords: number;
@@ -43,7 +44,7 @@ export class DuplexSession implements AsyncIterable<AudioChunk> {
   private readonly externalSignal?: AbortSignal;
   private readonly onExternalAbort: () => void;
 
-  constructor(synth: StreamingSynthesizer, options: DuplexOptions = {}) {
+  constructor(synth: SpeechSynthesizer, options: DuplexOptions = {}) {
     this.synth = synth;
     this.baseSeed = (options.seed ?? DEFAULT_SEED) >>> 0;
     this.mode = options.mode ?? 'stream';
@@ -70,15 +71,9 @@ export class DuplexSession implements AsyncIterable<AudioChunk> {
     });
 
     this.writable = new WritableStream<string>({
-      write: (chunk) => {
-        this.push(chunk);
-      },
-      close: () => {
-        this.end();
-      },
-      abort: () => {
-        this.close();
-      },
+      write: (chunk) => this.push(chunk),
+      close: () => this.end(),
+      abort: () => this.close(),
     });
 
     this.onExternalAbort = () => this.close();
@@ -91,9 +86,7 @@ export class DuplexSession implements AsyncIterable<AudioChunk> {
     }
   }
 
-  /**
-   * Push incremental text (single word, token fragment, or full clause) into the duplex stream.
-   */
+  /** Push incremental text (token, word, or clause) into the duplex stream. */
   push(textChunk: string): void {
     if (this.closed || this.ended || !textChunk) return;
     this.textBuffer += textChunk;
@@ -106,35 +99,24 @@ export class DuplexSession implements AsyncIterable<AudioChunk> {
     }
   }
 
-  /**
-   * Atomically cancel any in-flight/queued speech and immediately begin speaking `text`.
-   * Ideal for real-time word-hover scrubbing where moving the cursor preempts previous audio.
-   */
+  /** Atomically cancel in-flight/queued audio and immediately synthesize `text`. */
   replace(text: string): void {
     if (this.closed || this.ended) return;
     this.cancel();
     const clean = text.trim();
-    if (!clean) return;
-    this.enqueuePhrase(clean);
+    if (clean) this.enqueuePhrase(clean);
   }
 
-  /**
-   * Immediately flush any buffered partial text into the synthesis queue.
-   */
+  /** Immediately flush any buffered partial text into the synthesis queue. */
   flush(): void {
     this.clearFlushTimer();
     if (this.closed) return;
     const remainder = this.textBuffer.trim();
     this.textBuffer = '';
-    if (remainder) {
-      this.enqueuePhrase(remainder);
-    }
+    if (remainder) this.enqueuePhrase(remainder);
   }
 
-  /**
-   * Cancel in-flight synthesis and discard all queued/buffered text immediately.
-   * The duplex session remains open for subsequent `push()` or `replace()` calls.
-   */
+  /** Cancel in-flight synthesis and discard queued text while keeping the session reusable. */
   cancel(): void {
     this.clearFlushTimer();
     this.generation++;
@@ -149,10 +131,7 @@ export class DuplexSession implements AsyncIterable<AudioChunk> {
     this.onCancel?.();
   }
 
-  /**
-   * Signal that no more text will arrive. Flushes remaining buffered text and closes
-   * the output audio stream cleanly once all queued utterances finish.
-   */
+  /** Signal end of input, flush remaining text, and close the readable audio stream after draining. */
   end(): void {
     if (this.closed || this.ended) return;
     this.ended = true;
@@ -160,9 +139,7 @@ export class DuplexSession implements AsyncIterable<AudioChunk> {
     this.maybeFinish();
   }
 
-  /**
-   * Immediately cancel all work and permanently close the duplex session.
-   */
+  /** Immediately cancel all work and permanently close the duplex session. */
   close(): void {
     if (this.closed) return;
     this.closed = true;
@@ -174,10 +151,7 @@ export class DuplexSession implements AsyncIterable<AudioChunk> {
     this.closeReadable();
   }
 
-  /**
-   * Pipe an AsyncIterable or ReadableStream of text chunks into this duplex session.
-   * Calls `end()` automatically when the source completes (unless cancelled/closed).
-   */
+  /** Pipe an `AsyncIterable<string>` or `ReadableStream<string>` into this session and call `end()`. */
   async pipeFrom(source: AsyncIterable<string> | ReadableStream<string>): Promise<void> {
     if (typeof (source as ReadableStream<string>).getReader === 'function') {
       const reader = (source as ReadableStream<string>).getReader();
@@ -196,9 +170,7 @@ export class DuplexSession implements AsyncIterable<AudioChunk> {
         if (chunk) this.push(chunk);
       }
     }
-    if (!this.closed) {
-      this.end();
-    }
+    if (!this.closed) this.end();
   }
 
   async *[Symbol.asyncIterator](): AsyncGenerator<AudioChunk, void, void> {
@@ -231,7 +203,6 @@ export class DuplexSession implements AsyncIterable<AudioChunk> {
 
   private drainReadyPhrases(): void {
     while (this.textBuffer.length > 0) {
-      // 1. Sentence or strong clause break (. ! ? ; : \n)
       const hardMatch = HARD_BREAK_RE.exec(this.textBuffer);
       if (hardMatch) {
         const cut = hardMatch.index + hardMatch[0].length;
@@ -241,7 +212,6 @@ export class DuplexSession implements AsyncIterable<AudioChunk> {
         continue;
       }
 
-      // 2. Comma break once we have at least 2 words
       const commaMatch = SOFT_COMMA_RE.exec(this.textBuffer);
       if (commaMatch) {
         const cut = commaMatch.index + commaMatch[0].length;
@@ -253,12 +223,10 @@ export class DuplexSession implements AsyncIterable<AudioChunk> {
         }
       }
 
-      // 3. Word-count or max-length flush at the latest whitespace boundary
       const lastSpace = findLastWhitespace(this.textBuffer);
       if (lastSpace > 0) {
         const head = this.textBuffer.slice(0, lastSpace).trim();
-        const words = countWords(head);
-        if (words >= this.minWords || head.length >= this.maxBufferChars) {
+        if (countWords(head) >= this.minWords || head.length >= this.maxBufferChars) {
           this.textBuffer = this.textBuffer.slice(lastSpace + 1);
           if (head) this.enqueuePhrase(head);
           continue;
@@ -273,23 +241,14 @@ export class DuplexSession implements AsyncIterable<AudioChunk> {
       break;
     }
 
-    if (this.textBuffer.trim().length === 0) {
-      this.clearFlushTimer();
-    }
+    if (this.textBuffer.trim().length === 0) this.clearFlushTimer();
   }
 
   private enqueuePhrase(phrase: string): void {
-    if (this.closed) return;
-    // Skip punctuation-only or whitespace-only chunks that have no speakable tokens
-    if (!/[\p{L}\p{N}]/u.test(phrase)) return;
-    if (this.mode === 'scrub') {
-      // In scrub mode, incoming words replace any queued backlog for minimal latency
-      this.queue.length = 0;
-    }
+    if (this.closed || !/[\p{L}\p{N}]/u.test(phrase)) return;
+    if (this.mode === 'scrub') this.queue.length = 0;
     this.queue.push(phrase);
-    if (!this.pumping) {
-      void this.pump();
-    }
+    if (!this.pumping) void this.pump();
   }
 
   private async pump(): Promise<void> {
@@ -308,14 +267,11 @@ export class DuplexSession implements AsyncIterable<AudioChunk> {
             seed,
             signal: abort.signal,
           })) {
-            if (this.closed || myGen !== this.generation || abort.signal.aborted) {
-              break;
-            }
+            if (this.closed || myGen !== this.generation || abort.signal.aborted) break;
             if (this.streamController) {
               try {
                 this.streamController.enqueue(chunk);
               } catch {
-                // Stream was cancelled by downstream consumer
                 this.close();
                 return;
               }
@@ -328,9 +284,7 @@ export class DuplexSession implements AsyncIterable<AudioChunk> {
             return;
           }
         } finally {
-          if (this.currentAbort === abort) {
-            this.currentAbort = null;
-          }
+          if (this.currentAbort === abort) this.currentAbort = null;
         }
       }
     } finally {
@@ -357,15 +311,14 @@ export class DuplexSession implements AsyncIterable<AudioChunk> {
     try {
       ctrl.close();
     } catch {
-      // Already closed or errored
+      // already closed
     }
   }
 }
 
 function countWords(s: string): number {
   const trimmed = s.trim();
-  if (!trimmed) return 0;
-  return trimmed.split(/\s+/).length;
+  return trimmed ? trimmed.split(/\s+/).length : 0;
 }
 
 function findLastWhitespace(s: string): number {

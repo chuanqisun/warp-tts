@@ -2,7 +2,7 @@
 // Dedicated Web Worker for Off-Main-Thread WASM Synthesis with Instant Cancellation
 
 import { SpeechEngine } from './engine.js';
-import type { BackendKind, ResolvedBackend, WordTiming } from './types.js';
+import type { AudioChunk, BackendKind, ResolvedBackend } from './types.js';
 
 export type WorkerRequest =
   | { type: 'init'; id: number; backend?: BackendKind; wasmBaseUrl?: string }
@@ -11,21 +11,7 @@ export type WorkerRequest =
 
 export type WorkerResponse =
   | { type: 'ready'; id: number; backend: ResolvedBackend; initMs: number }
-  | {
-      type: 'chunk';
-      jobId: number;
-      pcm: Float32Array;
-      pcm16: Int16Array;
-      sampleRate: 24000;
-      chunkIndex: number;
-      utteranceId: number;
-      text: string;
-      isFinal: boolean;
-      computeMs: number;
-      ttfaMs?: number;
-      timings?: WordTiming[];
-      expectedTotalSamples?: number;
-    }
+  | { type: 'chunk'; jobId: number; chunk: AudioChunk }
   | { type: 'done'; jobId: number; cancelled: boolean }
   | { type: 'error'; id?: number; jobId?: number; message: string };
 
@@ -34,7 +20,7 @@ let activeJobId = 0;
 let activeAbort: AbortController | null = null;
 
 // Fast ~0.03 ms macrotask yield via MessageChannel so incoming `cancel` messages
-// preempt synthesis between every 64 ms audio tile without setTimeout(0)'s 4 ms clamp.
+// preempt synthesis between every 64 ms tile without setTimeout(0)'s 4 ms clamp.
 const yieldChannel = typeof MessageChannel !== 'undefined' ? new MessageChannel() : null;
 
 function yieldMacrotask(): Promise<void> {
@@ -45,12 +31,11 @@ function yieldMacrotask(): Promise<void> {
   });
 }
 
-interface WorkerSelfScope {
-  postMessage(message: unknown, transfer?: Transferable[]): void;
-}
-
 function post(msg: WorkerResponse, transfer: Transferable[] = []): void {
-  (self as unknown as WorkerSelfScope).postMessage(msg, transfer);
+  (self as unknown as { postMessage(m: unknown, t?: Transferable[]): void }).postMessage(
+    msg,
+    transfer,
+  );
 }
 
 self.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
@@ -67,12 +52,7 @@ self.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
           backend: req.backend,
           wasmBaseUrl: req.wasmBaseUrl,
         });
-        post({
-          type: 'ready',
-          id: req.id,
-          backend: engine.backend,
-          initMs: engine.initMs,
-        });
+        post({ type: 'ready', id: req.id, backend: engine.backend, initMs: engine.initMs });
       } catch (err) {
         post({
           type: 'error',
@@ -99,7 +79,6 @@ self.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
       return;
     }
 
-    // Preempt any previous in-flight synthesis immediately
     activeAbort?.abort();
     engine.cancel();
 
@@ -115,26 +94,7 @@ self.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
           signal: abort.signal,
         })) {
           if (abort.signal.aborted || activeJobId !== jobId) break;
-          post(
-            {
-              type: 'chunk',
-              jobId,
-              pcm: chunk.pcm,
-              pcm16: chunk.pcm16,
-              sampleRate: chunk.sampleRate,
-              chunkIndex: chunk.chunkIndex,
-              utteranceId: chunk.utteranceId,
-              text: chunk.text,
-              isFinal: chunk.isFinal,
-              computeMs: chunk.computeMs,
-              ...(chunk.ttfaMs !== undefined ? { ttfaMs: chunk.ttfaMs } : {}),
-              ...(chunk.timings !== undefined ? { timings: chunk.timings } : {}),
-              ...(chunk.expectedTotalSamples !== undefined
-                ? { expectedTotalSamples: chunk.expectedTotalSamples }
-                : {}),
-            },
-            [chunk.pcm.buffer, chunk.pcm16.buffer],
-          );
+          post({ type: 'chunk', jobId, chunk }, [chunk.pcm.buffer, chunk.pcm16.buffer]);
           await yieldMacrotask();
           if (abort.signal.aborted || activeJobId !== jobId) break;
         }

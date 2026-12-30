@@ -1,21 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
-// Main-Thread Client for Dedicated Web Worker Synthesis
+// Subpath entry `warp-tts/worker`: Off-Main-Thread Dedicated Web Worker Synthesis Client
 
 import { DuplexSession } from './duplex.js';
-import type {
-  AudioChunk,
-  BackendKind,
-  DuplexOptions,
-  ResolvedBackend,
-  StreamingSynthesizer,
-  SynthesizeOptions,
+import {
+  SAMPLE_RATE,
+  type AudioChunk,
+  type BackendKind,
+  type DuplexOptions,
+  type ResolvedBackend,
+  type SpeechSynthesizer,
+  type SynthesizeOptions,
+  type SynthesizeResult,
+  type WordTiming,
 } from './types.js';
 import type { WorkerRequest, WorkerResponse } from './worker.js';
 
 export interface WorkerClientOptions {
+  /** Which WASM backend to load in the worker. Defaults to `'auto'`. */
   backend?: BackendKind;
+  /** Base URL containing the compiled `dist-wasm/*.wasm` binaries. */
   wasmBaseUrl?: string;
-  /** Optional factory to supply a bundler-created Worker. */
+  /** Optional custom factory for bundler-created module Workers. */
   createWorker?: () => Worker;
 }
 
@@ -33,7 +38,7 @@ function createModuleWorker(): { worker: Worker; blobUrl: string | null } {
       blobUrl: null,
     };
   } catch {
-    // Cross-origin CDN fallback (e.g. esm.sh) using a tiny module Blob shim
+    // Cross-origin CDN fallback (e.g. esm.sh) via minimal module Blob shim
     const url = new URL('./worker.ts', import.meta.url);
     const blob = new Blob([`import ${JSON.stringify(url.href)};`], {
       type: 'application/javascript',
@@ -43,14 +48,19 @@ function createModuleWorker(): { worker: Worker; blobUrl: string | null } {
   }
 }
 
+function nowMs(): number {
+  return typeof performance !== 'undefined' ? performance.now() : Date.now();
+}
+
 /**
  * Off-main-thread synthesis client communicating with `worker.ts` over zero-copy
- * `Transferable` Float32Array buffers. Implements `StreamingSynthesizer` so it plugs
- * directly into `DuplexSession`.
+ * transferable buffers. Implements the full `SpeechSynthesizer` contract symmetrically
+ * with `SpeechEngine`.
  */
-export class WorkerClient implements StreamingSynthesizer {
+export class WorkerClient implements SpeechSynthesizer {
   readonly backend: ResolvedBackend;
   readonly initMs: number;
+  readonly sampleRate = SAMPLE_RATE;
 
   private readonly worker: Worker;
   private readonly blobUrl: string | null;
@@ -71,30 +81,31 @@ export class WorkerClient implements StreamingSynthesizer {
     this.worker.addEventListener('message', this.handleMessage);
   }
 
+  /** Spawn a dedicated module Worker and initialize the selected WASM backend inside it. */
   static async create(options: WorkerClientOptions = {}): Promise<WorkerClient> {
-    const created = options.createWorker
+    const { worker, blobUrl } = options.createWorker
       ? { worker: options.createWorker(), blobUrl: null }
       : createModuleWorker();
-    const { worker, blobUrl } = created;
 
     const initId = 1;
     const ready = await new Promise<{ backend: ResolvedBackend; initMs: number }>(
       (resolve, reject) => {
+        const cleanup = () => {
+          worker.removeEventListener('message', onMsg);
+          worker.removeEventListener('error', onErr);
+        };
         const onMsg = (event: MessageEvent<WorkerResponse>) => {
           const data = event.data;
           if (data.type === 'ready' && data.id === initId) {
-            worker.removeEventListener('message', onMsg);
-            worker.removeEventListener('error', onErr);
+            cleanup();
             resolve({ backend: data.backend, initMs: data.initMs });
           } else if (data.type === 'error' && data.id === initId) {
-            worker.removeEventListener('message', onMsg);
-            worker.removeEventListener('error', onErr);
+            cleanup();
             reject(new Error(data.message));
           }
         };
         const onErr = (err: ErrorEvent) => {
-          worker.removeEventListener('message', onMsg);
-          worker.removeEventListener('error', onErr);
+          cleanup();
           reject(new Error(err.message || 'Web Worker failed to initialize'));
         };
         worker.addEventListener('message', onMsg);
@@ -118,21 +129,7 @@ export class WorkerClient implements StreamingSynthesizer {
     if (msg.type === 'chunk') {
       const job = this.jobs.get(msg.jobId);
       if (!job) return;
-      job.chunks.push({
-        pcm: msg.pcm,
-        pcm16: msg.pcm16,
-        sampleRate: msg.sampleRate,
-        chunkIndex: msg.chunkIndex,
-        utteranceId: msg.utteranceId,
-        text: msg.text,
-        isFinal: msg.isFinal,
-        computeMs: msg.computeMs,
-        ...(msg.ttfaMs !== undefined ? { ttfaMs: msg.ttfaMs } : {}),
-        ...(msg.timings !== undefined ? { timings: msg.timings } : {}),
-        ...(msg.expectedTotalSamples !== undefined
-          ? { expectedTotalSamples: msg.expectedTotalSamples }
-          : {}),
-      });
+      job.chunks.push(msg.chunk);
       job.notify?.();
       job.notify = null;
     } else if (msg.type === 'done') {
@@ -151,6 +148,7 @@ export class WorkerClient implements StreamingSynthesizer {
     }
   };
 
+  /** Abort active worker synthesis immediately. */
   cancel(): void {
     if (this.disposed) return;
     const req: WorkerRequest = { type: 'cancel' };
@@ -163,6 +161,43 @@ export class WorkerClient implements StreamingSynthesizer {
     this.jobs.clear();
   }
 
+  /** Synthesize an entire utterance off the main thread and collect the complete PCM result. */
+  async synthesize(text: string, options: SynthesizeOptions = {}): Promise<SynthesizeResult> {
+    const t0 = nowMs();
+    const f32Parts: Float32Array[] = [];
+    const i16Parts: Int16Array[] = [];
+    let totalSamples = 0;
+    let timings: WordTiming[] = [];
+
+    for await (const chunk of this.synthesizeStream(text, options)) {
+      if (chunk.pcm.length > 0) {
+        f32Parts.push(chunk.pcm);
+        i16Parts.push(chunk.pcm16);
+        totalSamples += chunk.pcm.length;
+      }
+      if (chunk.timings && chunk.timings.length > 0) {
+        timings = chunk.timings;
+      }
+    }
+
+    const pcm = new Float32Array(totalSamples);
+    const pcm16 = new Int16Array(totalSamples);
+    let offset = 0;
+    for (let i = 0; i < f32Parts.length; i++) {
+      pcm.set(f32Parts[i], offset);
+      pcm16.set(i16Parts[i], offset);
+      offset += f32Parts[i].length;
+    }
+
+    const computeMs = nowMs() - t0;
+    const audioSec = totalSamples / SAMPLE_RATE;
+    const rtf = audioSec > 0 ? computeMs / 1000 / audioSec : 0;
+    const xRealtime = computeMs > 0 && audioSec > 0 ? (audioSec * 1000) / computeMs : 0;
+
+    return { pcm, pcm16, sampleRate: SAMPLE_RATE, timings, computeMs, audioSec, rtf, xRealtime };
+  }
+
+  /** Stream synthesized ~64 ms audio tiles from the dedicated Worker. */
   async *synthesizeStream(
     text: string,
     options: SynthesizeOptions = {},
@@ -183,9 +218,7 @@ export class WorkerClient implements StreamingSynthesizer {
       job.notify = null;
     };
 
-    if (signal) {
-      signal.addEventListener('abort', onAbort, { once: true });
-    }
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
 
     const req: WorkerRequest = {
       type: 'synthesize',
@@ -213,18 +246,18 @@ export class WorkerClient implements StreamingSynthesizer {
     }
   }
 
+  /** Create a full-duplex text-to-audio streaming session backed by this Worker. */
   createDuplexStream(options?: DuplexOptions): DuplexSession {
     return new DuplexSession(this, options);
   }
 
+  /** Terminate the Worker and release its Blob URL if one was created. */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.cancel();
     this.worker.removeEventListener('message', this.handleMessage);
     this.worker.terminate();
-    if (this.blobUrl) {
-      URL.revokeObjectURL(this.blobUrl);
-    }
+    if (this.blobUrl) URL.revokeObjectURL(this.blobUrl);
   }
 }

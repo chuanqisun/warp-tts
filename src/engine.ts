@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Core Universal WebAssembly Speech Engine (WAT SIMD128/Relaxed and C23 SIMD128/Relaxed)
+// Pure WebAssembly SIMD Neural Speech Engine (WAT & C23 backends, zero DOM/Web Audio coupling)
 
 import { resolveBackend } from './capabilities.js';
 import { DuplexSession } from './duplex.js';
@@ -10,7 +10,7 @@ import {
   type DuplexOptions,
   type EngineOptions,
   type ResolvedBackend,
-  type StreamingSynthesizer,
+  type SpeechSynthesizer,
   type SynthesizeOptions,
   type SynthesizeResult,
   type WasmBinaryLoader,
@@ -32,7 +32,7 @@ interface TtsWasmExports {
   tts_checksum(textLen: number, seed: number, outSamplesPtr: number): number;
 }
 
-const WAT_MEMORY_PAGES = 48; // 3 MB linear memory (satisfies SIMD128=46 & Relaxed=37 page requirements)
+const WAT_MEMORY_PAGES = 48; // 3 MB linear memory (covers SIMD128=46 & Relaxed=37 page layouts)
 const MAX_TEXT_BYTES = 16380;
 const INV_I16 = 1 / 32768;
 
@@ -122,9 +122,28 @@ function buildUtf8ByteToCharMap(text: string, utf8Len: number): Int32Array {
   return map;
 }
 
-export class SpeechEngine implements StreamingSynthesizer {
+function emptyResult(computeMs = 0): SynthesizeResult {
+  return {
+    pcm: new Float32Array(0),
+    pcm16: new Int16Array(0),
+    sampleRate: SAMPLE_RATE,
+    timings: [],
+    computeMs,
+    audioSec: 0,
+    rtf: 0,
+    xRealtime: 0,
+  };
+}
+
+/**
+ * In-process WebAssembly SIMD neural speech synthesizer.
+ * Produces raw 24 kHz Float32 and Int16 PCM plus exact per-word timings with zero
+ * DOM or Web Audio dependencies. Runs in browsers, Web Workers, Node, Deno, and Bun.
+ */
+export class SpeechEngine implements SpeechSynthesizer {
   readonly backend: ResolvedBackend;
   readonly initMs: number;
+  readonly sampleRate = SAMPLE_RATE;
 
   private readonly exports: TtsWasmExports;
   private readonly encoder = new TextEncoder();
@@ -133,11 +152,7 @@ export class SpeechEngine implements StreamingSynthesizer {
   private readonly timingsPtr: number;
   private utteranceCounter = 0;
 
-  private constructor(
-    backend: ResolvedBackend,
-    exports: TtsWasmExports,
-    initMs: number,
-  ) {
+  private constructor(backend: ResolvedBackend, exports: TtsWasmExports, initMs: number) {
     this.backend = backend;
     this.exports = exports;
     this.initMs = initMs;
@@ -157,24 +172,19 @@ export class SpeechEngine implements StreamingSynthesizer {
       options.loadWasm ?? ((file) => defaultLoadWasm(file, options.wasmBaseUrl));
 
     let exports: TtsWasmExports;
-
     if (files.kernels) {
-      // Approach 1: Hand-written WAT SIMD kernels linked via shared WebAssembly.Memory
       const memory = new WebAssembly.Memory({ initial: WAT_MEMORY_PAGES });
       const [kernelBytes, hostBytes] = await Promise.all([
         loader(files.kernels),
         loader(files.host),
       ]);
-      const kernelResult = await WebAssembly.instantiate(kernelBytes, {
-        env: { memory },
-      });
+      const kernelResult = await WebAssembly.instantiate(kernelBytes, { env: { memory } });
       const hostResult = await WebAssembly.instantiate(hostBytes, {
         env: { memory },
         wat: kernelResult.instance.exports as WebAssembly.ModuleImports,
       });
       exports = hostResult.instance.exports as unknown as TtsWasmExports;
     } else {
-      // Approach 2: Modern C23 single-module WASM SIMD build
       const bytes = await loader(files.host);
       const result = await WebAssembly.instantiate(bytes, {});
       exports = result.instance.exports as unknown as TtsWasmExports;
@@ -185,7 +195,7 @@ export class SpeechEngine implements StreamingSynthesizer {
   }
 
   /**
-   * Return the compiled WASM filenames required for a given backend.
+   * Return the compiled `.wasm` filenames required for a resolved backend.
    */
   static getBackendFiles(backend: ResolvedBackend): { host: string; kernels?: string } {
     return BACKEND_FILES[backend];
@@ -203,8 +213,7 @@ export class SpeechEngine implements StreamingSynthesizer {
     const count = this.exports.tts_word_count();
     if (count <= 0) return [];
     const raw = new Int32Array(this.exports.memory.buffer, this.timingsPtr, count * 4);
-    const isAscii = utf8Len === text.length;
-    const byteToChar = isAscii ? null : buildUtf8ByteToCharMap(text, utf8Len);
+    const byteToChar = utf8Len === text.length ? null : buildUtf8ByteToCharMap(text, utf8Len);
     const timings: WordTiming[] = new Array(count);
     const invRateMs = 1000 / SAMPLE_RATE;
 
@@ -239,39 +248,23 @@ export class SpeechEngine implements StreamingSynthesizer {
   }
 
   /**
-   * Synchronously synthesize an entire utterance to Float32 & Int16 PCM buffers.
+   * Cancel any active work and release engine resources.
+   */
+  dispose(): void {
+    this.cancel();
+  }
+
+  /**
+   * Synchronously synthesize an entire utterance to Float32 and Int16 PCM buffers.
    */
   synthesize(text: string, options: SynthesizeOptions = {}): SynthesizeResult {
     const trimmed = text.trim();
-    if (!trimmed || options.signal?.aborted) {
-      return {
-        pcm: new Float32Array(0),
-        pcm16: new Int16Array(0),
-        sampleRate: SAMPLE_RATE,
-        timings: [],
-        computeMs: 0,
-        audioSec: 0,
-        rtf: 0,
-        xRealtime: 0,
-      };
-    }
+    if (!trimmed || options.signal?.aborted) return emptyResult(0);
 
     const seed = (options.seed ?? DEFAULT_SEED) >>> 0;
     const t0 = nowMs();
     const len = this.writeText(trimmed);
-    const rc = this.exports.tts_begin(len, seed);
-    if (rc < 0) {
-      return {
-        pcm: new Float32Array(0),
-        pcm16: new Int16Array(0),
-        sampleRate: SAMPLE_RATE,
-        timings: [],
-        computeMs: nowMs() - t0,
-        audioSec: 0,
-        rtf: 0,
-        xRealtime: 0,
-      };
-    }
+    if (this.exports.tts_begin(len, seed) < 0) return emptyResult(nowMs() - t0);
 
     const chunks: Int16Array[] = [];
     let totalSamples = 0;
@@ -283,8 +276,7 @@ export class SpeechEngine implements StreamingSynthesizer {
       }
       const n = this.exports.tts_step();
       if (n <= 0) break;
-      const view = new Int16Array(this.exports.memory.buffer, this.pcmPtr, n);
-      chunks.push(view.slice());
+      chunks.push(new Int16Array(this.exports.memory.buffer, this.pcmPtr, n).slice());
       totalSamples += n;
     }
 
@@ -305,16 +297,7 @@ export class SpeechEngine implements StreamingSynthesizer {
     const rtf = audioSec > 0 ? computeMs / 1000 / audioSec : 0;
     const xRealtime = computeMs > 0 && audioSec > 0 ? (audioSec * 1000) / computeMs : 0;
 
-    return {
-      pcm,
-      pcm16,
-      sampleRate: SAMPLE_RATE,
-      timings,
-      computeMs,
-      audioSec,
-      rtf,
-      xRealtime,
-    };
+    return { pcm, pcm16, sampleRate: SAMPLE_RATE, timings, computeMs, audioSec, rtf, xRealtime };
   }
 
   /**
@@ -333,28 +316,19 @@ export class SpeechEngine implements StreamingSynthesizer {
     const tStart = nowMs();
 
     const len = this.writeText(trimmed);
-    const rc = this.exports.tts_begin(len, seed);
-    if (rc < 0) return;
+    if (this.exports.tts_begin(len, seed) < 0) return;
 
     let lastPieceIdx = 0;
 
-    const pullNext = (): {
-      pcm16: Int16Array;
-      pcm: Float32Array;
-      computeMs: number;
-      timings?: WordTiming[];
-      expectedTotalSamples?: number;
-    } | null => {
+    const pullNext = () => {
       const tStep = nowMs();
       const n = this.exports.tts_step();
       const computeMs = nowMs() - tStep;
       if (n <= 0) return null;
-      const view = new Int16Array(this.exports.memory.buffer, this.pcmPtr, n);
-      const pcm16 = view.slice();
+      const pcm16 = new Int16Array(this.exports.memory.buffer, this.pcmPtr, n).slice();
       const pcm = new Float32Array(n);
-      for (let i = 0; i < n; i++) {
-        pcm[i] = pcm16[i] * INV_I16;
-      }
+      for (let i = 0; i < n; i++) pcm[i] = pcm16[i] * INV_I16;
+
       const pieceIdx = this.exports.tts_piece_index();
       let timings: WordTiming[] | undefined;
       let expectedTotalSamples: number | undefined;
@@ -377,7 +351,6 @@ export class SpeechEngine implements StreamingSynthesizer {
           this.exports.tts_cancel();
           return;
         }
-        // Peek one tile ahead (~0.2 ms compute) to provide an exact `isFinal` flag
         const next = pullNext();
         const isFinal = next === null;
 
@@ -399,24 +372,18 @@ export class SpeechEngine implements StreamingSynthesizer {
 
         chunkIndex++;
         current = next;
-
-        // Yield microtask so cancellation / AbortSignal can preempt between every 64 ms tile
         await Promise.resolve();
       }
     } finally {
-      if (signal?.aborted) {
-        this.exports.tts_cancel();
-      }
+      if (signal?.aborted) this.exports.tts_cancel();
     }
   }
 
   /**
-   * Compute FNV-1a checksum over little-endian int16 PCM directly inside WASM
-   * (matches upstream reference parity harness).
+   * Compute FNV-1a checksum over little-endian Int16 PCM inside WASM for bit-exact parity checks.
    */
   checksum(text: string, seed = DEFAULT_SEED): { samples: number; hash: number } {
     const len = this.writeText(text);
-    // Reuse scratch tail of g_pcm_out for the 4-byte out_samples pointer
     const outSamplesPtr = this.pcmPtr;
     const hash = this.exports.tts_checksum(len, seed >>> 0, outSamplesPtr) >>> 0;
     const samples = new Int32Array(this.exports.memory.buffer, outSamplesPtr, 1)[0];
@@ -424,13 +391,9 @@ export class SpeechEngine implements StreamingSynthesizer {
   }
 
   /**
-   * Create a two-way (duplex) streaming session backed by this engine.
+   * Create a two-way (duplex) text-to-audio streaming session backed by this engine.
    */
   createDuplexStream(options?: DuplexOptions): DuplexSession {
     return new DuplexSession(this, options);
   }
-}
-
-export function createEngine(options?: EngineOptions): Promise<SpeechEngine> {
-  return SpeechEngine.create(options);
 }

@@ -24,6 +24,7 @@
   "files": [
     "dist",
     "dist-wasm",
+    "docs",
     "LICENSE",
     "NOTICE",
     "CMUDICT-LICENSE"
@@ -35,6 +36,18 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./engine": {
+      "types": "./dist/engine-entry.d.ts",
+      "import": "./dist/engine.js"
+    },
+    "./player": {
+      "types": "./dist/audio-player.d.ts",
+      "import": "./dist/player.js"
+    },
+    "./worker": {
+      "types": "./dist/worker-client.d.ts",
+      "import": "./dist/worker-client.js"
     }
   },
   "scripts": {

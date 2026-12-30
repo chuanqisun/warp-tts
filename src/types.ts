@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Core TypeScript types and constants for the WebAssembly neural speech engine
+// Core synthesis types and constants for warp-tts/engine (zero DOM or Web Audio dependencies)
+
+import type { DuplexSession } from './duplex.js';
 
 export const SAMPLE_RATE = 24000 as const;
 export const DEFAULT_SEED = 0x5eed1234;
@@ -23,11 +25,11 @@ export interface RuntimeCapabilities {
 export type WasmBinaryLoader = (filename: string) => Promise<ArrayBuffer | Uint8Array<ArrayBuffer>>;
 
 export interface EngineOptions {
-  /** Which WASM engine backend to load. Defaults to `'auto'` (prefers `wat-relaxed` -> `wat-simd128`). */
+  /** Which WASM backend to load. Defaults to `'auto'` (`wat-relaxed` -> `wat-simd128`). */
   backend?: BackendKind;
   /** Base URL or directory containing the compiled `dist-wasm/*.wasm` binaries. */
   wasmBaseUrl?: string | URL;
-  /** Custom binary loader (overrides default `fetch` / Node `fs` resolution). */
+  /** Custom binary loader overriding default `fetch` / Node `fs` resolution. */
   loadWasm?: WasmBinaryLoader;
 }
 
@@ -62,14 +64,14 @@ export interface WordTiming {
 export interface SynthesizeResult {
   /** Normalized mono Float32 PCM in `[-1, 1]` at 24 kHz. */
   pcm: Float32Array;
-  /** Bit-exact raw signed 16-bit PCM at 24 kHz. */
+  /** Bit-exact signed 16-bit PCM at 24 kHz. */
   pcm16: Int16Array;
   sampleRate: typeof SAMPLE_RATE;
-  /** Exact per-word timestamps derived from encoder durations. */
+  /** Per-word acoustic timestamps derived from encoder phoneme durations. */
   timings: WordTiming[];
-  /** Wall-clock compute time in milliseconds. */
+  /** Wall-clock synthesis compute time in milliseconds. */
   computeMs: number;
-  /** Generated audio duration in seconds. */
+  /** Synthesized audio duration in seconds. */
   audioSec: number;
   /** Real-Time Factor (`computeSec / audioSec`; lower is faster). */
   rtf: number;
@@ -78,34 +80,42 @@ export interface SynthesizeResult {
 }
 
 export interface AudioChunk {
-  /** Normalized mono Float32 PCM in `[-1, 1]` at 24 kHz, ready for Web Audio. */
+  /** Normalized mono Float32 PCM in `[-1, 1]` at 24 kHz. */
   pcm: Float32Array;
-  /** Bit-exact raw signed 16-bit PCM at 24 kHz. */
+  /** Bit-exact signed 16-bit PCM at 24 kHz. */
   pcm16: Int16Array;
   sampleRate: typeof SAMPLE_RATE;
   /** Zero-based tile index within this utterance. */
   chunkIndex: number;
-  /** Monotonic utterance identifier (useful for correlating chunks with cancellations). */
+  /** Monotonic utterance identifier for correlating chunks across cancellations. */
   utteranceId: number;
-  /** Text phrase synthesized for this utterance. */
+  /** Trimmed source text synthesized for this utterance. */
   text: string;
   /** True on the final chunk of this utterance. */
   isFinal: boolean;
-  /** Compute time for this chunk in milliseconds. */
+  /** Compute time for this tile in milliseconds. */
   computeMs: number;
   /** Time-to-first-audio in milliseconds (present on `chunkIndex === 0`). */
   ttfaMs?: number;
-  /** Per-word acoustic timestamps (present on `chunkIndex === 0` and whenever a new piece starts). */
+  /** Per-word acoustic timestamps (present on `chunkIndex === 0` and on new pieces). */
   timings?: WordTiming[];
   /** Expected total samples for synthesized piece(s) so far (present alongside `timings`). */
   expectedTotalSamples?: number;
 }
 
-export interface StreamingSynthesizer {
+/**
+ * Common synthesis interface implemented symmetrically by both `SpeechEngine` (in-process)
+ * and `WorkerClient` (dedicated Web Worker).
+ */
+export interface SpeechSynthesizer {
   readonly backend: ResolvedBackend;
   readonly initMs: number;
+  readonly sampleRate: typeof SAMPLE_RATE;
+  synthesize(text: string, options?: SynthesizeOptions): SynthesizeResult | Promise<SynthesizeResult>;
   synthesizeStream(text: string, options?: SynthesizeOptions): AsyncIterable<AudioChunk>;
+  createDuplexStream(options?: DuplexOptions): DuplexSession;
   cancel(): void;
+  dispose(): void;
 }
 
 export type DuplexMode = 'stream' | 'scrub';
@@ -114,15 +124,15 @@ export interface DuplexOptions {
   /** Base PRNG seed. Defaults to `0x5EED1234`. */
   seed?: number;
   /**
-   * `'stream'` (default): buffers incremental words/tokens into natural phrases and queues utterances smoothly.
-   * `'scrub'`: ultra-low-latency mode where each flush/replace preempts stale audio immediately.
+   * `'stream'` (default): buffers incremental words into natural phrases and queues smoothly.
+   * `'scrub'`: low-latency mode where incoming phrases preempt queued backlog immediately.
    */
   mode?: DuplexMode;
-  /** Minimum complete words before flushing in `'stream'` mode when no punctuation is seen. Defaults to `4` (`1` in `'scrub'`). */
+  /** Minimum complete words before flushing without punctuation. Defaults to `4` (`1` in `'scrub'`). */
   minWords?: number;
-  /** Maximum buffered characters before forcing a flush at a word boundary. Defaults to `140`. */
+  /** Maximum buffered characters before forcing a word-boundary flush. Defaults to `140`. */
   maxBufferChars?: number;
-  /** Debounce timeout (ms) to flush trailing buffered words if input pauses. Defaults to `80` (`0` in `'scrub'`). */
+  /** Debounce timeout (ms) to flush trailing words when input pauses. Defaults to `80` (`0` in `'scrub'`). */
   flushDelayMs?: number;
   /** External AbortSignal that permanently closes the duplex session when aborted. */
   signal?: AbortSignal;

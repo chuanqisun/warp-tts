@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, transformWithEsbuild, type Plugin } from 'vite';
 import { resolve, join } from 'node:path';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 
@@ -27,6 +27,31 @@ function resolveBase(): string {
 }
 
 const BASE_PATH = resolveBase();
+
+function minifyWorkletPlugin(): Plugin {
+  return {
+    name: 'minify-worklet-code',
+    enforce: 'pre',
+    apply: 'build',
+    async transform(code, id) {
+      if (!id.endsWith('worklet-processor.ts')) return null;
+      const match = code.match(/export const PCM_WORKLET_CODE(?::\s*string)?\s*=\s*\/\* js \*\/\s*`([\s\S]*?)`;/);
+      if (!match) return null;
+      const body = match[1].replace(/\$\{PCM_WORKLET_NAME\}/g, 'warp-pcm-processor');
+      const min = await transformWithEsbuild(body, 'worklet.js', {
+        loader: 'js',
+        minify: true,
+        target: 'es2022',
+      });
+      return {
+        code:
+          `export const PCM_WORKLET_NAME = 'warp-pcm-processor';\n` +
+          `export const PCM_WORKLET_CODE = ${JSON.stringify(min.code.trim())};\n`,
+        map: { mappings: '' },
+      };
+    },
+  };
+}
 
 function buttonSoundsPlugin(): Plugin {
   let middlewareBase = '/';
@@ -120,11 +145,14 @@ function wasmAssetsPlugin(): Plugin {
 
 export default defineConfig({
   base: BASE_PATH,
-  plugins: [wasmAssetsPlugin(), buttonSoundsPlugin()],
+  plugins: [minifyWorkletPlugin(), wasmAssetsPlugin(), buttonSoundsPlugin()],
   resolve: {
-    alias: {
-      'warp-tts': resolve(__dirname, '../src/index.ts'),
-    },
+    alias: [
+      { find: 'warp-tts/engine', replacement: resolve(__dirname, '../src/engine-entry.ts') },
+      { find: 'warp-tts/player', replacement: resolve(__dirname, '../src/audio-player.ts') },
+      { find: 'warp-tts/worker', replacement: resolve(__dirname, '../src/worker-client.ts') },
+      { find: 'warp-tts', replacement: resolve(__dirname, '../src/index.ts') },
+    ],
   },
   server: {
     fs: {

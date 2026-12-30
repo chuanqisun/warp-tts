@@ -59,12 +59,11 @@
       speakBtn.disabled = false;
 
       let abort;
-      speakBtn.addEventListener('click', async () => {
+      speakBtn.addEventListener('click', () => {
         abort?.abort();
         abort = new AbortController();
-        await player.unlock();
-        player.clear();
-        await player.playStream(engine.synthesizeStream(text.value, { signal: abort.signal }));
+        player.stop();
+        void player.play(engine.synthesizeStream(text.value, { signal: abort.signal }));
       });
     </script>
   </body>

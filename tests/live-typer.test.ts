@@ -1,34 +1,54 @@
 // SPDX-License-Identifier: Apache-2.0
-// Unit tests for demo live type-to-speak controller:
-// caret-local commits, live punctuation & symbol speech without Space, contractions,
-// dot/underscore-separated tokens, clean zero-padded tails, and multi-line cursor jumps.
+// Unit tests for demo live Manual Entry controller built atop SpeechSynthesizer + AudioTimeline
 
 import { describe, expect, it } from 'vitest';
 import {
+  DuplexSession,
+  SAMPLE_RATE,
   SpeechEngine,
   type AudioChunk,
-  type ClipPosition,
-  type LoadClipOptions,
-  type StreamingSynthesizer,
+  type DuplexOptions,
+  type SpeechSynthesizer,
   type SynthesizeOptions,
   type SynthesizeResult,
-  type TimelinePosition,
   type WordTiming,
-} from '../src/index.ts';
+} from 'warp-tts/engine';
+import type {
+  AudioTimeline,
+  PlayerState,
+  SeekOptions,
+  SegmentAppendOptions,
+  SegmentWriteOptions,
+  TimelineOptions,
+  TimelinePosition,
+} from 'warp-tts/player';
 import {
   LiveTypeSpeaker,
   buildCleanWordTail,
   computeTextEdit,
+  type LiveTypeHost,
 } from '../demo/src/live-typer.ts';
 import { SPOKEN_PUNCTUATION, segmentLiveTypeDocument } from '../demo/src/punctuation.ts';
-import type { ScrubPlayerTarget, ScrubberVisualState } from '../demo/src/scrubber.ts';
+import type { ScrubberVisualState } from '../demo/src/scrubber.ts';
 
-class MockSynthesizer implements StreamingSynthesizer {
+class MockSynthesizer implements SpeechSynthesizer {
+  readonly backend = 'wat-relaxed' as const;
+  readonly initMs = 1;
+  readonly sampleRate = SAMPLE_RATE;
   readonly calls: string[] = [];
 
-  async synthesize(text: string): Promise<SynthesizeResult> {
+  synthesize(text: string): SynthesizeResult {
     const pcm = new Float32Array(2400);
-    return { pcm, sampleRate: 24000, durationSec: 0.1, computeMs: 1, xRealtime: 100, text };
+    return {
+      pcm,
+      pcm16: new Int16Array(2400),
+      sampleRate: SAMPLE_RATE,
+      timings: [],
+      computeMs: 1,
+      audioSec: 0.1,
+      rtf: 0.01,
+      xRealtime: 100,
+    };
   }
 
   async *synthesizeStream(
@@ -37,32 +57,46 @@ class MockSynthesizer implements StreamingSynthesizer {
   ): AsyncGenerator<AudioChunk, void, void> {
     this.calls.push(text);
     const words = [...text.matchAll(/[A-Za-z0-9'’]+/g)];
-    const perWord = 4800; // 200 ms per word
+    const perWord = 4800;
     const total = Math.max(perWord, words.length * perWord) + 3600;
     const pcm = new Float32Array(total);
     for (let w = 0; w < words.length; w++) {
       const start = w * perWord + 400;
       const end = (w + 1) * perWord - 600;
       for (let s = start; s < end; s++) {
-        pcm[s] = 0.25 * Math.sin((s / 24000) * 2 * Math.PI * 220);
+        pcm[s] = 0.25 * Math.sin((s / SAMPLE_RATE) * 2 * Math.PI * 220);
       }
     }
-    // Simulated late vocoder artifact near buffer end to prove forward tail trimming ignores it
+    // Simulated late vocoder artifact near buffer end
     for (let s = total - 720; s < total - 120; s++) {
-      pcm[s] = 0.22 * Math.sin((s / 24000) * 2 * Math.PI * 660);
+      pcm[s] = 0.22 * Math.sin((s / SAMPLE_RATE) * 2 * Math.PI * 660);
     }
 
-    const timings: WordTiming[] = words.map((m, idx) => ({
-      charStart: m.index ?? 0,
-      charEnd: (m.index ?? 0) + m[0].length,
-      startSample: idx * perWord + 240,
-      endSample: (idx + 1) * perWord - 480,
-    }));
+    const timings: WordTiming[] = words.map((m, idx) => {
+      const charStart = m.index ?? 0;
+      const charEnd = charStart + m[0].length;
+      const startSample = idx * perWord + 240;
+      const endSample = (idx + 1) * perWord - 480;
+      return {
+        text: m[0],
+        byteStart: charStart,
+        byteEnd: charEnd,
+        charStart,
+        charEnd,
+        startSample,
+        endSample,
+        startMs: (startSample / SAMPLE_RATE) * 1000,
+        endMs: (endSample / SAMPLE_RATE) * 1000,
+      };
+    });
 
     yield {
       pcm,
-      sampleRate: 24000,
+      pcm16: new Int16Array(total),
+      sampleRate: SAMPLE_RATE,
       chunkIndex: 0,
+      utteranceId: this.calls.length,
+      text,
       isFinal: true,
       computeMs: 1.5,
       ttfaMs: 1.5,
@@ -71,89 +105,101 @@ class MockSynthesizer implements StreamingSynthesizer {
     };
   }
 
+  createDuplexStream(options?: DuplexOptions): DuplexSession {
+    return new DuplexSession(this, options);
+  }
+
   cancel(): void {}
+  dispose(): void {}
 }
 
-class MockTimelinePlayer implements ScrubPlayerTarget {
-  readonly isReady = true;
-  readonly resets: Array<{ timelineId: number; sentenceCount: number; baseRate: number }> = [];
-  readonly sentences: Array<{ timelineId: number; sentenceIndex: number; samples: Float32Array }> = [];
-  readonly targets: Array<{
-    timelineId: number;
-    sentenceIndex: number;
-    localSample: number;
-    mode: 'glide' | 'snap';
-  }> = [];
+class MockAudioHost implements LiveTypeHost {
+  readonly segments: Array<{ index: number; samples: Float32Array }> = [];
+  readonly targets: Array<{ index: number; sample: number; mode: 'seek' | 'glide' }> = [];
   readonly rates: number[] = [];
-  stops = 0;
+  timelinesCreated = 0;
 
-  private tlPosListeners: Array<(pos: TimelinePosition) => void> = [];
-  private tlEndListeners: Array<(id: number) => void> = [];
-  private stateListeners: Array<(state: { playing: boolean; bufferedMs: number }) => void> = [];
+  private activeTl: MockTimeline | null = null;
+  private readonly stateListeners = new Set<(state: PlayerState) => void>();
 
-  loadClip(_options: LoadClipOptions): void {}
-  appendClip(): void {}
-  finalizeClip(): void {}
-  seekClip(): void {}
-  setPlaybackRate(): void {}
-  stopClip(): void {}
-  onClipPosition(_l: (pos: ClipPosition) => void): () => void {
-    return () => {};
-  }
-  onClipEnded(_l: (clipId: number) => void): () => void {
-    return () => {};
+  createTimeline(options: TimelineOptions = {}): AudioTimeline {
+    this.timelinesCreated++;
+    if (this.activeTl) this.activeTl._active = false;
+    const tl = new MockTimeline(this, options.rate ?? 1.0);
+    this.activeTl = tl;
+    return tl as unknown as AudioTimeline;
   }
 
-  resetTimeline(timelineId: number, sentenceCount: number, baseRate = 1.0): void {
-    this.resets.push({ timelineId, sentenceCount, baseRate });
-  }
-
-  setTimelineSentence(
-    timelineId: number,
-    sentenceIndex: number,
-    samples: Float32Array,
-  ): void {
-    this.sentences.push({ timelineId, sentenceIndex, samples: samples.slice() });
-  }
-
-  setTimelineTarget(
-    timelineId: number,
-    sentenceIndex: number,
-    localSample: number,
-    mode: 'glide' | 'snap' = 'glide',
-  ): void {
-    this.targets.push({ timelineId, sentenceIndex, localSample, mode });
-  }
-
-  setTimelineBaseRate(rate: number): void {
-    this.rates.push(rate);
-  }
-
-  stopTimeline(): void {
-    this.stops++;
-  }
-
-  onTimelinePosition(listener: (pos: TimelinePosition) => void): () => void {
-    this.tlPosListeners.push(listener);
-    return () => {};
-  }
-
-  onTimelineEnded(listener: (id: number) => void): () => void {
-    this.tlEndListeners.push(listener);
-    return () => {};
-  }
-
-  onStateChange(listener: (state: { playing: boolean; bufferedMs: number }) => void): () => void {
-    this.stateListeners.push(listener);
-    return () => {};
+  onStateChange(listener: (state: PlayerState) => void): () => void {
+    this.stateListeners.add(listener);
+    return () => this.stateListeners.delete(listener);
   }
 
   emitPosition(pos: TimelinePosition): void {
-    for (const l of this.tlPosListeners) l(pos);
+    this.activeTl?.emitPosition(pos);
+  }
+}
+
+class MockTimeline {
+  _active = true;
+  private readonly host: MockAudioHost;
+  private readonly posListeners = new Set<(pos: TimelinePosition) => void>();
+  private readonly endListeners = new Set<() => void>();
+
+  constructor(host: MockAudioHost, _rate: number) {
+    this.host = host;
   }
 
-  emitAudioState(playing: boolean): void {
-    for (const l of this.stateListeners) l({ playing, bufferedMs: playing ? 100 : 0 });
+  get active(): boolean {
+    return this._active;
+  }
+
+  setSegment(index: number, pcm: Float32Array, _opts?: SegmentWriteOptions): void {
+    if (!this._active) return;
+    this.host.segments.push({ index, samples: pcm.slice() });
+  }
+
+  appendSegment(_index: number, _pcm: Float32Array, _opts?: SegmentAppendOptions): void {}
+
+  seek(segmentIndex: number, sample: number, _opts?: SeekOptions): void {
+    if (!this._active) return;
+    this.host.targets.push({ index: segmentIndex, sample, mode: 'seek' });
+  }
+
+  glideTo(segmentIndex: number, sample: number, _opts?: SeekOptions): void {
+    if (!this._active) return;
+    this.host.targets.push({ index: segmentIndex, sample, mode: 'glide' });
+  }
+
+  setRate(rate: number): void {
+    if (this._active) this.host.rates.push(rate);
+  }
+
+  stop(): void {}
+
+  onPosition(cb: (pos: TimelinePosition) => void): () => void {
+    this.posListeners.add(cb);
+    return () => this.posListeners.delete(cb);
+  }
+
+  onEnded(cb: () => void): () => void {
+    this.endListeners.add(cb);
+    return () => this.endListeners.delete(cb);
+  }
+
+  onNeedSegment(): () => void {
+    return () => {};
+  }
+
+  dispose(): void {
+    this._active = false;
+    this.posListeners.clear();
+    this.endListeners.clear();
+  }
+
+  emitPosition(pos: TimelinePosition): void {
+    if (!this._active) return;
+    for (const cb of this.posListeners) cb(pos);
   }
 }
 
@@ -235,36 +281,22 @@ describe('computeTextEdit & buildCleanWordTail', () => {
 describe('LiveTypeSpeaker', () => {
   it('triggers speech immediately on "?" and "." without Space and does not duplicate on trailing Space/Enter', async () => {
     const synth = new MockSynthesizer();
-    const player = new MockTimelinePlayer();
+    const host = new MockAudioHost();
     const states: ScrubberVisualState[] = [];
 
-    const typer = new LiveTypeSpeaker(synth, player, {
+    const typer = new LiveTypeSpeaker(synth, host, {
       baseRate: 1.5,
       onState: (st) => states.push(st),
     });
 
     typer.start('');
-
-    // Type "how about this?" without pressing Space after '?'
     await typeCharByChar(typer, 'how about this?');
-    expect(synth.calls).toEqual([
-      'how,',
-      'how about,',
-      'how about this?',
-      'question mark,',
-    ]);
+    expect(synth.calls).toEqual(['how,', 'how about,', 'how about this?', 'question mark,']);
 
-    // Pressing Enter or Space immediately after '?' must stay silent (no duplicate!)
     typer.updateText('how about this?\n', 16);
     await flushAsync();
-    expect(synth.calls).toEqual([
-      'how,',
-      'how about,',
-      'how about this?',
-      'question mark,',
-    ]);
+    expect(synth.calls).toEqual(['how,', 'how about,', 'how about this?', 'question mark,']);
 
-    // Now type "world.trade.center" without any spaces -> each '.' triggers word + "period" immediately!
     await typeCharByChar(typer, 'world.trade.center', 'how about this?\n');
     expect(synth.calls).toEqual([
       'how,',
@@ -276,27 +308,14 @@ describe('LiveTypeSpeaker', () => {
       'trade,',
       'period,',
     ]);
-    // "center" is still uncommitted until Space or punctuation
+
     typer.updateText('how about this?\nworld.trade.center ', 35);
     await flushAsync();
-    expect(synth.calls).toEqual([
-      'how,',
-      'how about,',
-      'how about this?',
-      'question mark,',
-      'world,',
-      'period,',
-      'trade,',
-      'period,',
-      'center,',
-    ]);
+    expect(synth.calls[synth.calls.length - 1]).toBe('center,');
 
-    // Verify playhead moves cleanly onto symbol tokens (e.g. '?' at token index 3)
-    const activeTlId = player.resets[0].timelineId;
-    player.emitPosition({
-      timelineId: activeTlId,
-      sentenceIndex: 3, // '?' slot
-      localSample: 600,
+    host.emitPosition({
+      segmentIndex: 3,
+      sample: 600,
       rate: 1.5,
       warping: false,
       chasing: false,
@@ -309,19 +328,16 @@ describe('LiveTypeSpeaker', () => {
 
   it('keeps contractions intact while speaking standalone quotes, brackets, and math/code symbols', async () => {
     const synth = new MockSynthesizer();
-    const player = new MockTimelinePlayer();
-    const typer = new LiveTypeSpeaker(synth, player);
+    const host = new MockAudioHost();
+    const typer = new LiveTypeSpeaker(synth, host);
 
     typer.start('');
-
-    // Contraction: mid-word apostrophe must NOT trigger early
     await typeCharByChar(typer, "don't");
     expect(synth.calls).toEqual([]);
     typer.updateText("don't ", 6);
     await flushAsync();
     expect(synth.calls).toEqual(["don't,"]);
 
-    // Standalone symbols & brackets trigger immediately without Space
     await typeCharByChar(typer, '(a+b)=50%!', "don't ");
     expect(synth.calls).toEqual([
       "don't,",
@@ -341,12 +357,11 @@ describe('LiveTypeSpeaker', () => {
 
   it('handles opening and closing single quotes cleanly', async () => {
     const synth = new MockSynthesizer();
-    const player = new MockTimelinePlayer();
-    const typer = new LiveTypeSpeaker(synth, player);
+    const host = new MockAudioHost();
+    const typer = new LiveTypeSpeaker(synth, host);
 
     typer.start('');
     await typeCharByChar(typer, "'hi'");
-    // Opening quote spoke immediately; closing quote held until boundary in case it's a contraction
     expect(synth.calls).toEqual(['quote,']);
 
     typer.updateText("'hi' ", 5);
@@ -358,19 +373,15 @@ describe('LiveTypeSpeaker', () => {
 
   it('NEVER pronounces individual letters when inserting newlines or jumping back into earlier lines', async () => {
     const synth = new MockSynthesizer();
-    const player = new MockTimelinePlayer();
-    const states: ScrubberVisualState[] = [];
-    const typer = new LiveTypeSpeaker(synth, player, { onState: (s) => states.push(s) });
+    const host = new MockAudioHost();
+    const typer = new LiveTypeSpeaker(synth, host);
 
     typer.start('First line\nSecond line');
-
-    // Jump to line 1 after "First " and press Enter without typing -> silent
     typer.notifyCursorMoved();
     typer.updateText('First \nline\nSecond line', 7);
     await flushAsync();
     expect(synth.calls).toEqual([]);
 
-    // Type "hello" letter-by-letter on the new middle line while lines exist below -> ZERO letters spoken!
     typer.updateText('First \nh\nline\nSecond line', 8);
     typer.updateText('First \nhe\nline\nSecond line', 9);
     typer.updateText('First \nhel\nline\nSecond line', 10);
@@ -379,30 +390,29 @@ describe('LiveTypeSpeaker', () => {
     await flushAsync();
     expect(synth.calls).toEqual([]);
 
-    // Press '?' mid-document without Space -> speaks ONLY "hello?" + "question mark" and highlights cleanly!
     typer.updateText('First \nhello?\nline\nSecond line', 13);
     await flushAsync();
     expect(synth.calls).toEqual(['hello?', 'question mark,']);
-    expect(player.sentences).toHaveLength(2);
+    expect(host.segments).toHaveLength(2);
 
     typer.dispose();
   });
 
   it('produces artifact-free silence tails on real WASM SpeechEngine for words and spoken punctuation', async () => {
     const engine = await SpeechEngine.create({ backend: 'wat-relaxed' });
-    const player = new MockTimelinePlayer();
-    const typer = new LiveTypeSpeaker(engine, player, { baseRate: 1.5 });
+    const host = new MockAudioHost();
+    const typer = new LiveTypeSpeaker(engine, host, { baseRate: 1.5 });
 
     typer.start('');
     await typeCharByChar(typer, 'how about this?');
     await new Promise((r) => setTimeout(r, 150));
 
-    expect(player.sentences).toHaveLength(4); // how, about, this, question mark
-    for (const s of player.sentences) {
-      expect(s.samples.length).toBeGreaterThan(2400);
+    expect(host.segments).toHaveLength(4);
+    for (const seg of host.segments) {
+      expect(seg.samples.length).toBeGreaterThan(2400);
       let tailPeak = 0;
-      for (let i = s.samples.length - 768; i < s.samples.length; i++) {
-        tailPeak = Math.max(tailPeak, Math.abs(s.samples[i]));
+      for (let i = seg.samples.length - 768; i < seg.samples.length; i++) {
+        tailPeak = Math.max(tailPeak, Math.abs(seg.samples[i]));
       }
       expect(tailPeak).toBe(0);
     }

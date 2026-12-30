@@ -14,7 +14,10 @@
     "moduleDetection": "force",
     "noEmit": true,
     "paths": {
-      "warp-tts": ["../src/index.ts"]
+      "warp-tts": ["../src/index.ts"],
+      "warp-tts/engine": ["../src/engine-entry.ts"],
+      "warp-tts/player": ["../src/audio-player.ts"],
+      "warp-tts/worker": ["../src/worker-client.ts"]
     },
 
     /* Linting */
