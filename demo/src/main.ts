@@ -95,13 +95,19 @@ app.innerHTML = `
         <button id="speed-btn" class="ctl ctl-mono" type="button" title="Cycle reading speed">1.5×</button>
         <button id="type-btn" class="ctl" type="button" title="Live type-to-speak mode">Type</button>
         <button id="stop-btn" class="ctl" type="button" title="Stop speech (Esc)">Stop</button>
-        <select id="backend-select" class="ctl-select" aria-label="WASM Engine Backend">
-          <option value="auto">Auto</option>
-          <option value="wat-relaxed">WAT Relaxed</option>
-          <option value="wat-simd128">WAT SIMD128</option>
-          <option value="c-relaxed">C23 Relaxed</option>
-          <option value="c-simd128">C23 SIMD128</option>
-        </select>
+        <label class="ctl ctl-select-wrap" title="Select WebAssembly engine backend">
+          <span id="backend-label">Auto</span>
+          <svg class="ctl-caret" viewBox="0 0 10 6" aria-hidden="true">
+            <path d="M1 1.25 5 4.75 9 1.25" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <select id="backend-select" class="ctl-select" aria-label="WASM Engine Backend">
+            <option value="auto">Auto</option>
+            <option value="wat-relaxed">WAT Relaxed</option>
+            <option value="wat-simd128">WAT SIMD128</option>
+            <option value="c-relaxed">C23 Relaxed</option>
+            <option value="c-simd128">C23 SIMD128</option>
+          </select>
+        </label>
       </div>
     </div>
   </header>
@@ -140,6 +146,7 @@ const passageTabs = document.querySelector<HTMLDivElement>('#passage-tabs')!;
 const speedBtn = document.querySelector<HTMLButtonElement>('#speed-btn')!;
 const typeBtn = document.querySelector<HTMLButtonElement>('#type-btn')!;
 const stopBtn = document.querySelector<HTMLButtonElement>('#stop-btn')!;
+const backendLabel = document.querySelector<HTMLSpanElement>('#backend-label')!;
 const backendSelect = document.querySelector<HTMLSelectElement>('#backend-select')!;
 const passageTitle = document.querySelector<HTMLHeadingElement>('#passage-title')!;
 const proseSlot = document.querySelector<HTMLDivElement>('#prose-slot')!;
@@ -884,6 +891,7 @@ stopBtn.addEventListener('click', () => {
 
 backendSelect.addEventListener('change', () => {
   const next = backendSelect.value as BackendKind;
+  backendLabel.textContent = backendSelect.selectedOptions[0]?.textContent ?? 'Auto';
   if (next !== currentBackend) void initEngine(next);
 });
 
