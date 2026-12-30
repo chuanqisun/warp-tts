@@ -8,7 +8,12 @@ import {
   pointerAngleToDetentIndex,
 } from '../demo/src/controls.ts';
 import { computePeakNormGain } from '../demo/src/haptics.ts';
-import { SPECTRUM_COLS, formatTelemetryDigits, mapFftBinsToBands } from '../demo/src/spectrum.ts';
+import {
+  SPECTRUM_COLS,
+  computeLatencyLcdLayout,
+  formatTelemetryDigits,
+  mapFftBinsToBands,
+} from '../demo/src/spectrum.ts';
 
 describe('Rotary dial detent math', () => {
   it('maps discrete speed stops symmetrically from -135 deg to +135 deg', () => {
@@ -78,12 +83,33 @@ describe('AnalyserNode vocal spectrum band mapper', () => {
       latChars: [' ', '0', '6'],
       latDotAfter: 1,
     });
+    expect(formatTelemetryDigits(4.0, 9.96)).toEqual({
+      rateChars: ['4', '0', '0'],
+      rateDotAfter: 0,
+      latChars: [' ', '1', '0'],
+      latDotAfter: -1,
+    });
     expect(formatTelemetryDigits(4.0, 19.4)).toEqual({
       rateChars: ['4', '0', '0'],
       rateDotAfter: 0,
       latChars: [' ', '1', '9'],
       latDotAfter: -1,
     });
+  });
+
+  it('keeps latency 7-segment digit pitch uniform and layout-stable for decimal and integer values', () => {
+    for (const [w, h] of [
+      [258, 32],
+      [164, 26],
+    ] as const) {
+      const a = computeLatencyLcdLayout(w, h);
+      const b = computeLatencyLcdLayout(w, h);
+      expect(a).toEqual(b);
+      expect(a.digitXs[1] - a.digitXs[0]).toBeCloseTo(a.digitXs[2] - a.digitXs[1], 6);
+      expect(a.dotX).toBeGreaterThan(a.digitXs[1]);
+      expect(a.dotX + a.dotSize).toBeLessThan(a.digitXs[2]);
+      expect(a.unitX).toBeGreaterThan(a.digitXs[2]);
+    }
   });
 });
 

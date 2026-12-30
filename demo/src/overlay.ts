@@ -83,9 +83,9 @@ export class FocusOverlay {
       const rects = span.getClientRects();
       const r = rects.length > 0 ? rects[0] : span.getBoundingClientRect();
       const x = r.left - slotRect.left - 3;
-      const y = r.top - slotRect.top + 1;
+      const y = r.top - slotRect.top - 1;
       const w = r.width + 6;
-      const h = Math.max(16, r.height - 2);
+      const h = Math.max(18, r.height + 2);
       const cy = y + h * 0.5;
       if (!Number.isNaN(lastCenterY) && Math.abs(cy - lastCenterY) > h * 0.48) lineIdx++;
       lastCenterY = cy;

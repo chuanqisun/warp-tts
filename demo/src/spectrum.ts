@@ -485,7 +485,7 @@ function drawMicroBar(
 }
 
 /**
- * Pure formatting helper for 3-digit 7-segment rate (`X.XX`) and latency (`XX.X` or `XXX`).
+ * Pure formatting helper for 3-digit 7-segment rate (`X.XX`) and latency (`X.X` or `XXX`).
  */
 export function formatTelemetryDigits(
   rate: number,
@@ -498,8 +498,8 @@ export function formatTelemetryDigits(
   if (latencyMs === null || !Number.isFinite(latencyMs)) {
     return { rateChars, rateDotAfter: 0, latChars: [' ', '-', '-'], latDotAfter: -1 };
   }
-  if (latencyMs < 10) {
-    const lStr = latencyMs.toFixed(1); // "0.6" .. "9.9"
+  if (latencyMs < 9.95) {
+    const lStr = Math.max(0, latencyMs).toFixed(1); // "0.0" .. "9.9"
     return { rateChars, rateDotAfter: 0, latChars: [' ', lStr[0], lStr[2]], latDotAfter: 1 };
   }
   const rounded = Math.min(999, Math.round(latencyMs));
@@ -510,6 +510,36 @@ export function formatTelemetryDigits(
     latChars: [padded[0], padded[1], padded[2]],
     latDotAfter: -1,
   };
+}
+
+/**
+ * Fixed etched glass geometry for the 3-digit LATENCY LCD bay.
+ * Coordinates depend solely on canvas dimensions so switching between `X.X ms`, `XX ms`,
+ * `XXX ms`, and `-- ms` never shifts any digit, decimal electrode, or unit label.
+ */
+export function computeLatencyLcdLayout(
+  w: number,
+  h: number,
+): { digitXs: [number, number, number]; dotX: number; dotSize: number; unitX: number } {
+  const compact = w < 210;
+  const midX = Math.round(w * (compact ? 0.53 : 0.52));
+  const lBayX = midX + (compact ? 6 : 8);
+  const digitH = compact ? Math.min(14.5, h - 9) : Math.min(17.5, h - 13.5);
+  const digitW = digitH * 0.52;
+  const latGap = compact ? 3.3 : 4.2;
+  const latStep = digitW + latGap;
+  const dotSize = Math.max(1.6, Math.min(2.05, digitH * 0.12));
+  const latDigitsW = 2 * latStep + digitW;
+  const msW = compact ? 10.5 : 12.5;
+  const latAreaLeft = compact ? lBayX : lBayX + 22;
+  const latAreaRight = w - (compact ? 5 : 8);
+  const lStartX = latAreaLeft + Math.max(0, (latAreaRight - latAreaLeft - (latDigitsW + 2.5 + msW)) * 0.5);
+  const slantBottomOffset = digitH * 0.5 * 0.105;
+
+  const digitXs: [number, number, number] = [lStartX, lStartX + latStep, lStartX + 2 * latStep];
+  const dotX = digitXs[1] + digitW - slantBottomOffset + (latGap - dotSize) * 0.5;
+  const unitX = lStartX + latDigitsW + 2.5;
+  return { digitXs, dotX, dotSize, unitX };
 }
 
 /**
@@ -697,22 +727,13 @@ export class VintageTelemetryLcd {
       ctx.fillText('SYN', lBayX, 14.2);
     }
 
-    const latDotGap = latDotAfter === 1 ? (compact ? 1.8 : 2.1) : 0;
-    const latDigitsW = 2 * digitStep + digitW + latDotGap;
-    const msW = compact ? 10.5 : 12.5;
-    const latAreaLeft = compact ? lBayX : lBayX + 22;
-    const latAreaRight = w - (compact ? 5 : 8);
-    const lStartX = latAreaLeft + Math.max(0, (latAreaRight - latAreaLeft - (latDigitsW + 2.5 + msW)) * 0.5);
+    const { digitXs, dotX, dotSize: latDotSize, unitX: lUnitX } = computeLatencyLcdLayout(w, h);
 
     for (let i = 0; i < 3; i++) {
-      const dx = lStartX + i * digitStep + (latDotAfter === 1 && i === 2 ? latDotGap : 0);
-      drawSevenSegDigit(ctx, dx, digitY, digitW, digitH, latChars[i]);
-      if (i === 1) {
-        drawDecimalDot(ctx, dx + digitW + 0.85, digitY + digitH - dotSize, dotSize, latDotAfter === 1);
-      }
+      drawSevenSegDigit(ctx, digitXs[i], digitY, digitW, digitH, latChars[i]);
     }
+    drawDecimalDot(ctx, dotX, digitY + digitH - latDotSize, latDotSize, latDotAfter === 1);
 
-    const lUnitX = lStartX + latDigitsW + 2.5;
     ctx.font = `700 ${compact ? 7 : 7.5}px ui-monospace, SFMono-Regular, Menlo, monospace`;
     ctx.textBaseline = 'bottom';
     ctx.fillStyle = this.state.latencyMs !== null ? LCD_INK_ON : LCD_INK_DIM;

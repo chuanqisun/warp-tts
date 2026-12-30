@@ -20,6 +20,7 @@ import killStopUrl from './assets/hw/kill-stop.png';
 import knobGunmetalUrl from './assets/hw/knob-gunmetal.png';
 import knobPinkBezelUrl from './assets/hw/knob-pink-bezel.png';
 import knobPinkRotorUrl from './assets/hw/knob-pink-rotor.png';
+import rockerMidUrl from './assets/hw/rocker-mid.png';
 import rockerOffUrl from './assets/hw/rocker-off.png';
 import rockerOnUrl from './assets/hw/rocker-on.png';
 import toggleDownUrl from './assets/hw/toggle-down.png';
@@ -165,6 +166,39 @@ function buildGainTicksHtml(): string {
   `;
 }
 
+function buildSpeakerGrilleSvg(): string {
+  const cols = 15;
+  const rows = 5;
+  const pitch = 8;
+  const start = 13;
+  const r = 1.8;
+  const holes: string[] = [];
+  for (let row = 0; row < rows; row++) {
+    const cy = start + row * pitch;
+    const hiCy = (cy + 0.65).toFixed(2);
+    for (let col = 0; col < cols; col++) {
+      const cx = start + col * pitch;
+      holes.push(
+        `<circle class="grille-hole-hi" cx="${cx}" cy="${hiCy}" r="${r}" />` +
+          `<circle class="grille-hole-well" cx="${cx}" cy="${cy}" r="${r}" />` +
+          `<circle cx="${cx}" cy="${cy}" r="${r}" fill="url(#grille-bore-depth)" />`,
+      );
+    }
+  }
+  return `
+    <svg class="grille-svg" width="138" height="58" viewBox="0 0 138 58" shape-rendering="geometricPrecision" aria-hidden="true">
+      <defs>
+        <linearGradient id="grille-bore-depth" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#000000" stop-opacity="0.72" />
+          <stop offset="48%" stop-color="#000000" stop-opacity="0.18" />
+          <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+        </linearGradient>
+      </defs>
+      ${holes.join('')}
+    </svg>
+  `;
+}
+
 function buildCoreButtonsHtml(): string {
   return CORE_OPTIONS.map(
     (opt, idx) => `
@@ -181,6 +215,88 @@ function buildCoreButtonsHtml(): string {
 const screwHtml = (pos: string) =>
   `<span class="screw-slot ${pos}" aria-hidden="true"><img src="${torxScrewUrl}" alt="" draggable="false" /></span>`;
 
+/**
+ * Hardware-fabricated version of the 3-ring Doppler emblem matching the chassis material:
+ * - `beige`: stamped/recessed satin charcoal grooves with lower rim catchlight + domed enamel jewel core.
+ * - `metal`: precision brushed-titanium raised/inlaid rings with deep cast shadow + domed enamel jewel core.
+ */
+function buildHardwareEmblemSvg(variant: 'beige' | 'metal'): string {
+  const p = `warp-emb-${variant}`;
+  const isBeige = variant === 'beige';
+  const rings = `
+    <circle cx="64" cy="64" r="54" />
+    <circle cx="72.5" cy="64" r="37.5" />
+    <circle cx="79.5" cy="64" r="22.5" />
+  `;
+
+  if (isBeige) {
+    return `
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+        <defs>
+          <linearGradient id="${p}-ink" x1="20%" y1="0%" x2="80%" y2="100%">
+            <stop offset="0%" stop-color="#14120e" />
+            <stop offset="55%" stop-color="#28251f" />
+            <stop offset="100%" stop-color="#3a362d" />
+          </linearGradient>
+          <radialGradient id="${p}-jewel" cx="35%" cy="28%" r="70%">
+            <stop offset="0%" stop-color="#ffb8dc" />
+            <stop offset="32%" stop-color="#ff2e93" />
+            <stop offset="82%" stop-color="#b80d60" />
+            <stop offset="100%" stop-color="#6e0537" />
+          </radialGradient>
+        </defs>
+        <!-- Recessed lower catchlight lip (top-down studio light on ABS plastic) -->
+        <g transform="translate(0, 4.2)" stroke="rgba(255, 253, 246, 0.9)" stroke-width="5.8">${rings}</g>
+        <!-- Subtle upper cavity wall shadow -->
+        <g transform="translate(0, -2.4)" stroke="rgba(22, 18, 12, 0.34)" stroke-width="5.8">${rings}</g>
+        <!-- Deep stamped satin charcoal groove fill -->
+        <g stroke="url(#${p}-ink)" stroke-width="5.6" stroke-opacity="0.92">${rings}</g>
+        <!-- Countersunk enamel jewel pocket -->
+        <circle cx="84.5" cy="67.5" r="10.8" fill="rgba(255, 253, 246, 0.85)" />
+        <circle cx="84.5" cy="62.4" r="10.8" fill="rgba(24, 20, 14, 0.48)" />
+        <!-- Domed glossy hot-pink enamel jewel inlay -->
+        <circle cx="84.5" cy="64" r="9.4" fill="url(#${p}-jewel)" />
+        <circle cx="84.5" cy="64" r="9.4" stroke="rgba(20, 14, 12, 0.35)" stroke-width="1.2" />
+        <ellipse cx="81.6" cy="60.4" rx="2.7" ry="1.8" transform="rotate(-28 81.6 60.4)" fill="rgba(255, 255, 255, 0.78)" />
+      </svg>
+    `;
+  }
+
+  return `
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+      <defs>
+        <linearGradient id="${p}-metal" x1="15%" y1="0%" x2="85%" y2="100%">
+          <stop offset="0%" stop-color="#ffffff" />
+          <stop offset="38%" stop-color="#dde2ec" />
+          <stop offset="72%" stop-color="#b4bccb" />
+          <stop offset="100%" stop-color="#d5dce8" />
+        </linearGradient>
+        <radialGradient id="${p}-jewel" cx="35%" cy="28%" r="70%">
+          <stop offset="0%" stop-color="#ffc2e1" />
+          <stop offset="32%" stop-color="#ff2e93" />
+          <stop offset="80%" stop-color="#b00c5b" />
+          <stop offset="100%" stop-color="#5c032d" />
+        </radialGradient>
+      </defs>
+      <!-- Deep cast shadow under machined metal inlay on textured gunmetal -->
+      <g transform="translate(0, 5.2)" stroke="rgba(0, 0, 0, 0.94)" stroke-width="6.4">${rings}</g>
+      <!-- Upper dark milled seating edge -->
+      <g transform="translate(0, -2.4)" stroke="rgba(0, 0, 0, 0.62)" stroke-width="5.6">${rings}</g>
+      <!-- Brushed titanium-silver machined Doppler rings -->
+      <g stroke="url(#${p}-metal)" stroke-width="5.6">${rings}</g>
+      <!-- Crisp upper specular bevel hairline -->
+      <g transform="translate(0, -1.1)" stroke="rgba(255, 255, 255, 0.42)" stroke-width="1.6">${rings}</g>
+      <!-- Countersunk dark bezel pocket for core jewel -->
+      <circle cx="84.5" cy="67.8" r="11.2" fill="rgba(255, 255, 255, 0.14)" />
+      <circle cx="84.5" cy="64" r="11.2" fill="rgba(0, 0, 0, 0.82)" />
+      <!-- Domed glossy hot-pink ruby enamel jewel inlay -->
+      <circle cx="84.5" cy="64" r="9.4" fill="url(#${p}-jewel)" />
+      <circle cx="84.5" cy="64" r="9.4" stroke="rgba(0, 0, 0, 0.45)" stroke-width="1.2" />
+      <ellipse cx="81.6" cy="60.4" rx="2.7" ry="1.8" transform="rotate(-28 81.6 60.4)" fill="rgba(255, 255, 255, 0.82)" />
+    </svg>
+  `;
+}
+
 document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
   <div class="desk">
     <section
@@ -194,9 +310,11 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
 
       <header class="faceplate-head">
         <div class="brand-lockup">
-          <span class="brand-mark brand-mark-dark" aria-hidden="true">${APP_META.logoSvg}</span>
-          <span class="brand-mark brand-mark-light" aria-hidden="true">${APP_META.logoLightSvg}</span>
+          <span class="brand-mark brand-mark-dark" aria-hidden="true">${buildHardwareEmblemSvg('metal')}</span>
+          <span class="brand-mark brand-mark-light" aria-hidden="true">${buildHardwareEmblemSvg('beige')}</span>
           <span class="brand-wordmark">${APP_META.title}</span>
+          <span class="brand-rule" aria-hidden="true"></span>
+          <span class="brand-model">Speech Engine 01</span>
         </div>
         <div class="faceplate-actions">
           <div class="finish-switch" role="group" aria-label="Chassis finish">
@@ -229,18 +347,20 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
             </div>
           </div>
 
-          <main class="display-stage" id="display-stage">
-            <h1 class="title" id="passage-title"></h1>
-            <div class="prose-slot" id="prose-slot">
-              <div class="focus-layer" aria-hidden="true">
-                <div class="focus-ghost" id="focus-ghost"></div>
-                <div class="focus-pill" id="focus-pill"></div>
-                <div class="target-pill" id="target-pill"></div>
+          <div class="crt-viewport">
+            <main class="display-stage" id="display-stage">
+              <h1 class="title" id="passage-title"></h1>
+              <div class="prose-slot" id="prose-slot">
+                <div class="focus-layer" aria-hidden="true">
+                  <div class="focus-ghost" id="focus-ghost"></div>
+                  <div class="focus-pill" id="focus-pill"></div>
+                  <div class="target-pill" id="target-pill"></div>
+                </div>
+                <div class="prose" id="text-wall" aria-label="Interactive speech text"></div>
+                <textarea class="prose editor hidden" id="text-editor" spellcheck="false" placeholder="Start typing. Words and punctuation speak live as you go." aria-label="Manual entry"></textarea>
               </div>
-              <div class="prose" id="text-wall" aria-label="Interactive speech text"></div>
-              <textarea class="prose editor hidden" id="text-editor" spellcheck="false" placeholder="Start typing. Words and punctuation speak live as you go." aria-label="Manual entry"></textarea>
-            </div>
-          </main>
+            </main>
+          </div>
         </div>
       </div>
 
@@ -269,6 +389,7 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
             <button id="mode-toggle" class="rocker-switch" type="button" role="switch" aria-checked="false" aria-label="Toggle manual entry mode" title="Flip rocker switch for Manual Entry mode">
               <span class="rocker-stage">
                 <img class="rocker-img rocker-img-off" src="${rockerOffUrl}" alt="" draggable="false" />
+                <img class="rocker-img rocker-img-mid" src="${rockerMidUrl}" alt="" draggable="false" />
                 <img class="rocker-img rocker-img-on" src="${rockerOnUrl}" alt="" draggable="false" />
               </span>
             </button>
@@ -305,7 +426,7 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
 
         <div class="bay bay-emitter">
           <div class="bay-head"><span class="bay-name">OUTPUT</span></div>
-          <div class="speaker-grille" aria-hidden="true"><div class="grille-grid">${'<span class="grille-hole"></span>'.repeat(55)}</div></div>
+          <div class="speaker-grille" aria-hidden="true">${buildSpeakerGrilleSvg()}</div>
           <div class="gain-strip">
             <span class="unit-label">LEVEL</span>
             <div class="mini-dial-stage" id="gain-scale">
