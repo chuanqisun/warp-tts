@@ -4,13 +4,15 @@
 
 Warp is a local WebAssembly neural speech engine built for the browser. It synthesizes 24 kHz English voice at **300× real time** with **sub-millisecond time to first audio**, fits in **262 KB gzipped**, and streams audio progressively with zero server round trips.
 
+**[Live demo](https://chuanqisun.github.io/warp-tts/)**
+
 ---
 
 ## Getting Started
 
 ### Minimal Browser Page (`esm.sh`)
 
-You can run Warp directly in a plain HTML page with no bundler or build step (see [`demo/public/minimal.html`](demo/public/minimal.html)):
+You can run Warp directly in a plain HTML page with no bundler or build step (`minimal.html`: [source](https://github.com/chuanqisun/warp-tts/blob/master/demo/public/minimal.html) | [live](https://chuanqisun.github.io/warp-tts/minimal.html)):
 
 ```html
 <!doctype html>
@@ -26,17 +28,16 @@ You can run Warp directly in a plain HTML page with no bundler or build step (se
       const engine = await SpeechEngine.create();
       const player = new AudioPlayer();
 
-      document.getElementById('speak').onclick = async () => {
-        await player.unlock();
-        player.clear();
-        await player.playStream(engine.synthesizeStream(text.value));
+      document.getElementById('speak').onclick = () => {
+        player.stop();
+        void player.play(engine.synthesizeStream(text.value));
       };
     </script>
   </body>
 </html>
 ```
 
-### Package Install and Duplex Streaming
+### Modular Entry Points and Duplex Streaming
 
 Install the package when building with Vite, esbuild, or Node:
 
@@ -44,31 +45,30 @@ Install the package when building with Vite, esbuild, or Node:
 npm install warp-tts
 ```
 
-When text arrives incrementally, open a duplex session to stream words in while audio tiles stream out. Calling `replace()` or `cancel()` aborts in-flight synthesis between 64 ms tiles and fades out the `AudioWorklet` cleanly:
+Warp separates synthesis from playback into three focused subpaths (`warp-tts/engine`, `warp-tts/player`, and `warp-tts/worker`), plus the root `warp-tts` barrel. Import `warp-tts/engine` alone to synthesize raw 24 kHz PCM inside Node.js or your own Web Audio graph with zero browser audio code.
+
+When text arrives incrementally, open a duplex session to stream words in while audio tiles stream out. Calling `replace()` or `cancel()` aborts in-flight synthesis between 64 ms tiles and fades out the player cleanly:
 
 ```ts
-import { SpeechEngine, AudioPlayer } from 'warp-tts';
+import { SpeechEngine } from 'warp-tts/engine';
+import { AudioPlayer } from 'warp-tts/player';
 
 const engine = await SpeechEngine.create();
 const player = new AudioPlayer();
 await player.unlock();
 
 const duplex = engine.createDuplexStream({
-  onCancel: () => player.clear(),
+  onCancel: () => player.stop(),
 });
 
-void (async () => {
-  for await (const chunk of duplex) {
-    player.enqueue(chunk.pcm, chunk.sampleRate, true);
-  }
-})();
+void player.play(duplex);
 
 duplex.push('Real-time speech ');
 duplex.push('directly in the browser.');
 duplex.end();
 ```
 
-In browser apps that synthesize continuously alongside animations, swap `SpeechEngine.create()` for `WorkerClient.create()` to keep WebAssembly execution off the main thread.
+In browser apps that synthesize continuously alongside animations, swap `SpeechEngine.create()` for `WorkerClient.create()` from `warp-tts/worker` to keep WebAssembly execution off the main thread. See the complete [API Reference](docs/API.md) for every class, option, `AudioTimeline` scrubbing handle, and custom Web Audio routing recipe.
 
 ---
 
@@ -87,7 +87,7 @@ At initialization, `SpeechEngine.create()` probes browser support for WebAssembl
 
 Because synthesis runs as a pull-based state machine (`tts_begin`, `tts_step`, `tts_cancel`), audio emits in ~64 ms tiles rather than waiting for a full sentence. Right after the encoder predicts phoneme durations, the host exports exact 24 kHz word boundaries (`WordTiming[]`) on the very first chunk (`chunkIndex === 0`) without touching any SIMD kernel.
 
-Browser playback runs through a self-contained `AudioWorklet` (`AudioPlayer`) that resamples 24 kHz PCM to the hardware output rate and supports ring-buffered streaming, pitch-preserving WSOLA playback rates (`0.45×` to `4.5×`), and equal-power crossfade seeks. Higher-level interactive features, such as `Intl.Segmenter` text splitting and real-time scrubbing, stay cleanly outside the core library inside [`demo/`](demo/).
+Browser playback runs through a decoupled, standalone `AudioPlayer` (`warp-tts/player`) backed by an inline `AudioWorklet`. It resamples PCM to the hardware output rate, exposes its Web Audio `output` node and custom `destination` routing, and provides scoped `AudioTimeline` handles for pitch-preserving WSOLA playback (`0.45×` to `4.5×`) and equal-power crossfade seeks. Higher-level interactive features, such as `Intl.Segmenter` text splitting and real-time scrubbing, stay cleanly outside the core library inside [`demo/`](demo/).
 
 ### Browser Requirements and Trade-offs
 
@@ -142,7 +142,7 @@ All four Warp backends match upstream `kanti-tts` across **50/50** bit-exact FNV
 
 ```bash
 npm install          # Install dev dependencies
-npm test             # Run all 46 Vitest tests (4-backend parity, timings, WSOLA, duplex, live type, demo UI)
+npm test             # Run Vitest suite (4-backend parity, timings, WSOLA, duplex, live entry, demo UI)
 npm run bench        # Run benchmark suite vs. kanti-tts and sam-js
 npm run build:lib    # Build ESM library and TypeScript declarations (dist/)
 npm run dev:demo     # Launch the interactive scrubbable speech demo
@@ -183,3 +183,7 @@ Warp is licensed under the **Apache License 2.0** (see [`LICENSE`](LICENSE)).
 Warp reuses the Apache-2.0 voice weights (`native/common/kt_weights.h`) and English G2P tables (`native/common/g2p*`) from **Kanti Tiny** ([https://github.com/kantiai/kanti-tts](https://github.com/kantiai/kanti-tts), Copyright 2026 Kanti AI) without using the Kanti name or logo. Kanti Tiny focuses on ESP32 embedded systems, where targeting a microcontroller fundamentally limits available memory size and SIMD parallelism. Warp focuses exclusively on the web environment, where browsers lift those memory and vectorization limits, motivating a separate engine built from scratch for real-time web streaming.
 
 Its pronunciation tables derive from the **CMU Pronouncing Dictionary** (Copyright © 1993 to 2015 Carnegie Mellon University). Full redistribution notices appear in [`NOTICE`](NOTICE) and [`CMUDICT-LICENSE`](CMUDICT-LICENSE).
+
+<p align="center">
+  <img src="assets/footer-vfx.gif" alt="warp: Relativistic Doppler lensing ripple animation" width="100%" />
+</p>
