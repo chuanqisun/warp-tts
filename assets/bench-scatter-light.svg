@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 504" width="880" height="504" role="img" aria-label="WebAssembly TTS download size versus synthesis speed scatter plot">
+  <rect x="0.5" y="0.5" width="879" height="503" rx="12" fill="#ffffff" stroke="#e2e2de" stroke-width="1" />
+  <text x="28" y="38" fill="#141418" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" letter-spacing="-0.3">Download Size vs. Synthesis Speed</text>
+  <text x="28" y="58" fill="#4e515c" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12">Log-log map of gzipped web payload vs. single-thread WebAssembly throughput</text>
+  <rect x="28" y="74" width="824" height="1" fill="#e8e8e4" />
+  <circle cx="96" cy="92" r="5" fill="#e6197c" />
+  <text x="107" y="96" fill="#4e515c" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600">Warp (WAT Relaxed · Neural 24 kHz)</text>
+  <circle cx="328" cy="92" r="4.5" fill="#6e7382" />
+  <text x="339" y="96" fill="#4e515c" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5">Other Neural TTS (22 to 24 kHz)</text>
+  <polygon points="534,86.5 539.5,92 534,97.5 528.5,92" fill="#0284c7" />
+  <text x="546" y="96" fill="#4e515c" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5">Non-Neural Formant (Robotic)</text>
+  <rect x="92" y="112" width="378.7" height="162.9" fill="#f2f7f4" />
+  <line x1="470.7" y1="112" x2="470.7" y2="274.9" fill="none" stroke="#d2e2d8" stroke-width="1" stroke-dasharray="4,4" />
+  <line x1="92" y1="274.9" x2="470.7" y2="274.9" fill="none" stroke="#d2e2d8" stroke-width="1" stroke-dasharray="4,4" />
+  <text x="104" y="131" fill="#4a7360" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="700" letter-spacing="0.4">FAVORABLE QUADRANT</text>
+  <text x="104" y="145" fill="#757986" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10">Smaller download · faster synthesis</text>
+  <line x1="153.2" y1="112" x2="153.2" y2="412" fill="none" stroke="#ecece8" stroke-width="1" stroke-dasharray="3,3" />
+  <text x="153.2" y="429" text-anchor="middle" fill="#757986" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10">10 KB</text>
+  <line x1="311.1" y1="112" x2="311.1" y2="412" fill="none" stroke="#ecece8" stroke-width="1" stroke-dasharray="3,3" />
+  <text x="311.1" y="429" text-anchor="middle" fill="#757986" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10">100 KB</text>
+  <line x1="470.7" y1="112" x2="470.7" y2="412" fill="none" stroke="#ecece8" stroke-width="1" stroke-dasharray="3,3" />
+  <text x="470.7" y="429" text-anchor="middle" fill="#757986" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10">1 MB</text>
+  <line x1="628.6" y1="112" x2="628.6" y2="412" fill="none" stroke="#ecece8" stroke-width="1" stroke-dasharray="3,3" />
+  <text x="628.6" y="429" text-anchor="middle" fill="#757986" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10">10 MB</text>
+  <line x1="786.5" y1="112" x2="786.5" y2="412" fill="none" stroke="#ecece8" stroke-width="1" stroke-dasharray="3,3" />
+  <text x="786.5" y="429" text-anchor="middle" fill="#757986" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10">100 MB</text>
+  <line x1="92" y1="400.5" x2="834" y2="400.5" fill="none" stroke="#ecece8" stroke-width="1" stroke-dasharray="3,3" />
+  <text x="82" y="404.0" text-anchor="end" fill="#757986" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10">1×</text>
+  <line x1="92" y1="326.6" x2="834" y2="326.6" fill="none" stroke="#ecece8" stroke-width="1" stroke-dasharray="3,3" />
+  <text x="82" y="330.1" text-anchor="end" fill="#757986" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10">10×</text>
+  <line x1="92" y1="252.7" x2="834" y2="252.7" fill="none" stroke="#ecece8" stroke-width="1" stroke-dasharray="3,3" />
+  <text x="82" y="256.2" text-anchor="end" fill="#757986" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10">100×</text>
+  <line x1="92" y1="178.8" x2="834" y2="178.8" fill="none" stroke="#ecece8" stroke-width="1" stroke-dasharray="3,3" />
+  <text x="82" y="182.3" text-anchor="end" fill="#757986" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10">1,000×</text>
+  <rect x="92" y="112" width="1" height="300" fill="#cfcfc9" />
+  <rect x="92" y="412" width="742" height="1" fill="#cfcfc9" />
+  <text x="463.0" y="448" text-anchor="middle" fill="#4e515c" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600">Gzipped Browser Footprint (MB, log scale · left is smaller)</text>
+  <text x="26" y="262.0" text-anchor="middle" transform="rotate(-90 26 262.0)" fill="#4e515c" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600">Synthesis Speed (× RT, log scale)</text>
+  <polygon points="153.2,170.8 159.7,177.3 153.2,183.8 146.7,177.3" fill="#0284c7" stroke="#ffffff" stroke-width="1.5" />
+  <text x="165.2" y="175.3" fill="#0284c7" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700">sam-js</text>
+  <text x="165.2" y="188.3" fill="#757986" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5">10 KB · 1,046× RT (formant)</text>
+  <polygon points="640.8,173.3 647.3,179.8 640.8,186.3 634.3,179.8" fill="#0284c7" stroke="#ffffff" stroke-width="1.5" />
+  <text x="652.8" y="177.8" fill="#0284c7" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700">espeak-ng WASM</text>
+  <text x="652.8" y="190.8" fill="#757986" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5">12.0 MB · 968× RT (formant)</text>
+  <circle cx="370.7" cy="328.3" r="5.8" fill="#6e7382" stroke="#ffffff" stroke-width="1.5" />
+  <text x="358.7" y="326.3" text-anchor="end" fill="#4e515c" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">kanti-tts v1.0</text>
+  <text x="358.7" y="339.3" text-anchor="end" fill="#757986" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5">238 KB · 9.5× RT</text>
+  <circle cx="751.4" cy="341.2" r="5.8" fill="#6e7382" stroke="#ffffff" stroke-width="1.5" />
+  <text x="739.4" y="339.2" text-anchor="end" fill="#4e515c" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">Piper ONNX WASM</text>
+  <text x="739.4" y="352.2" text-anchor="end" fill="#757986" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5">60.0 MB · 6.4× RT</text>
+  <circle cx="755.3" cy="388.0" r="5.8" fill="#6e7382" stroke="#ffffff" stroke-width="1.5" />
+  <text x="743.3" y="386.0" text-anchor="end" fill="#4e515c" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600">Kokoro-82M ONNX (q8)</text>
+  <text x="743.3" y="399.0" text-anchor="end" fill="#757986" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5">63.5 MB · 1.5× RT</text>
+  <circle cx="377.1" cy="217.0" r="12" fill="#fcd7e9" />
+  <circle cx="377.1" cy="217.0" r="6.8" fill="#e6197c" stroke="#ffffff" stroke-width="2" />
+  <text x="361.1" y="214.0" text-anchor="end" fill="#e6197c" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700">Warp</text>
+  <text x="361.1" y="228.0" text-anchor="end" fill="#141418" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="600">262 KB gzip · 303.9× RT</text>
+  <rect x="28" y="458" width="824" height="1" fill="#e8e8e4" />
+  <text x="28" y="472" fill="#757986" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5">Non-neural formant engines (blue diamonds) synthesize robotic speech; neural engines (circles) run 22 to 24 kHz acoustic models.</text>
+  <text x="28" y="488" fill="#757986" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5">Warp plots the default WAT Relaxed SIMD backend. All four Warp backends and raw numbers appear in the table below.</text>
+</svg>

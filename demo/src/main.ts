@@ -284,7 +284,7 @@ app.innerHTML = `
                 id="text-editor"
                 spellcheck="false"
                 placeholder="Start typing. Words and punctuation speak live as you go."
-                aria-label="Live type to speak"
+                aria-label="Manual entry"
               ></textarea>
             </div>
           </main>
@@ -327,10 +327,10 @@ app.innerHTML = `
           </div>
         </div>
 
-        <!-- Big Illuminated Semi-Translucent See-Saw Rocker Switch (LIVE TYPE) -->
+        <!-- Big Illuminated Semi-Translucent See-Saw Rocker Switch (MANUAL ENTRY) -->
         <div class="bay bay-type">
           <div class="bay-head">
-            <span class="bay-name">TYPE</span>
+            <span class="bay-name">MANUAL ENTRY</span>
           </div>
           <div class="rocker-bay">
             <button
@@ -339,8 +339,8 @@ app.innerHTML = `
               type="button"
               role="switch"
               aria-checked="false"
-              aria-label="Toggle live type-to-speak mode"
-              title="Flip rocker switch for Live Type-to-Speak mode"
+              aria-label="Toggle manual entry mode"
+              title="Flip rocker switch for Manual Entry mode"
             >
               <span class="rocker-stage">
                 <img class="rocker-img rocker-img-off" src="${rockerOffUrl}" alt="" draggable="false" />
@@ -932,7 +932,7 @@ function enterTypeMode(playSwitchSound = true): void {
   }
   const initialText = startFresh ? '' : activeText;
   activeText = initialText;
-  passageTitle.textContent = 'Type to Speak';
+  passageTitle.textContent = 'Manual Entry';
 
   isTypingMode = true;
   syncModeSwitchUI(true);

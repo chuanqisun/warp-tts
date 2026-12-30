@@ -18,11 +18,28 @@ const CURATED_SOUNDS = [
   'hi75-space.mp3',
 ] as const;
 
+function resolveBase(): string {
+  const raw = process.env.VITE_BASE?.trim();
+  if (!raw || raw === '/') return '/';
+  if (raw === './') return './';
+  const trimmed = raw.replace(/^\/+|\/+$/g, '');
+  return trimmed ? `/${trimmed}/` : '/';
+}
+
+const BASE_PATH = resolveBase();
+
 function buttonSoundsPlugin(): Plugin {
+  let middlewareBase = '/';
+  let buildOutDir = resolve(__dirname, 'dist');
+
   return {
     name: 'button-sounds-assets',
+    configResolved(config) {
+      middlewareBase = config.base === './' ? '/' : config.base;
+      buildOutDir = resolve(config.root, config.build.outDir);
+    },
     configureServer(server) {
-      server.middlewares.use('/sounds/btn/', (req, res, next) => {
+      server.middlewares.use(`${middlewareBase}sounds/btn/`, (req, res, next) => {
         const clean = (req.url ?? '').split('?')[0].replace(/^\/+/, '');
         if (!clean || clean.includes('..') || !clean.endsWith('.mp3')) {
           next();
@@ -40,24 +57,34 @@ function buttonSoundsPlugin(): Plugin {
       });
     },
     closeBundle() {
-      if (!existsSync(BUTTON_SOUNDS_DIR)) return;
-      const outDir = resolve(__dirname, 'dist/sounds/btn');
+      if (!existsSync(BUTTON_SOUNDS_DIR)) {
+        throw new Error(`Missing button-sounds assets directory: ${BUTTON_SOUNDS_DIR}`);
+      }
+      const outDir = resolve(buildOutDir, 'sounds/btn');
       mkdirSync(outDir, { recursive: true });
       for (const file of CURATED_SOUNDS) {
         const src = join(BUTTON_SOUNDS_DIR, file);
-        if (existsSync(src)) {
-          copyFileSync(src, join(outDir, file));
+        if (!existsSync(src)) {
+          throw new Error(`Missing curated button sound asset: ${src}`);
         }
+        copyFileSync(src, join(outDir, file));
       }
     },
   };
 }
 
 function wasmAssetsPlugin(): Plugin {
+  let middlewareBase = '/';
+  let buildOutDir = resolve(__dirname, 'dist');
+
   return {
     name: 'wasm-assets',
+    configResolved(config) {
+      middlewareBase = config.base === './' ? '/' : config.base;
+      buildOutDir = resolve(config.root, config.build.outDir);
+    },
     configureServer(server) {
-      server.middlewares.use('/wasm/', (req, res, next) => {
+      server.middlewares.use(`${middlewareBase}wasm/`, (req, res, next) => {
         const clean = (req.url ?? '').split('?')[0].replace(/^\/+/, '');
         if (!clean || clean.includes('..') || !clean.endsWith('.wasm')) {
           next();
@@ -75,18 +102,24 @@ function wasmAssetsPlugin(): Plugin {
       });
     },
     closeBundle() {
-      const outDir = resolve(__dirname, 'dist/wasm');
+      if (!existsSync(WASM_DIR)) {
+        throw new Error(`Missing WASM assets directory: ${WASM_DIR}`);
+      }
+      const wasmFiles = readdirSync(WASM_DIR).filter((file) => file.endsWith('.wasm'));
+      if (wasmFiles.length === 0) {
+        throw new Error(`No .wasm files found in ${WASM_DIR}`);
+      }
+      const outDir = resolve(buildOutDir, 'wasm');
       mkdirSync(outDir, { recursive: true });
-      for (const file of readdirSync(WASM_DIR)) {
-        if (file.endsWith('.wasm')) {
-          copyFileSync(join(WASM_DIR, file), join(outDir, file));
-        }
+      for (const file of wasmFiles) {
+        copyFileSync(join(WASM_DIR, file), join(outDir, file));
       }
     },
   };
 }
 
 export default defineConfig({
+  base: BASE_PATH,
   plugins: [wasmAssetsPlugin(), buttonSoundsPlugin()],
   resolve: {
     alias: {

@@ -49,6 +49,7 @@
     "build:demo": "npm --prefix demo run build"
   },
   "devDependencies": {
+    "@types/node": "^26.6.12",
     "kanti-tts": "^1.0.0",
     "sam-js": "^0.3.1",
     "typescript": "^5.8.0",

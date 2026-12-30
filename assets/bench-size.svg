@@ -11,7 +11,7 @@
   <rect x="370" y="82" width="12" height="8" rx="2" fill="#22242d" stroke="#3c3f4d" stroke-width="1" />
   <text x="387" y="90" fill="#6e7180" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10">Raw unpacked size</text>
   <rect x="502" y="82" width="12" height="8" rx="2" fill="#ff2e93" />
-  <text x="519" y="90" fill="#6e7180" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10">Warp (262 KB gzip)</text>
+  <text x="519" y="90" fill="#6e7180" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10">Warp WAT Relaxed (262 KB gzip)</text>
   <rect x="244.0" y="108" width="1" height="234" fill="#2c2c38" />
   <text x="244.0" y="356" text-anchor="middle" fill="#6e7180" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10">0 MB</text>
   <line x1="329.1" y1="108" x2="329.1" y2="342" fill="none" stroke="#1c1c24" stroke-width="1" stroke-dasharray="3,3" />
@@ -25,14 +25,14 @@
   <line x1="669.5" y1="108" x2="669.5" y2="342" fill="none" stroke="#1c1c24" stroke-width="1" stroke-dasharray="3,3" />
   <text x="669.5" y="356" text-anchor="middle" fill="#6e7180" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10">100 MB</text>
   <text x="230" y="133.0" text-anchor="end" fill="#a0a3b1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500">kanti-tts v1.0</text>
-  <text x="230" y="146.0" text-anchor="end" fill="#6e7180" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5">Neural 24 kHz · upstream -Oz</text>
+  <text x="230" y="146.0" text-anchor="end" fill="#6e7180" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5">Upstream -Oz · Neural 24 kHz</text>
   <rect x="244" y="124.0" width="4.0" height="22" rx="2.0" fill="#22242d" stroke="#3c3f4d" stroke-width="1" />
   <rect x="244" y="124.0" width="3.5" height="22" rx="1.8" fill="#4c4f5e" />
   <text x="258.0" y="139.0" fill="#a0a3b1" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.8" font-weight="600">0.23 MB gzip (0.25 MB raw) · smallest neural</text>
-  <text x="230" y="179.0" text-anchor="end" fill="#f4f4f6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700">Warp WAT Relaxed</text>
-  <text x="230" y="192.0" text-anchor="end" fill="#6e7180" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5">Neural 24 kHz · WASM + weights</text>
+  <text x="230" y="179.0" text-anchor="end" fill="#f4f4f6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700">Warp</text>
+  <text x="230" y="192.0" text-anchor="end" fill="#6e7180" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5">WAT Relaxed · Neural 24 kHz</text>
   <rect x="244" y="170.0" width="4.0" height="22" rx="2" fill="#ff2e93" />
-  <text x="258.0" y="185.0" fill="#ff2e93" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="700">0.26 MB gzip (0.34 MB raw) · +23 KB vs kanti, 248× smaller than Kokoro</text>
+  <text x="258.0" y="185.0" fill="#ff2e93" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.2" font-weight="700">0.26 MB gzip (0.34 MB raw) · +23 KB vs kanti, 248× smaller than Kokoro</text>
   <text x="230" y="225.0" text-anchor="end" fill="#a0a3b1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500">espeak-ng WASM</text>
   <text x="230" y="238.0" text-anchor="end" fill="#6e7180" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5">Formant 22 kHz · data + JS</text>
   <rect x="244" y="216.0" width="100.9" height="22" rx="4.0" fill="#22242d" stroke="#3c3f4d" stroke-width="1" />

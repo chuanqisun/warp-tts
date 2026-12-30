@@ -756,7 +756,7 @@ body {
   z-index: 2;
   flex-shrink: 0;
   display: grid;
-  grid-template-columns: 150px 180px 112px 1fr 158px;
+  grid-template-columns: 148px 178px 128px 1fr 156px;
   gap: 0;
   margin: 12px 24px 16px;
   border-top: 1px solid var(--groove-dk);
@@ -1041,15 +1041,22 @@ body {
   pointer-events: none;
 }
 
-/* ---- BAY 03: Big Semi-Translucent Illuminated See-Saw Rocker Switch (TYPE) ---- */
+/* ---- BAY 03: Big Semi-Translucent Illuminated See-Saw Rocker Switch (MANUAL ENTRY) ---- */
 .bay-type {
   align-items: center;
+  padding-left: 10px;
+  padding-right: 10px;
 }
 
 .bay-type .bay-head {
   width: 100%;
   justify-content: center;
   margin-bottom: 8px;
+}
+
+.bay-type .bay-name {
+  white-space: nowrap;
+  letter-spacing: 0.09em;
 }
 
 .rocker-bay {

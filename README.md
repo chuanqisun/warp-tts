@@ -117,8 +117,8 @@ Every engine below was measured single-threaded in WebAssembly on **Node v26.7.0
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: light)" srcset="assets/bench-pareto-light.svg" />
-    <img src="assets/bench-pareto.svg" alt="Pareto frontier of WebAssembly TTS gzipped size versus synthesis speed separating neural 22 to 24 kHz engines from non-neural formant engines" width="100%" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/bench-scatter-light.svg" />
+    <img src="assets/bench-scatter.svg" alt="WebAssembly TTS download size versus synthesis speed scatter plot highlighting the favorable smaller-and-faster top-left quadrant" width="100%" />
   </picture>
 </p>
 
@@ -162,4 +162,6 @@ npm run build:wasm
 
 Warp is licensed under the **Apache License 2.0** (see [`LICENSE`](LICENSE)).
 
-It reuses the Apache-2.0 voice weights (`native/common/kt_weights.h`) and English G2P tables (`native/common/g2p*`) from **Kanti Tiny** ([https://github.com/kantiai/kanti-tts](https://github.com/kantiai/kanti-tts), Copyright 2026 Kanti AI) without using the Kanti name or logo. Its pronunciation tables derive from the **CMU Pronouncing Dictionary** (Copyright © 1993 to 2015 Carnegie Mellon University). Full redistribution notices appear in [`NOTICE`](NOTICE) and [`CMUDICT-LICENSE`](CMUDICT-LICENSE).
+Warp reuses the Apache-2.0 voice weights (`native/common/kt_weights.h`) and English G2P tables (`native/common/g2p*`) from **Kanti Tiny** ([https://github.com/kantiai/kanti-tts](https://github.com/kantiai/kanti-tts), Copyright 2026 Kanti AI) without using the Kanti name or logo. Kanti Tiny focuses on ESP32 embedded systems, where targeting a microcontroller fundamentally limits available memory size and SIMD parallelism. Warp focuses exclusively on the web environment, where browsers lift those memory and vectorization limits, motivating a separate engine built from scratch for real-time web streaming.
+
+Its pronunciation tables derive from the **CMU Pronouncing Dictionary** (Copyright © 1993 to 2015 Carnegie Mellon University). Full redistribution notices appear in [`NOTICE`](NOTICE) and [`CMUDICT-LICENSE`](CMUDICT-LICENSE).
