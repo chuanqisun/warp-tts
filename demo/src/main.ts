@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Interactive Tactile Hardware Console Demo (built strictly atop core warp-tts + AudioPlayer)
+// Interactive Heavy Gunmetal Hardware Console Demo (built strictly atop core warp-tts + AudioPlayer)
 
 import './style.css';
 import {
@@ -10,6 +10,15 @@ import {
   type BackendKind,
   type StreamingSynthesizer,
 } from 'warp-tts';
+import gunmetalSurfaceUrl from './assets/hw/gunmetal-surface.jpg';
+import keycapGunmetalUrl from './assets/hw/keycap-gunmetal.png';
+import killStopUrl from './assets/hw/kill-stop.png';
+import knobGunmetalUrl from './assets/hw/knob-gunmetal.png';
+import knobPinkBezelUrl from './assets/hw/knob-pink-bezel.png';
+import knobPinkRotorUrl from './assets/hw/knob-pink-rotor.png';
+import toggleDownUrl from './assets/hw/toggle-down.png';
+import toggleUpUrl from './assets/hw/toggle-up.png';
+import torxScrewUrl from './assets/hw/torx-screw.png';
 import { RotaryDialController, detentIndexToAngle } from './controls.ts';
 import { TactileAudio } from './haptics.ts';
 import { LiveTypeSpeaker } from './live-typer.ts';
@@ -109,8 +118,8 @@ function buildRadialTicksHtml(): string {
     const rad = ((angle - 90) * Math.PI) / 180;
     const tx = 50 + Math.cos(rad) * 46.5;
     const ty = 50 + Math.sin(rad) * 45.5;
-    const px = 50 + Math.cos(rad) * 34.5;
-    const py = 50 + Math.sin(rad) * 34.5;
+    const px = 50 + Math.cos(rad) * 35.8;
+    const py = 50 + Math.sin(rad) * 35.8;
     const activeCls = i === speedIdx ? ' is-active' : '';
     return `
       <span class="dial-pip${activeCls}" data-pip="${i}" style="left:${px.toFixed(2)}%;top:${py.toFixed(2)}%"></span>
@@ -137,15 +146,17 @@ function buildCoreButtonsHtml(): string {
         data-backend="${opt.id}"
         title="${opt.title}"
       >
-        <span class="core-key-label">${opt.short}</span>
-        <span class="core-key-led" aria-hidden="true"></span>
+        <img class="keycap-bg" src="${keycapGunmetalUrl}" alt="" draggable="false" />
+        <span class="core-key-content">
+          <span class="core-key-label">${opt.short}</span>
+          <span class="core-key-led" aria-hidden="true"></span>
+        </span>
       </button>
     `;
   }).join('');
 }
 
 function buildSpeakerHolesHtml(): string {
-  // Precision 11x5 circular Dieter Rams acoustic grille pattern
   const holes: string[] = [];
   for (let i = 0; i < 55; i++) {
     holes.push('<span class="grille-hole"></span>');
@@ -153,31 +164,30 @@ function buildSpeakerHolesHtml(): string {
   return holes.join('');
 }
 
-const SCREW_SVG = `
-  <span class="screw" aria-hidden="true">
-    <svg viewBox="0 0 12 12" fill="none">
-      <circle cx="6" cy="6" r="5" class="screw-head" />
-      <polygon points="6,3.1 8.5,4.55 8.5,7.45 6,8.9 3.5,7.45 3.5,4.55" class="screw-hex" />
-    </svg>
-  </span>
-`;
+function screwHtml(posClass: string): string {
+  return `<span class="screw-slot ${posClass}" aria-hidden="true"><img src="${torxScrewUrl}" alt="" draggable="false" /></span>`;
+}
 
-// ---- Hyper-Realistic Industrial Instrument DOM ----
+// ---- Photorealistic Heavy Gunmetal Hardware Console DOM ----
 const app = document.querySelector<HTMLDivElement>('#app')!;
 app.innerHTML = `
   <div class="desk">
-    <section class="chassis" aria-label="${APP_META.title} tactile neural speech synthesizer">
-      <span class="screw-slot screw-tl">${SCREW_SVG}</span>
-      <span class="screw-slot screw-tr">${SCREW_SVG}</span>
-      <span class="screw-slot screw-bl">${SCREW_SVG}</span>
-      <span class="screw-slot screw-br">${SCREW_SVG}</span>
+    <section
+      class="chassis"
+      style="--gunmetal-tex: url('${gunmetalSurfaceUrl}')"
+      aria-label="${APP_META.title} tactile gunmetal neural speech synthesizer"
+    >
+      ${screwHtml('screw-tl')}
+      ${screwHtml('screw-tr')}
+      ${screwHtml('screw-bl')}
+      ${screwHtml('screw-br')}
 
       <header class="faceplate-head">
         <div class="brand-lockup">
-          <span class="brand-mark" aria-hidden="true">${APP_META.logoLightSvg}</span>
+          <span class="brand-mark" aria-hidden="true">${APP_META.logoSvg}</span>
           <span class="brand-wordmark">${APP_META.title}</span>
           <span class="brand-divider" aria-hidden="true"></span>
-          <span class="silk-model">MODEL 01 · SPEECH ENGINE</span>
+          <span class="silk-model">MODEL 01 · GUNMETAL EDITION</span>
         </div>
         <div class="faceplate-specs">
           <span class="silk-spec">24 kHz · 4-BIT WASM</span>
@@ -225,7 +235,7 @@ app.innerHTML = `
       </div>
 
       <div class="deck" role="region" aria-label="Hardware controls">
-        <!-- Bay 01: Passage Bank -->
+        <!-- Bay 01: Heavy Gunmetal Sculpted Passage Keys -->
         <div class="bay bay-passages">
           <div class="bay-head">
             <span class="bay-idx">01</span>
@@ -234,7 +244,7 @@ app.innerHTML = `
           <div class="key-well" id="passage-tabs" role="tablist" aria-label="Demo passages"></div>
         </div>
 
-        <!-- Bay 02: Knurled Hot-Pink Rate Rotary Dial -->
+        <!-- Bay 02: Photorealistic CNC Diamond-Knurled Pink Rotary Dial -->
         <div class="bay bay-rate">
           <div class="bay-head">
             <span class="bay-idx">02</span>
@@ -252,19 +262,17 @@ app.innerHTML = `
               aria-label="Reading speed dial"
               title="Drag, scroll, or click to adjust reading speed"
             >
-              <div class="knob-well"></div>
               <div class="knob-shadow"></div>
+              <img class="knob-bezel-img" src="${knobPinkBezelUrl}" alt="" draggable="false" />
               <div class="knob-rotor" id="rate-knob-cap">
-                <div class="knob-knurl"></div>
-                <div class="knob-cap">
-                  <span class="knob-pointer"></span>
-                </div>
+                <img class="knob-rotor-img" src="${knobPinkRotorUrl}" alt="" draggable="false" />
               </div>
+              <div class="knob-fixed-sheen" aria-hidden="true"></div>
             </div>
           </div>
         </div>
 
-        <!-- Bay 03: Switches, Kill-Stop, and Frosted WASM Core Selector -->
+        <!-- Bay 03: Real Macro-Photographed Steel Toggles, Kill Switch & Core Bank -->
         <div class="bay bay-controls">
           <div class="bay-head">
             <span class="bay-idx">03</span>
@@ -272,12 +280,12 @@ app.innerHTML = `
           </div>
 
           <div class="actuator-row">
-            <!-- Machined Metal Bat-Handle Mode Switch -->
+            <!-- Photorealistic Machined Steel Bat-Handle Toggle (SCRUB / TYPE) -->
             <div class="actuator-unit">
               <span class="unit-label">MODE</span>
               <button
                 id="mode-toggle"
-                class="metal-toggle"
+                class="photo-toggle"
                 type="button"
                 role="switch"
                 aria-checked="false"
@@ -285,11 +293,9 @@ app.innerHTML = `
                 title="Flip between Scrub and Live Type mode"
               >
                 <span class="toggle-side-lbl toggle-top">SCRUB</span>
-                <span class="toggle-socket">
-                  <span class="toggle-nut"></span>
-                  <span class="toggle-well"></span>
-                  <span class="toggle-bat-shadow"></span>
-                  <span class="toggle-bat"></span>
+                <span class="photo-toggle-stage">
+                  <img class="toggle-img toggle-img-up" src="${toggleUpUrl}" alt="" draggable="false" />
+                  <img class="toggle-img toggle-img-dn" src="${toggleDownUrl}" alt="" draggable="false" />
                 </span>
                 <span class="toggle-side-lbl toggle-bot">
                   <span class="mini-led" id="type-led" aria-hidden="true"></span>
@@ -298,7 +304,7 @@ app.innerHTML = `
               </button>
             </div>
 
-            <!-- Recessed Concave Stop Kill Switch -->
+            <!-- Photorealistic CNC Recessed Concave Kill Switch (STOP) -->
             <div class="actuator-unit">
               <span class="unit-label">STOP</span>
               <button
@@ -308,21 +314,18 @@ app.innerHTML = `
                 aria-label="Stop speech (Escape)"
                 title="Stop speech (Esc)"
               >
-                <span class="kill-collar">
-                  <span class="kill-cap">
-                    <span class="kill-glyph" aria-hidden="true"></span>
-                  </span>
-                </span>
+                <span class="kill-halo" aria-hidden="true"></span>
+                <img class="kill-img" src="${killStopUrl}" alt="" draggable="false" />
               </button>
               <span class="unit-sub">ESC</span>
             </div>
 
-            <!-- Mini Machined Metal UI SFX Switch -->
+            <!-- Photorealistic Machined Steel Toggle (UI SFX ON/OFF) -->
             <div class="actuator-unit">
               <span class="unit-label">UI SFX</span>
               <button
                 id="sfx-toggle"
-                class="metal-toggle metal-toggle-sm is-on"
+                class="photo-toggle photo-toggle-sm is-on"
                 type="button"
                 role="switch"
                 aria-checked="true"
@@ -330,11 +333,9 @@ app.innerHTML = `
                 title="Toggle mechanical button and dial sounds"
               >
                 <span class="toggle-side-lbl toggle-top">OFF</span>
-                <span class="toggle-socket">
-                  <span class="toggle-nut"></span>
-                  <span class="toggle-well"></span>
-                  <span class="toggle-bat-shadow"></span>
-                  <span class="toggle-bat"></span>
+                <span class="photo-toggle-stage">
+                  <img class="toggle-img toggle-img-up" src="${toggleUpUrl}" alt="" draggable="false" />
+                  <img class="toggle-img toggle-img-dn" src="${toggleDownUrl}" alt="" draggable="false" />
                 </span>
                 <span class="toggle-side-lbl toggle-bot">
                   <span class="mini-led mini-led-ok is-lit" id="sfx-led" aria-hidden="true"></span>
@@ -360,7 +361,7 @@ app.innerHTML = `
           </div>
         </div>
 
-        <!-- Bay 04: Dieter Rams Speaker Grille & Output Level Micro-Knob -->
+        <!-- Bay 04: Gunmetal Perforated Emitter Grille & CNC Level Micro-Knob -->
         <div class="bay bay-emitter">
           <div class="bay-head">
             <span class="bay-idx">04</span>
@@ -386,13 +387,11 @@ app.innerHTML = `
               aria-label="Speech output level"
               title="Drag, scroll, or click to adjust speech volume"
             >
-              <div class="mini-knob-well"></div>
               <div class="mini-knob-shadow"></div>
               <div class="mini-knob-rotor" id="gain-knob-cap">
-                <div class="mini-knob-cap">
-                  <span class="mini-knob-notch"></span>
-                </div>
+                <img class="mini-knob-img" src="${knobGunmetalUrl}" alt="" draggable="false" />
               </div>
+              <div class="knob-fixed-sheen" aria-hidden="true"></div>
             </div>
           </div>
         </div>
@@ -447,15 +446,6 @@ const textEditor = document.querySelector<HTMLTextAreaElement>('#text-editor')!;
 
 const spectrum = new DotMatrixSpectrum(spectrumCanvas, meterBridge);
 spectrum.start();
-
-// Preload soundpack smoothly on first gesture
-window.addEventListener(
-  'pointerdown',
-  () => {
-    haptics.preload();
-  },
-  { once: true, passive: true },
-);
 
 // ---- Zero-Reflow Word Box Geometry Cache ----
 
@@ -865,6 +855,7 @@ function exitTypeMode(playSwitchSound = true, restorePassage = true): void {
 // ---- Audio Unlock & Arming ----
 
 async function ensureAudioUnlocked(): Promise<boolean> {
+  haptics.unlockSync();
   if (audioUnlocked) return true;
   try {
     await player.unlock();
@@ -1158,7 +1149,7 @@ statusBtn.addEventListener('click', () => {
   }
 });
 
-// 1. Knurled Hot-Pink Rate Rotary Dial
+// 1. Photorealistic Diamond-Knurled Pink Rate Dial
 const rateStopEls = Array.from(rateScale.querySelectorAll<HTMLButtonElement>('.dial-stop'));
 const ratePipEls = Array.from(rateScale.querySelectorAll<HTMLSpanElement>('.dial-pip'));
 
@@ -1193,14 +1184,14 @@ const rateDial = new RotaryDialController({
   onChange: applySpeedIndex,
 });
 
-rateStopEls.forEach((stopBtn) => {
-  stopBtn.addEventListener('click', () => {
-    const idx = Number(stopBtn.dataset.speedIdx);
+rateStopEls.forEach((stopEl) => {
+  stopEl.addEventListener('click', () => {
+    const idx = Number(stopEl.dataset.speedIdx);
     if (!Number.isNaN(idx)) rateDial.setIndex(idx);
   });
 });
 
-// 2. Machined Silver Output Gain Micro-Knob
+// 2. Photorealistic Gunmetal Level Micro-Knob
 function applyGainStep(step: number): void {
   gainStep = step;
   const pct = Math.round((step / (GAIN_STEPS - 1)) * 100);
@@ -1244,7 +1235,7 @@ stopBtn.addEventListener('click', () => {
   stopAndDisarm();
 });
 
-// 5. Mini Metal UI SFX Toggle
+// 5. Machined Steel UI SFX Toggle
 sfxToggle.addEventListener('click', () => {
   const next = !haptics.isEnabled;
   haptics.setEnabled(next, true);
@@ -1253,7 +1244,7 @@ sfxToggle.addEventListener('click', () => {
   sfxLed.classList.toggle('is-lit', next);
 });
 
-// 6. Frosted 5-Position WASM Core Selector
+// 6. Recessed 5-Position Gunmetal WASM Core Selector
 backendBank.querySelectorAll<HTMLButtonElement>('.core-key').forEach((btn) => {
   haptics.bindPushButton(btn, 'core');
   btn.addEventListener('click', () => {
@@ -1320,7 +1311,7 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-// 8. Sculpted Braun Mechanical Passage Bank Keys
+// 8. Heavy Gunmetal Sculpted Mechanical Passage Bank Keys
 const PASSAGE_SHORT = PASSAGES.map((p) => p.label.split(' ')[0].toUpperCase());
 
 function updatePassageTabState(): void {
@@ -1339,9 +1330,12 @@ PASSAGES.forEach((passage, idx) => {
   btn.className = idx === 0 ? 'mech-key is-active' : 'mech-key';
   btn.setAttribute('aria-selected', idx === 0 ? 'true' : 'false');
   btn.innerHTML = `
-    <span class="key-led" aria-hidden="true"></span>
-    <span class="key-code">0${idx + 1}</span>
-    <span class="key-name">${PASSAGE_SHORT[idx] ?? passage.label}</span>
+    <img class="keycap-bg" src="${keycapGunmetalUrl}" alt="" draggable="false" />
+    <span class="mech-key-content">
+      <span class="key-led" aria-hidden="true"></span>
+      <span class="key-code">0${idx + 1}</span>
+      <span class="key-name">${PASSAGE_SHORT[idx] ?? passage.label}</span>
+    </span>
   `;
   haptics.bindPushButton(btn, 'passage');
   btn.addEventListener('click', () => {
@@ -1367,6 +1361,9 @@ if (typeof ResizeObserver === 'function') {
 if (typeof document !== 'undefined' && document.fonts?.ready) {
   void document.fonts.ready.then(() => measureWordBoxes());
 }
+
+// Expose read-only diagnostics hook for automated audio/UI verification
+(window as unknown as Record<string, unknown>).__warpHaptics = haptics;
 
 // ---- Boot ----
 renderTextWall(PASSAGES[0].title, PASSAGES[0].body);

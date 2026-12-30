@@ -115,6 +115,13 @@ Every engine below was measured single-threaded in WebAssembly on **Node v26.7.0
   </picture>
 </p>
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="assets/bench-pareto-light.svg" />
+    <img src="assets/bench-pareto.svg" alt="Pareto frontier of WebAssembly TTS gzipped size versus synthesis speed separating neural 22 to 24 kHz engines from non-neural formant engines" width="100%" />
+  </picture>
+</p>
+
 | Engine | Quality | Raw Footprint | Gzip Footprint | Speed | vs. Kokoro Speed | vs. Kokoro Gzip | Median TTFA |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
 | **Warp WAT Relaxed SIMD** *(Approach 1B)* | Neural 24 kHz | **343.8 KB** | **261.6 KB** | **303.9× RT** | **205× faster** | **248× smaller** | **0.64 ms** |
@@ -135,7 +142,7 @@ All four Warp backends match upstream `kanti-tts` across **50/50** bit-exact FNV
 
 ```bash
 npm install          # Install dev dependencies
-npm test             # Run all 44 Vitest tests (4-backend parity, timings, WSOLA, duplex, live type, demo UI)
+npm test             # Run all 45 Vitest tests (4-backend parity, timings, WSOLA, duplex, live type, demo UI)
 npm run bench        # Run benchmark suite vs. kanti-tts and sam-js
 npm run build:lib    # Build ESM library and TypeScript declarations (dist/)
 npm run dev:demo     # Launch the interactive scrubbable speech demo

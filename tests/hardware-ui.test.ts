@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { computeDragDetentIndex, detentIndexToAngle } from '../demo/src/controls.ts';
+import { computePeakNormGain } from '../demo/src/haptics.ts';
 import {
   SPECTRUM_BANDS,
   SPECTRUM_HOP,
@@ -45,5 +46,18 @@ describe('Real-time PCM formant spectrum extraction', () => {
     const band7 = frames[7];
     expect(band2).toBeGreaterThan(150);
     expect(band2).toBeGreaterThan(band7 * 3);
+  });
+});
+
+describe('Tactile soundpack peak normalization', () => {
+  it('boosts quiet switch recordings cleanly without clipping or over-amplifying silence', () => {
+    const quiet = Float32Array.from([0, 0.083, -0.04, 0.02]);
+    expect(computePeakNormGain(quiet, 0.85, 6.0)).toBe(6.0);
+
+    const medium = Float32Array.from([0, 0.34, -0.2, 0.1]);
+    expect(computePeakNormGain(medium, 0.85, 6.0)).toBeCloseTo(2.5, 4);
+
+    const silence = new Float32Array(32);
+    expect(computePeakNormGain(silence, 0.85, 6.0)).toBe(1);
   });
 });
