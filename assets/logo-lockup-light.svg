@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 410 128" fill="none">
+  <g stroke="#0a0a0c" stroke-width="5">
+    <circle cx="64" cy="64" r="50" />
+    <circle cx="71.9" cy="64" r="34.7" />
+    <circle cx="78.4" cy="64" r="20.8" />
+  </g>
+  <circle cx="83" cy="64" r="8.3" fill="#ff2e93" />
+  <text x="134" y="94" fill="#0a0a0c" font-family="'Helvetica Neue', 'Nimbus Sans', Inter, Arial, sans-serif" font-size="112" font-weight="700" letter-spacing="-3">warp</text>
+</svg>

@@ -1,14 +1,6 @@
-<div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: light)" srcset="assets/logo-light.svg" />
-    <img src="assets/logo.svg" alt="Warp" width="76" />
-  </picture>
-  <h1>Warp</h1>
-  <p><strong>Faster-than-light speech synthesis for the web.</strong></p>
-  <p>
-    <img src="assets/hero-engine.jpg" alt="Warp 3D precision mechanical acoustic engine" width="760" />
-  </p>
-</div>
+<p align="center">
+  <img src="assets/hero-pipeline.jpg" alt="warp: Faster-than-light speech synthesis for the web" width="100%" />
+</p>
 
 Warp is a local WebAssembly neural speech engine built for the browser. It synthesizes 24 kHz English voice at **300× real time** with **sub-millisecond time to first audio**, fits in **262 KB gzipped**, and streams audio progressively with zero server round trips.
 
@@ -126,7 +118,7 @@ Median TTFA measures time to the first audio chunk across ten short phrases. Lar
 
 ```bash
 npm install          # Install dev dependencies
-npm test             # Run all 32 Vitest tests (4-backend parity, timings, WSOLA, duplex, demo)
+npm test             # Run all 41 Vitest tests (4-backend parity, timings, WSOLA, duplex, live type)
 npm run bench        # Run benchmark suite vs. kanti-tts and sam-js
 npm run build:lib    # Build ESM library and TypeScript declarations (dist/)
 npm run dev:demo     # Launch the interactive scrubbable speech demo

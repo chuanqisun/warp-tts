@@ -57,15 +57,15 @@ body {
 .bar-left {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 
 .brand-mark {
   display: inline-flex;
   align-items: center;
-  width: 21px;
-  height: 21px;
+  width: 24px;
+  height: 24px;
   flex-shrink: 0;
 }
 
@@ -76,11 +76,14 @@ body {
 }
 
 .wordmark {
-  font-size: 0.92rem;
+  font-size: 1.02rem;
   font-weight: 700;
-  letter-spacing: -0.02em;
-  color: var(--ink);
+  letter-spacing: -0.03em;
+  line-height: 1;
+  text-transform: lowercase;
+  color: #ffffff;
   flex-shrink: 0;
+  transform: translateY(-0.5px);
 }
 
 .dot {

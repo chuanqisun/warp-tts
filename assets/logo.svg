@@ -1,9 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
-  <g stroke="#ffffff" stroke-width="4.2">
-    <circle cx="64" cy="64" r="55" />
-    <circle cx="70.5" cy="64" r="41.3" />
-    <circle cx="75.8" cy="64" r="28.8" />
-    <circle cx="79.9" cy="64" r="17.5" />
+  <g stroke="#ffffff" stroke-width="5">
+    <circle cx="64" cy="64" r="54" />
+    <circle cx="72.5" cy="64" r="37.5" />
+    <circle cx="79.5" cy="64" r="22.5" />
   </g>
-  <circle cx="82.8" cy="64" r="7.2" fill="#ff2e93" />
+  <circle cx="84.5" cy="64" r="9" fill="#ff2e93" />
 </svg>
