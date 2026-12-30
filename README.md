@@ -99,18 +99,35 @@ Browser playback runs through a self-contained `AudioWorklet` (`AudioPlayer`) th
 
 ## Benchmarks
 
-Measured via `npm run bench` on **Node v26.7.0 (V8 TurboFan)** and an **AMD Ryzen AI 9 HX PRO 370 (Zen 5, x86-64 AVX-VNNI)**. Every run synthesizes the official 50-sentence parity corpus (**128.53 s** of 24 kHz mono speech, seed `0x5EED1234`), reporting the fastest of five warmed passes:
+Every engine below was measured single-threaded in WebAssembly on **Node v26.7.0 (V8 TurboFan)** and an **AMD Ryzen AI 9 HX PRO 370 (Zen 5, x86-64 AVX-VNNI)**. Warp, `kanti-tts`, `espeak-ng`, Piper ONNX, and `sam-js` synthesized the full 50-sentence parity corpus (seed `0x5EED1234`), while Kokoro-82M `q8` ran ten evenly spaced sentences from the same corpus (`28.4 s` of 24 kHz audio).
 
-| Engine | Quality | Raw Size | Gzip Size | Parity | 50-Sent Time | Speed | vs `kanti-tts` | Median TTFA |
-| :--- | :--- | ---: | ---: | :---: | ---: | ---: | ---: | ---: |
-| **Warp WAT Relaxed SIMD** *(Approach 1B)* | Neural 24 kHz | 343.8 KB | **261.6 KB** | **50/50** | **422.9 ms** | **303.9× RT** | **32.1×** | **0.64 ms** |
-| **Warp C23 Relaxed SIMD** *(Approach 2B)* | Neural 24 kHz | 355.6 KB | 261.9 KB | **50/50** | 448.6 ms | 286.5× RT | 30.2× | 0.68 ms |
-| **Warp WAT Standard SIMD128** *(Approach 1A)* | Neural 24 kHz | 318.3 KB | **256.4 KB** | **50/50** | **676.1 ms** | **190.1× RT** | **20.1×** | **1.08 ms** |
-| **Warp C23 Standard SIMD128** *(Approach 2A)* | Neural 24 kHz | 339.8 KB | 258.5 KB | **50/50** | 822.4 ms | 156.3× RT | 16.5× | 1.43 ms |
-| `kanti-tts` v1.0.0 *(upstream `-Oz` scalar)* | Neural 24 kHz | 259.0 KB | 238.4 KB | 50/50 | 13,566.6 ms | 9.5× RT | 1.0× | 43.41 ms |
-| `sam-js` v0.3.1 *(1982 retro formant JS)* | Formant 22 kHz | 20.9 KB | 10.0 KB | n/a | 147.6 ms | 1046.3× RT | non-neural | 1.44 ms |
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="assets/bench-speed-light.svg" />
+    <img src="assets/bench-speed.svg" alt="Neural WebAssembly TTS synthesis speed comparison: Warp at 303.9x real time versus kanti-tts (9.5x), Piper ONNX (6.4x), and Kokoro-82M ONNX (1.5x)" width="100%" />
+  </picture>
+</p>
 
-Median TTFA measures time to the first audio chunk across ten short phrases. Larger browser engines, including `espeak-ng` WASM (~19 to 25 MB), Piper ONNX voices (~15 to 65 MB), and Kokoro ONNX (~80+ MB), exceed the `< 5 MB` web footprint evaluated here.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="assets/bench-size-light.svg" />
+    <img src="assets/bench-size.svg" alt="WebAssembly TTS browser download footprint comparison: Warp at 0.26 MB gzipped versus espeak-ng WASM (12.0 MB), Piper ONNX (60.0 MB), and Kokoro-82M ONNX (63.5 MB)" width="100%" />
+  </picture>
+</p>
+
+| Engine | Quality | Raw Footprint | Gzip Footprint | Speed | vs. Kokoro Speed | vs. Kokoro Gzip | Median TTFA |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Warp WAT Relaxed SIMD** *(Approach 1B)* | Neural 24 kHz | **343.8 KB** | **261.6 KB** | **303.9× RT** | **205× faster** | **248× smaller** | **0.64 ms** |
+| **Warp C23 Relaxed SIMD** *(Approach 2B)* | Neural 24 kHz | 355.6 KB | 261.9 KB | **286.5× RT** | 194× faster | 248× smaller | **0.68 ms** |
+| **Warp WAT Standard SIMD128** *(Approach 1A)* | Neural 24 kHz | 318.3 KB | **256.4 KB** | **190.1× RT** | 128× faster | 253× smaller | **1.08 ms** |
+| **Warp C23 Standard SIMD128** *(Approach 2A)* | Neural 24 kHz | 339.8 KB | 258.5 KB | **156.3× RT** | 106× faster | 251× smaller | **1.43 ms** |
+| `kanti-tts` v1.0.0 *(upstream `-Oz` scalar)* | Neural 24 kHz | 259.0 KB | 238.4 KB | 9.5× RT | 6.4× faster | 273× smaller | 43.41 ms |
+| **Piper ONNX WASM** *(`en_US-lessac-medium`)* | Neural 22 kHz | 75.7 MB | 60.0 MB | 6.4× RT | 4.3× faster | 1.1× smaller | 245.6 ms |
+| **Kokoro-82M ONNX WASM** *(`q8` quantized)* | Neural 24 kHz | 104.0 MB | 63.5 MB | 1.5× RT | 1.0× | 1.0× | 1,108.4 ms |
+| `espeak-ng` WASM *(v0.3.5, non-neural)* | Formant 22 kHz | 23.7 MB | 12.0 MB | 967.6× RT | non-neural | 5.3× smaller | 0.39 ms |
+| `sam-js` v0.3.1 *(1982 retro, non-neural)* | Formant 22 kHz | 20.9 KB | 10.0 KB | 1,046.3× RT | non-neural | 6,500× smaller | 1.44 ms |
+
+All four Warp backends match upstream `kanti-tts` across **50/50** bit-exact FNV-1a sentence checksums (`422.9 ms` for `128.53 s` of audio on WAT Relaxed, **32.1× faster** than `kanti-tts`). Sizes use binary KB and MB (KiB and MiB). Piper and Kokoro totals include the `onnxruntime-web` WASM binary (`14.2 MB` raw, `3.7 MB` gzip) and `phonemizer` (`1.3 MB` raw, `0.7 MB` gzip); model weights alone are `60.3 MB` raw for Piper `en_US-lessac-medium` (Piper voices range from ~15 to 79 MB across languages), `88.6 MB` raw for Kokoro-82M `q8` (`311 MB` `fp32`), and `23.7 MB` raw for `espeak-ng` WASM (`19` to `25 MB` across Emscripten builds). Median TTFA measures time to the first emitted audio chunk across short interactive phrases.
 
 ---
 

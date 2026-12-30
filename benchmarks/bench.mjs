@@ -146,7 +146,7 @@ async function benchKanti() {
   await kantiStream('Hello.', () => {}, DEFAULT_SEED);
   const initMs = performance.now() - tInit0;
 
-  // Full 50-sentence corpus + parity check (1 timed pass after warmup — ~13.5 s)
+  // Full 50-sentence corpus + parity check (1 timed pass after warmup, ~13.5 s)
   let exact = 0;
   let totalSamples = 0;
   const t0 = performance.now();
@@ -342,8 +342,10 @@ async function main() {
   console.log('\nNotes:');
   console.log(`- ${BRAND} JS SDK (dist/index.js) stays compact with zero runtime dependencies.`);
   console.log('- TTFA med = median Time-To-First-Audio chunk across 10 short scrubbing phrases.');
-  console.log('- Other evaluated browser TTS systems excluded for size/packaging (>5 MB or legacy non-ESM):');
-  console.log('  espeak-ng WASM (~19 to 25 MB), Piper ONNX voices (~15 to 65 MB), Kokoro ONNX (~80+ MB), mespeak (legacy 2016 GPL global script).');
+  console.log('- Large external WebAssembly engines measured separately on the same CPU (single-threaded V8 WASM):');
+  console.log('  espeak-ng WASM 0.3.5 (23.7 MB raw / 12.0 MB gzip, 967.6x RT, non-neural formant, 0.39 ms TTFA)');
+  console.log('  Piper ONNX en_US-lessac-medium + ORT WASM (75.7 MB raw / 60.0 MB gzip, 6.4x RT, 245.6 ms TTFA)');
+  console.log('  Kokoro-82M q8 ONNX + ORT WASM (104.0 MB raw / 63.5 MB gzip, 1.5x RT, 1,108.4 ms TTFA)');
 }
 
 main().catch((err) => {
