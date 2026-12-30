@@ -17,6 +17,7 @@ import gunmetalSurfaceUrl from './assets/hw/gunmetal-surface.webp';
 import keycapBeigeUrl from './assets/hw/keycap-beige.webp';
 import keycapGunmetalUrl from './assets/hw/keycap-gunmetal.webp';
 import killStopUrl from './assets/hw/kill-stop.webp';
+import killStopDownUrl from './assets/hw/kill-stop-down.webp';
 import knobGunmetalUrl from './assets/hw/knob-gunmetal.webp';
 import knobPinkBezelUrl from './assets/hw/knob-pink-bezel.webp';
 import knobPinkRotorUrl from './assets/hw/knob-pink-rotor.webp';
@@ -109,7 +110,6 @@ const player = new AudioPlayer({
       liveWarping = false;
       liveDisplayRate = baseRate;
       statusDot.classList.remove('speaking', 'warping');
-      stopBtn.classList.remove('is-live');
       if (synth) statusDot.classList.add('ready');
       renderTelemetryLcd();
     }
@@ -403,7 +403,8 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
               <span class="unit-label">STOP</span>
               <button id="stop-btn" class="kill-btn" type="button" aria-label="Stop speech (Escape)" title="Stop speech (Esc)">
                 <span class="kill-halo" aria-hidden="true"></span>
-                <img class="kill-img" src="${killStopUrl}" alt="" draggable="false" />
+                <img class="kill-img kill-img-up" src="${killStopUrl}" alt="" draggable="false" />
+                <img class="kill-img kill-img-dn" src="${killStopDownUrl}" alt="" draggable="false" />
               </button>
             </div>
             <div class="actuator-unit">
@@ -557,7 +558,6 @@ function updateStatusIdle(): void {
   liveWarping = false;
   liveDisplayRate = baseRate;
   statusDot.classList.remove('speaking', 'warping');
-  stopBtn.classList.remove('is-live');
   if (synth) statusDot.classList.add('ready');
   statusBtn.classList.toggle('needs-start', !scrubArmed && !isTypingMode);
   renderTelemetryLcd();
@@ -570,7 +570,6 @@ function applyVisualState(state: ScrubberVisualState): void {
   liveDisplayRate = state.playing ? state.rate : baseRate;
 
   statusDot.classList.remove('ready', 'speaking', 'warping');
-  stopBtn.classList.toggle('is-live', state.playing);
   if (isWarp) statusDot.classList.add('warping');
   else if (state.playing) statusDot.classList.add('speaking');
   else if (synth) statusDot.classList.add('ready');
@@ -1187,8 +1186,16 @@ textEditor.addEventListener('keydown', (e) => {
   void ensureAudioUnlocked();
 });
 
+let stopPressTimer: number | null = null;
+
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !isTypingMode) {
+    stopBtn.classList.add('is-pressed');
+    if (stopPressTimer !== null) window.clearTimeout(stopPressTimer);
+    stopPressTimer = window.setTimeout(() => {
+      stopBtn.classList.remove('is-pressed');
+      stopPressTimer = null;
+    }, 120);
     haptics.playLatch(false);
     stopAndDisarm();
   }
