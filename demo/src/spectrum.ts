@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Real-time hot-pink dot-matrix vocal formant spectrum driven by actual synthesized 24 kHz PCM.
+// Real-time vintage monochrome reflective TN LCD sound-level meter driven by synthesized 24 kHz PCM.
 
 import {
   SAMPLE_RATE,
@@ -300,14 +300,15 @@ export class AudioMeterBridge implements ScrubPlayerTarget {
 }
 
 /**
- * Renders the Module 04 inspired glowing hot-pink dot-matrix formant spectrum onto a `<canvas>`.
+ * Renders a hyper-realistic vintage monochrome reflective TN LCD segmented sound-level
+ * & vocal spectrum meter onto a `<canvas>` (zero accent color, physical backplane shadow).
  */
-export class DotMatrixSpectrum {
+export class VintageLcdMeter {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D | null;
   private readonly meter: AudioMeterBridge;
-  private readonly cols = 24;
-  private readonly rows = 7;
+  private readonly cols = 16;
+  private readonly rows = 6;
   private readonly smoothed: Float32Array;
   private readonly peaks: Float32Array;
   private rafId: number | null = null;
@@ -325,8 +326,8 @@ export class DotMatrixSpectrum {
   resize(): void {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const rect = this.canvas.getBoundingClientRect();
-    const w = Math.max(120, Math.round(rect.width || 168));
-    const h = Math.max(24, Math.round(rect.height || 34));
+    const w = Math.max(120, Math.round(rect.width || 196));
+    const h = Math.max(26, Math.round(rect.height || 36));
     if (this.canvas.width !== Math.round(w * dpr) || this.canvas.height !== Math.round(h * dpr)) {
       this.canvas.width = Math.round(w * dpr);
       this.canvas.height = Math.round(h * dpr);
@@ -362,7 +363,7 @@ export class DotMatrixSpectrum {
     const sample = this.meter.sampleSpectrum();
     this.phase += sample.warping ? 0.42 : sample.active ? 0.14 : 0.03;
 
-    // Interpolate 8 formant bands across 24 LED columns with sculpted symmetry & organic shimmer
+    let maxPeak = 0;
     for (let c = 0; c < this.cols; c++) {
       let target = 0;
       if (sample.active) {
@@ -372,60 +373,111 @@ export class DotMatrixSpectrum {
         const frac = pos - i0;
         const interp = sample.bands[i0] * (1 - frac) + sample.bands[i1] * frac;
         const warpRipple = sample.warping
-          ? 0.22 * (0.5 + 0.5 * Math.sin(this.phase * 2.1 - c * 0.55 * Math.sign(sample.rate || 1)))
+          ? 0.2 * (0.5 + 0.5 * Math.sin(this.phase * 2.1 - c * 0.65 * Math.sign(sample.rate || 1)))
           : 0;
-        target = Math.min(1, interp * 1.08 + warpRipple);
+        target = Math.min(1, interp * 1.06 + warpRipple);
       }
 
       const prev = this.smoothed[c];
-      const alpha = target > prev ? 0.46 : 0.16;
+      const alpha = target > prev ? 0.5 : 0.16;
       const next = prev + (target - prev) * alpha;
       this.smoothed[c] = next < 0.01 ? 0 : next;
 
       if (next >= this.peaks[c]) {
         this.peaks[c] = next;
       } else {
-        this.peaks[c] = Math.max(0, this.peaks[c] - 0.018);
+        this.peaks[c] = Math.max(0, this.peaks[c] - 0.016);
       }
+      if (this.peaks[c] > maxPeak) maxPeak = this.peaks[c];
     }
 
-    ctx.clearRect(0, 0, w, h);
+    // 1. Reflective vintage silvery-olive twisted-nematic LCD substrate
+    const bg = ctx.createLinearGradient(0, 0, w * 0.35, h);
+    bg.addColorStop(0, '#9fa998');
+    bg.addColorStop(0.55, '#8f9a88');
+    bg.addColorStop(1, '#818c7b');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
 
-    const padX = 2;
-    const padY = 2;
-    const cellW = (w - padX * 2) / this.cols;
-    const cellH = (h - padY * 2) / this.rows;
-    const radius = Math.max(1.1, Math.min(cellW, cellH) * 0.34);
+    // Subtle reflective metallic horizontal scan sheen
+    const sheen = ctx.createLinearGradient(0, 0, w, h);
+    sheen.addColorStop(0, 'rgba(255, 255, 245, 0.14)');
+    sheen.addColorStop(0.32, 'rgba(255, 255, 245, 0.02)');
+    sheen.addColorStop(0.68, 'rgba(0, 0, 0, 0.0)');
+    sheen.addColorStop(1, 'rgba(0, 0, 0, 0.08)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(0, 0, w, h);
 
+    // 2. Layout: left annunciator column (LVL / PK) + 16x6 crisp rectangular LCD bar segments
+    const leftReserve = w >= 150 ? 22 : 4;
+    const padR = 5;
+    const padTop = 4;
+    const padBot = 5;
+    const gridW = w - leftReserve - padR;
+    const gridH = h - padTop - padBot;
+
+    const gapX = 2;
+    const gapY = 1.6;
+    const segW = Math.max(2, (gridW - gapX * (this.cols - 1)) / this.cols);
+    const segH = Math.max(1.8, (gridH - gapY * (this.rows - 1)) / this.rows);
+
+    const INK_ON = 'rgba(20, 29, 20, 0.9)';
+    const INK_PEAK = 'rgba(20, 29, 20, 0.68)';
+    const INK_SHADOW = 'rgba(18, 28, 16, 0.22)';
+    const INK_GHOST = 'rgba(20, 30, 18, 0.11)';
+
+    // Left vintage LCD annunciators ("LVL" always on, "PK" lights above 78% peak)
+    if (leftReserve >= 20) {
+      ctx.font = '700 7px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = 'rgba(20, 29, 20, 0.62)';
+      ctx.fillText('LVL', 4, padTop);
+      ctx.fillStyle = maxPeak > 0.78 ? INK_ON : INK_GHOST;
+      ctx.fillText('PK', 4, h - padBot - 7.5);
+    }
+
+    // 3. Draw segmented LCD blocks with authentic glass-offset backplane shadow
     for (let c = 0; c < this.cols; c++) {
       const litRows = Math.round(this.smoothed[c] * this.rows);
-      const peakRow = this.peaks[c] > 0.14 ? Math.min(this.rows - 1, Math.floor(this.peaks[c] * this.rows)) : -1;
-      const cx = padX + (c + 0.5) * cellW;
+      const peakRow =
+        this.peaks[c] > 0.16
+          ? Math.min(this.rows - 1, Math.floor(this.peaks[c] * this.rows))
+          : -1;
+      const sx = leftReserve + c * (segW + gapX);
 
       for (let r = 0; r < this.rows; r++) {
-        // r = 0 is bottom row, rows - 1 is top row
-        const cy = h - padY - (r + 0.5) * cellH;
+        // r = 0 is bottom segment, rows - 1 is top segment
+        const sy = h - padBot - (r + 1) * segH - r * gapY;
         const isLit = r < litRows;
         const isPeak = !isLit && r === peakRow;
 
-        ctx.beginPath();
-        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-
-        if (isLit) {
-          const hotness = r / Math.max(1, this.rows - 1);
-          ctx.fillStyle = hotness > 0.72 ? '#ff69b4' : '#ff2e93';
-          ctx.shadowColor = 'rgba(255, 46, 147, 0.75)';
-          ctx.shadowBlur = hotness > 0.5 ? 5 : 2.5;
-          ctx.fill();
-          ctx.shadowBlur = 0;
-        } else if (isPeak) {
-          ctx.fillStyle = 'rgba(255, 130, 192, 0.85)';
-          ctx.fill();
+        if (isLit || isPeak) {
+          // Physical drop shadow onto reflective foil ~1px behind the liquid-crystal layer
+          ctx.fillStyle = INK_SHADOW;
+          ctx.fillRect(sx + 1.1, sy + 1.2, segW, segH);
+          ctx.fillStyle = isLit ? INK_ON : INK_PEAK;
+          ctx.fillRect(sx, sy, segW, segH);
         } else {
-          ctx.fillStyle = 'rgba(255, 46, 147, 0.11)';
-          ctx.fill();
+          // Subtle ghosted unlit liquid-crystal segment
+          ctx.fillStyle = INK_GHOST;
+          ctx.fillRect(sx, sy, segW, segH);
         }
       }
     }
+
+    // 4. Inner bezel recess polarizer cast shadow on top & left glass edges
+    const topShadow = ctx.createLinearGradient(0, 0, 0, 5);
+    topShadow.addColorStop(0, 'rgba(0, 0, 0, 0.34)');
+    topShadow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = topShadow;
+    ctx.fillRect(0, 0, w, 5);
+
+    const leftShadow = ctx.createLinearGradient(0, 0, 4, 0);
+    leftShadow.addColorStop(0, 'rgba(0, 0, 0, 0.24)');
+    leftShadow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = leftShadow;
+    ctx.fillRect(0, 0, 4, h);
   }
 }
+
+export { VintageLcdMeter as DotMatrixSpectrum };

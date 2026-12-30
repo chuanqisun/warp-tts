@@ -372,20 +372,13 @@ export class TactileAudio {
     pulseVibrate(10);
   }
 
-  /** Play an aerospace guarded safety switch flip: hinged cover snap + heavy steel toggle throw. */
-  playGuardedToggle(open: boolean): void {
+  /** Play a chunky industrial see-saw rocker switch clack. */
+  playRocker(on: boolean): void {
     if (!this.enabled) return;
-    const rate = jitter(1, 0.025);
-    if (open) {
-      this.trigger('camera-latch', 'press', 0.62, rate * 1.05, 0);
-      this.trigger('guitar-toggle-on', 'press', 0.56, rate, 0.048);
-      this.trigger('guitar-toggle-on', 'release', 0.76, rate, 0.082);
-      pulseVibrate(14);
-    } else {
-      this.trigger('guitar-toggle-off', 'release', 0.68, rate, 0);
-      this.trigger('lock-closed', 'release', 0.62, rate * 0.96, 0.052);
-      pulseVibrate(10);
-    }
+    const rate = jitter(on ? 1.02 : 0.94, 0.025);
+    this.trigger('kvm-switch', 'press', 0.74, rate, 0);
+    this.trigger(on ? 'guitar-toggle-on' : 'guitar-toggle-off', 'release', 0.62, rate, 0.022);
+    pulseVibrate(12);
   }
 
   /** Play a crisp mechanical relay latch when arming or disarming speech playback. */

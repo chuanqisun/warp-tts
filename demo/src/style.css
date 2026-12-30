@@ -1,28 +1,21 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-/* Warp Model 01 Gunmetal Edition: Heavy Anodized Industrial Hardware Console */
+/* Warp Tactile Hardware Console: Vintage Computer Beige & Heavy Etched Gunmetal Editions */
 
 :root {
   color-scheme: dark;
   --desk: #000000;
 
-  /* Heavy CNC-machined dark gunmetal anodized titanium/aluminum palette */
-  --gm-groove-dk: rgba(0, 0, 0, 0.78);
-  --gm-groove-hi: rgba(255, 255, 255, 0.09);
-  --silk-hi: #f2f4f8;
-  --silk-mid: #c8cdd8;
-  --silk-dim: #969caa;
-
-  /* Flush obsidian sapphire OLED display bay */
-  --oled-bg: #040406;
+  /* Flush obsidian OLED display bay */
+  --oled-bg: #050507;
   --oled-ink: #f0f0ee;
-  --oled-dim: #8f929e;
-  --oled-faint: #555864;
-  --oled-line: rgba(255, 255, 255, 0.075);
+  --oled-dim: #9296a2;
+  --oled-faint: #575b66;
+  --oled-line: rgba(255, 255, 255, 0.08);
 
-  /* Signature anodized hot pink & optical LEDs */
+  /* Accent & optical LEDs */
   --accent: #ff2e93;
   --accent-hi: #ff73b7;
-  --accent-deep: #b2105e;
+  --accent-deep: #b81162;
   --accent-glow: rgba(255, 46, 147, 0.25);
   --accent-soft: rgba(255, 46, 147, 0.12);
   --accent-ring: rgba(255, 46, 147, 0.58);
@@ -31,6 +24,118 @@
   --sans: 'Inter', 'Helvetica Neue', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif;
   --mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
   --serif: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
+}
+
+/* ---- Finish 1: Vintage Computer Light Beige (Braun / Apple Snow White / IBM Model M) ---- */
+.chassis[data-finish='beige'] {
+  --chassis-bg: #d4cdbd;
+  --chassis-grad: linear-gradient(
+    166deg,
+    rgba(255, 252, 244, 0.22) 0%,
+    rgba(218, 211, 194, 0.08) 46%,
+    rgba(120, 112, 95, 0.22) 100%
+  );
+  --chassis-tex: var(--tex-beige);
+  --keycap-tex: var(--keycap-beige);
+  --chassis-shadow:
+    inset 0 1.5px 0 rgba(255, 253, 248, 0.88),
+    inset 1px 0 0 rgba(255, 252, 245, 0.5),
+    inset -1px 0 0 rgba(70, 64, 52, 0.16),
+    inset 0 -2px 4px rgba(70, 64, 52, 0.24),
+    0 1px 0 #ebe5d7,
+    0 3px 0 #a9a190,
+    0 6px 0 #7b7466,
+    0 14px 28px rgba(0, 0, 0, 0.78);
+
+  /* Deep dark recessed engraved text on vintage light beige */
+  --etch-hi: #161512;
+  --etch-mid: #282621;
+  --etch-dim: #46433b;
+  --etch-shadow: 0 1px 0 rgba(255, 253, 248, 0.72);
+  --etch-accent: #b80f60;
+
+  --groove-dk: rgba(58, 52, 42, 0.22);
+  --groove-hi: rgba(255, 253, 246, 0.78);
+
+  --well-bg: #a39b8b;
+  --well-shadow:
+    inset 0 2.5px 6px rgba(34, 30, 22, 0.42),
+    inset 0 0 0 1px rgba(42, 38, 30, 0.22),
+    0 1px 0 rgba(255, 253, 246, 0.82);
+
+  --key-ink: #2b2924;
+  --key-ink-active: #100f0d;
+  --key-shadow-text: 0 1px 0 rgba(255, 253, 248, 0.65);
+  --key-led-off: #9c9586;
+
+  --bezel-grad: linear-gradient(180deg, #8c8576 0%, #bfb8a8 52%, #efe9dc 100%);
+  --pill-bg: rgba(74, 68, 56, 0.14);
+  --pill-border: rgba(45, 40, 32, 0.22);
+  --pill-bg-hover: rgba(74, 68, 56, 0.22);
+  --pill-active-bg: #f6f2e8;
+  --pill-active-ink: #161512;
+
+  --grille-bg: rgba(88, 82, 70, 0.16);
+  --grille-hole: #1d1b18;
+  --grille-hole-hi: rgba(255, 252, 244, 0.68);
+  --pip-off: #7e7769;
+  --pip-hi: rgba(255, 252, 244, 0.75);
+}
+
+/* ---- Finish 2: Heavy CNC-Machined Dark Gunmetal (High-Contrast Laser-Etched Enamel) ---- */
+.chassis[data-finish='gunmetal'] {
+  --chassis-bg: #17191e;
+  --chassis-grad: linear-gradient(
+    166deg,
+    rgba(10, 12, 16, 0.3) 0%,
+    rgba(10, 12, 16, 0.42) 48%,
+    rgba(0, 0, 0, 0.62) 100%
+  );
+  --chassis-tex: var(--tex-gunmetal);
+  --keycap-tex: var(--keycap-gunmetal);
+  --chassis-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.24),
+    inset 1px 0 0 rgba(255, 255, 255, 0.1),
+    inset -1px 0 0 rgba(0, 0, 0, 0.48),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.68),
+    0 1px 0 #3a3e48,
+    0 3px 0 #16181c,
+    0 6px 0 #0a0b0e,
+    0 14px 28px rgba(0, 0, 0, 0.82);
+
+  /* High-contrast laser-etched white-titanium enamel markings on dark gunmetal */
+  --etch-hi: #f6f8fc;
+  --etch-mid: #e0e4ee;
+  --etch-dim: #bec5d4;
+  --etch-shadow: 0 1.2px 1px rgba(0, 0, 0, 0.96), 0 -0.5px 0 rgba(255, 255, 255, 0.2);
+  --etch-accent: #ff7cc0;
+
+  --groove-dk: rgba(0, 0, 0, 0.82);
+  --groove-hi: rgba(255, 255, 255, 0.12);
+
+  --well-bg: #08090c;
+  --well-shadow:
+    inset 0 3px 7px rgba(0, 0, 0, 0.96),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.85),
+    0 1px 0 rgba(255, 255, 255, 0.14);
+
+  --key-ink: #cfd4e0;
+  --key-ink-active: #ffffff;
+  --key-shadow-text: 0 -1px 1px rgba(0, 0, 0, 0.92);
+  --key-led-off: #272b34;
+
+  --bezel-grad: linear-gradient(180deg, #0a0b0e 0%, #1d2026 55%, #3c404a 100%);
+  --pill-bg: rgba(8, 9, 12, 0.62);
+  --pill-border: rgba(255, 255, 255, 0.14);
+  --pill-bg-hover: rgba(255, 255, 255, 0.11);
+  --pill-active-bg: rgba(255, 255, 255, 0.18);
+  --pill-active-ink: #ffffff;
+
+  --grille-bg: rgba(6, 7, 10, 0.58);
+  --grille-hole: #020204;
+  --grille-hole-hi: rgba(255, 255, 255, 0.18);
+  --pip-off: #12141a;
+  --pip-hi: rgba(255, 255, 255, 0.22);
 }
 
 * {
@@ -50,7 +155,7 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-/* ---- Obsidian Studio Bench (Locked Viewport, Zero Outer Scroll) ---- */
+/* ---- Obsidian Studio Bench (Locked Desktop Viewport, Zero Outer Scroll) ---- */
 .desk {
   height: 100dvh;
   display: flex;
@@ -58,70 +163,45 @@ body {
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  padding: clamp(12px, 1.8vh, 22px) clamp(12px, 2.5vw, 24px) clamp(10px, 1.6vh, 18px);
+  padding: clamp(10px, 1.8vh, 22px) clamp(12px, 2.5vw, 24px) clamp(10px, 1.6vh, 18px);
   background:
-    radial-gradient(ellipse 75% 42% at 50% 0%, rgba(160, 175, 200, 0.06) 0%, transparent 65%),
+    radial-gradient(ellipse 75% 42% at 50% 0%, rgba(180, 178, 170, 0.055) 0%, transparent 65%),
     #000000;
 }
 
-/* ---- Heavy CNC-Machined Gunmetal Aluminum Unibody Chassis (Zero Shell Resize) ---- */
+/* ---- Unibody Hardware Chassis (Fixed Height, Zero Shell Resize) ---- */
 .chassis {
   position: relative;
   z-index: 2;
   width: 100%;
   max-width: 960px;
-  height: min(760px, calc(100dvh - 58px));
+  height: min(756px, calc(100dvh - 56px));
   min-height: 520px;
   display: flex;
   flex-direction: column;
   border-radius: 20px;
-  color: var(--silk-hi);
-  background-color: #16181c;
-  background-image:
-    linear-gradient(
-      166deg,
-      rgba(12, 14, 18, 0.24) 0%,
-      rgba(12, 14, 18, 0.34) 48%,
-      rgba(0, 0, 0, 0.56) 100%
-    ),
-    var(--gunmetal-tex);
+  color: var(--etch-hi);
+  background-color: var(--chassis-bg);
+  background-image: var(--chassis-grad), var(--chassis-tex);
   background-size: 100% 100%, cover;
   background-position: center, center;
-  box-shadow:
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.24),
-    inset 1px 0 0 rgba(255, 255, 255, 0.1),
-    inset -1px 0 0 rgba(0, 0, 0, 0.45),
-    inset 0 -2px 4px rgba(0, 0, 0, 0.65),
-    0 1px 0 #383c45,
-    0 3px 0 #16181c,
-    0 6px 0 #0a0b0e,
-    0 14px 28px rgba(0, 0, 0, 0.78);
+  box-shadow: var(--chassis-shadow);
   overflow: hidden;
 }
 
-/* Subtle machined outer chamfer rim light */
-.chassis::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
-}
-
-/* ---- Macro-Photographed Black-Oxide Titanium Torx Corner Fasteners ---- */
+/* ---- Macro-Photographed Flush Torx Corner Fasteners ---- */
 .screw-slot {
   position: absolute;
   z-index: 4;
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   padding: 1px;
   pointer-events: none;
-  background: rgba(0, 0, 0, 0.72);
+  background: rgba(0, 0, 0, 0.55);
   box-shadow:
-    inset 0 1px 2px rgba(0, 0, 0, 0.95),
-    0 1px 0 rgba(255, 255, 255, 0.14);
+    inset 0 1px 2px rgba(0, 0, 0, 0.85),
+    0 1px 0 var(--groove-hi);
 }
 
 .screw-slot img {
@@ -136,7 +216,7 @@ body {
 .screw-bl { bottom: 9px; left: 9px; }
 .screw-br { bottom: 9px; right: 9px; }
 
-/* ---- Top Laser-Etched Gunmetal Faceplate Header ---- */
+/* ---- Clean Top Faceplate Rail (Zero Fluff) ---- */
 .faceplate-head {
   position: relative;
   z-index: 2;
@@ -144,8 +224,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  padding: 13px 30px 11px;
+  gap: 12px;
+  padding: 12px 30px 10px;
 }
 
 .brand-lockup {
@@ -169,57 +249,143 @@ body {
   display: block;
 }
 
+.chassis[data-finish='beige'] .brand-mark-dark {
+  display: none;
+}
+
+.chassis[data-finish='gunmetal'] .brand-mark-light {
+  display: none;
+}
+
+.chassis[data-finish='gunmetal'] .brand-mark-dark {
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.85));
+}
+
+.chassis[data-finish='beige'] .brand-mark-light {
+  filter: drop-shadow(0 1px 0 rgba(255, 253, 246, 0.72));
+}
+
 .brand-wordmark {
-  font-size: 1.08rem;
+  font-size: 1.14rem;
   font-weight: 700;
   letter-spacing: -0.035em;
   line-height: 1;
   text-transform: lowercase;
-  color: #f4f5f8;
-  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.65);
+  color: var(--etch-hi);
+  text-shadow: var(--etch-shadow);
   transform: translateY(-0.5px);
 }
 
-.brand-divider {
-  width: 1px;
-  height: 13px;
-  background: rgba(255, 255, 255, 0.16);
-  margin: 0 5px;
-}
-
-.silk-model,
-.silk-spec {
-  font-family: var(--mono);
-  font-size: 0.63rem;
-  font-weight: 500;
-  letter-spacing: 0.12em;
-  color: var(--silk-mid);
-  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.72);
-  white-space: nowrap;
-}
-
-.faceplate-specs {
+.faceplate-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-shrink: 0;
 }
 
-.core-badge {
-  font-family: var(--mono);
-  font-size: 0.62rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  color: #d8dce6;
-  padding: 3px 8px;
-  border-radius: 5px;
-  background: rgba(8, 9, 12, 0.64);
+/* Tactile Finish Switcher (Vintage Beige / Heavy Gunmetal) */
+.finish-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--pill-bg);
+  border: 1px solid var(--pill-border);
   box-shadow:
-    inset 0 1.5px 3px rgba(0, 0, 0, 0.85),
-    0 1px 0 rgba(255, 255, 255, 0.12);
+    inset 0 1px 2px rgba(0, 0, 0, 0.25),
+    0 1px 0 var(--groove-hi);
 }
 
-/* ---- Flush Recessed Obsidian Sapphire OLED Display Bay (Fixed Flex Viewport) ---- */
+.finish-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--etch-dim);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 5px;
+  font-family: var(--mono);
+  font-size: 0.6rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.finish-btn:hover {
+  color: var(--etch-hi);
+}
+
+.finish-btn.is-active {
+  background: var(--pill-active-bg);
+  color: var(--pill-active-ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.26);
+}
+
+.finish-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, 0.35);
+}
+
+.swatch-beige {
+  background: linear-gradient(135deg, #efe9db, #bfb6a3);
+}
+
+.swatch-gunmetal {
+  background: linear-gradient(135deg, #6b7386, #1d2027);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+/* Machined Top-Right GitHub Link Button */
+.github-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 7px;
+  text-decoration: none;
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--etch-hi);
+  background: var(--pill-bg);
+  border: 1px solid var(--pill-border);
+  box-shadow:
+    inset 0 1px 0 var(--groove-hi),
+    0 1.5px 2px rgba(0, 0, 0, 0.22);
+  transition: background-color 110ms ease, transform 60ms ease, border-color 110ms ease;
+}
+
+.github-btn svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.github-btn:hover {
+  background: var(--pill-bg-hover);
+  border-color: var(--etch-dim);
+}
+
+.github-btn:active {
+  transform: translateY(1px);
+}
+
+.github-btn:focus-visible,
+.finish-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ---- Flush Recessed Obsidian OLED Display Bay ---- */
 .display-bezel {
   position: relative;
   z-index: 2;
@@ -230,10 +396,10 @@ body {
   margin: 0 24px;
   padding: 3px;
   border-radius: 14px;
-  background: linear-gradient(180deg, #0b0c0f 0%, #1c1e24 55%, #393d46 100%);
+  background: var(--bezel-grad);
   box-shadow:
-    inset 0 2px 5px rgba(0, 0, 0, 0.92),
-    0 1px 0 rgba(255, 255, 255, 0.15);
+    inset 0 2px 5px rgba(0, 0, 0, 0.65),
+    0 1px 0 var(--groove-hi);
 }
 
 .display-screen {
@@ -244,7 +410,7 @@ body {
   flex-direction: column;
   border-radius: 11px;
   background:
-    linear-gradient(162deg, rgba(255, 255, 255, 0.032) 0%, rgba(255, 255, 255, 0) 24%),
+    linear-gradient(162deg, rgba(255, 255, 255, 0.03) 0%, rgba(255, 255, 255, 0) 24%),
     var(--oled-bg);
   color: var(--oled-ink);
   box-shadow:
@@ -259,7 +425,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 9px 22px;
+  padding: 8px 20px;
   border-bottom: 1px solid var(--oled-line);
   background: rgba(255, 255, 255, 0.015);
 }
@@ -327,7 +493,7 @@ body {
 .oled-status.needs-start {
   color: var(--accent-hi);
   background: var(--accent-soft);
-  padding: 4px 9px;
+  padding: 4px 10px;
   margin: -4px 0;
 }
 
@@ -340,60 +506,32 @@ body {
   color: var(--accent-hi);
 }
 
-.oled-mode-chip {
-  font-family: var(--mono);
-  font-size: 0.6rem;
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  padding: 2px 6px;
-  border-radius: 4px;
-  color: var(--oled-faint);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  flex-shrink: 0;
-  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
-}
-
-.oled-mode-chip.is-type {
-  color: var(--accent-hi);
-  border-color: rgba(255, 46, 147, 0.45);
-  background: rgba(255, 46, 147, 0.14);
-}
-
 .oled-right {
   display: flex;
   align-items: center;
-  gap: 12px;
   flex-shrink: 0;
 }
 
-.spectrum-frame {
-  width: 176px;
-  height: 32px;
-  padding: 2px 5px;
+/* ---- Realistic Vintage Monochrome Reflective TN LCD Window (Zero Accent Color) ---- */
+.lcd-bezel {
+  width: 204px;
+  height: 36px;
+  padding: 2px;
   border-radius: 5px;
-  background: #020203;
+  background: linear-gradient(180deg, #1b1e1b 0%, #2c302c 100%);
   box-shadow:
-    inset 0 1px 3px rgba(0, 0, 0, 0.95),
-    0 0 0 1px rgba(255, 46, 147, 0.22);
+    inset 0 2px 4px rgba(0, 0, 0, 0.92),
+    0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
-.spectrum-canvas {
+.lcd-canvas {
   display: block;
   width: 100%;
   height: 100%;
+  border-radius: 3px;
 }
 
-.oled-rate-tag {
-  font-family: var(--mono);
-  font-size: 0.72rem;
-  font-weight: 600;
-  color: var(--oled-ink);
-  min-width: 34px;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-/* ---- Scrollable Editorial Reading & Live-Typing Bay Inside Fixed OLED ---- */
+/* ---- Scrollable Editorial Reading & Live-Typing Bay ---- */
 .display-stage {
   position: relative;
   flex: 1 1 0;
@@ -403,8 +541,8 @@ body {
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
-  padding: clamp(16px, 2.2vw, 22px) clamp(20px, 3vw, 30px) clamp(20px, 2.4vw, 26px);
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+  padding: clamp(16px, 2.2vw, 22px) clamp(18px, 3vw, 30px) clamp(20px, 2.4vw, 26px);
 }
 
 .display-stage::-webkit-scrollbar {
@@ -416,7 +554,7 @@ body {
 }
 
 .display-stage::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.18);
   border-radius: 3px;
 }
 
@@ -427,7 +565,7 @@ body {
 .title {
   margin: 0 0 12px;
   font-family: var(--serif);
-  font-size: clamp(1.22rem, 2.3vw, 1.46rem);
+  font-size: clamp(1.2rem, 2.3vw, 1.46rem);
   font-weight: 600;
   line-height: 1.24;
   letter-spacing: -0.016em;
@@ -444,7 +582,7 @@ body {
   position: absolute;
   top: 4px;
   bottom: 4px;
-  left: -14px;
+  left: -13px;
   width: 2px;
   border-radius: 2px;
   background: var(--accent);
@@ -592,7 +730,7 @@ body {
   pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
-  min-height: 210px;
+  min-height: 200px;
 }
 
 .prose-slot.typing-mode .word {
@@ -610,7 +748,7 @@ body {
 }
 
 /* ============================================================================ */
-/* ---- PHOTOREALISTIC HEAVY GUNMETAL HARDWARE CONTROL DECK (4 RAMS BAYS)  ---- */
+/* ---- TACTILE INDUSTRIAL CONTROL DECK (ETCHED LEGENDS, ZERO FLUFF)       ---- */
 /* ============================================================================ */
 
 .deck {
@@ -618,11 +756,11 @@ body {
   z-index: 2;
   flex-shrink: 0;
   display: grid;
-  grid-template-columns: 154px 178px 118px 1fr 158px;
+  grid-template-columns: 150px 180px 112px 1fr 158px;
   gap: 0;
   margin: 12px 24px 16px;
-  border-top: 1px solid var(--gm-groove-dk);
-  box-shadow: inset 0 1px 0 var(--gm-groove-hi);
+  border-top: 1px solid var(--groove-dk);
+  box-shadow: inset 0 1px 0 var(--groove-hi);
 }
 
 .bay {
@@ -640,7 +778,6 @@ body {
   padding-right: 4px;
 }
 
-/* Machined V-groove bay dividers etched into gunmetal */
 .bay + .bay::before {
   content: '';
   position: absolute;
@@ -648,97 +785,72 @@ body {
   bottom: 4px;
   left: 0;
   width: 1px;
-  background: var(--gm-groove-dk);
-  box-shadow: 1px 0 0 var(--gm-groove-hi);
+  background: var(--groove-dk);
+  box-shadow: 1px 0 0 var(--groove-hi);
 }
 
 .bay-head {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 11px;
-}
-
-.bay-idx {
-  font-family: var(--mono);
-  font-size: 0.6rem;
-  font-weight: 600;
-  color: var(--accent-hi);
-  letter-spacing: 0.05em;
+  margin-bottom: 10px;
 }
 
 .bay-name {
   font-family: var(--mono);
-  font-size: 0.62rem;
-  font-weight: 600;
-  letter-spacing: 0.12em;
-  color: var(--silk-mid);
-  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.75);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  color: var(--etch-mid);
+  text-shadow: var(--etch-shadow);
 }
 
 .bay-readout {
   margin-left: auto;
   font-family: var(--mono);
-  font-size: 0.66rem;
-  font-weight: 600;
-  color: var(--silk-hi);
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--etch-hi);
+  text-shadow: var(--etch-shadow);
   font-variant-numeric: tabular-nums;
 }
 
 .unit-label {
   font-family: var(--mono);
-  font-size: 0.56rem;
-  font-weight: 600;
+  font-size: 0.6rem;
+  font-weight: 700;
   letter-spacing: 0.12em;
-  color: var(--silk-mid);
-  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.75);
+  color: var(--etch-mid);
+  text-shadow: var(--etch-shadow);
   text-transform: uppercase;
 }
 
-.unit-sub {
-  font-family: var(--mono);
-  font-size: 0.52rem;
-  letter-spacing: 0.08em;
-  color: var(--silk-dim);
-}
-
-/* ---- BAY 01: Photorealistic Gunmetal Sculpted Passage Keys ---- */
+/* ---- BAY 01: Mechanical Passage Keys ---- */
 .key-well {
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding: 6px;
   border-radius: 10px;
-  background: #0a0b0e;
-  box-shadow:
-    inset 0 3px 7px rgba(0, 0, 0, 0.95),
-    inset 0 0 0 1px rgba(0, 0, 0, 0.8),
-    0 1px 0 rgba(255, 255, 255, 0.13);
+  background: var(--well-bg);
+  box-shadow: var(--well-shadow);
 }
 
 .mech-key {
   appearance: none;
   position: relative;
   width: 100%;
-  height: 35px;
+  height: 36px;
   padding: 0;
   border: 0;
   border-radius: 6px;
-  background: transparent;
+  background-color: transparent;
+  background-image: var(--keycap-tex);
+  background-size: 100% 100%;
   cursor: pointer;
   overflow: hidden;
-  filter: drop-shadow(0 3px 3px rgba(0, 0, 0, 0.78));
+  filter: drop-shadow(0 2.5px 2.5px rgba(0, 0, 0, 0.45));
   transition: transform 60ms ease, filter 75ms ease;
-}
-
-.keycap-bg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: fill;
-  pointer-events: none;
-  user-select: none;
 }
 
 .mech-key-content {
@@ -746,36 +858,32 @@ body {
   z-index: 1;
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   width: 100%;
   height: 100%;
-  padding: 0 11px 0 9px;
+  padding: 0 10px 0 9px;
   font-family: var(--mono);
-  color: #a4a8b5;
-  text-shadow: 0 -1px 1px rgba(0, 0, 0, 0.85);
+  color: var(--key-ink);
+  text-shadow: var(--key-shadow-text);
   transition: color 110ms ease;
 }
 
 .mech-key:hover {
-  filter: drop-shadow(0 3px 3px rgba(0, 0, 0, 0.78)) brightness(1.09);
-}
-
-.mech-key:hover .mech-key-content {
-  color: #eaecf2;
+  filter: drop-shadow(0 2.5px 2.5px rgba(0, 0, 0, 0.48)) brightness(1.06);
 }
 
 .mech-key.is-active {
   transform: translateY(1px);
-  filter: drop-shadow(0 1.5px 2px rgba(0, 0, 0, 0.85)) brightness(1.04);
+  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.52)) brightness(1.02);
 }
 
 .mech-key.is-active .mech-key-content {
-  color: #ffffff;
+  color: var(--key-ink-active);
 }
 
 .mech-key:active {
   transform: translateY(2.5px) scale(0.988);
-  filter: drop-shadow(0 0.5px 1px rgba(0, 0, 0, 0.9)) brightness(0.92);
+  filter: drop-shadow(0 0.5px 1px rgba(0, 0, 0, 0.6)) brightness(0.92);
 }
 
 .mech-key:focus-visible {
@@ -785,11 +893,11 @@ body {
 
 .key-led {
   width: 3px;
-  height: 13px;
+  height: 14px;
   border-radius: 2px;
   flex-shrink: 0;
-  background: #23262e;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.9);
+  background: var(--key-led-off);
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.55);
   transition: background 140ms ease, box-shadow 140ms ease;
 }
 
@@ -798,26 +906,16 @@ body {
   box-shadow: 0 0 8px rgba(255, 46, 147, 0.95);
 }
 
-.key-code {
-  font-size: 0.58rem;
-  font-weight: 600;
-  color: #6c707e;
-}
-
-.mech-key.is-active .key-code {
-  color: var(--accent-hi);
-}
-
 .key-name {
-  font-size: 0.63rem;
-  font-weight: 600;
+  font-size: 0.64rem;
+  font-weight: 700;
   letter-spacing: 0.06em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* ---- BAY 02: Photorealistic CNC Diamond-Knurled Pink Rotary Dial ---- */
+/* ---- BAY 02: Diamond-Knurled Pink Rotary Speed Dial ---- */
 .dial-stage {
   position: relative;
   width: 164px;
@@ -837,14 +935,14 @@ body {
 
 .dial-pip {
   position: absolute;
-  width: 4px;
-  height: 4px;
+  width: 4.5px;
+  height: 4.5px;
   border-radius: 50%;
   transform: translate(-50%, -50%);
-  background: #14161b;
+  background: var(--pip-off);
   box-shadow:
-    inset 0 1px 1px rgba(0, 0, 0, 0.9),
-    0 1px 0 rgba(255, 255, 255, 0.14);
+    inset 0 1px 1px rgba(0, 0, 0, 0.65),
+    0 1px 0 var(--pip-hi);
   transition: background 120ms ease, box-shadow 120ms ease;
 }
 
@@ -859,31 +957,31 @@ body {
   transform: translate(-50%, -50%);
   border: 0;
   background: transparent;
-  padding: 2px 3px;
+  padding: 3px 4px;
   border-radius: 4px;
   font-family: var(--mono);
-  font-size: 0.58rem;
-  font-weight: 600;
-  color: var(--silk-dim);
-  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.78);
+  font-size: 0.62rem;
+  font-weight: 700;
+  color: var(--etch-dim);
+  text-shadow: var(--etch-shadow);
   cursor: pointer;
   line-height: 1;
   transition: color 100ms ease;
 }
 
 .dial-stop:hover {
-  color: var(--silk-hi);
+  color: var(--etch-hi);
 }
 
 .dial-stop.is-active {
-  color: var(--accent-hi);
+  color: var(--etch-accent);
   font-weight: 700;
 }
 
 .rotary-knob {
   position: relative;
-  width: 90px;
-  height: 90px;
+  width: 84px;
+  height: 84px;
   border-radius: 50%;
   cursor: grab;
   touch-action: none;
@@ -902,13 +1000,14 @@ body {
   position: absolute;
   inset: 5px;
   border-radius: 50%;
-  background: rgba(0, 0, 0, 0.78);
-  filter: blur(7px);
-  transform: translate(4px, 7px);
+  background: rgba(0, 0, 0, 0.56);
+  filter: blur(6px);
+  transform: translate(3px, 6px);
   pointer-events: none;
 }
 
-.knob-bezel-img {
+.knob-bezel-img,
+.knob-rotor-img {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -924,21 +1023,11 @@ body {
   inset: 0;
   border-radius: 50%;
   transform: rotate(var(--knob-angle));
-  transition: transform 115ms cubic-bezier(0.22, 1.38, 0.36, 1);
+  transition: transform 110ms cubic-bezier(0.22, 1.35, 0.36, 1);
   will-change: transform;
   pointer-events: none;
 }
 
-.knob-rotor-img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  pointer-events: none;
-  user-select: none;
-}
-
-/* Fixed studio room specular light overlay so metallic falloff feels grounded while rotor turns */
 .knob-fixed-sheen {
   position: absolute;
   inset: 14%;
@@ -947,12 +1036,12 @@ body {
     circle at 30% 26%,
     rgba(255, 255, 255, 0.14) 0%,
     transparent 52%,
-    rgba(0, 0, 0, 0.18) 100%
+    rgba(0, 0, 0, 0.16) 100%
   );
   pointer-events: none;
 }
 
-/* ---- BAY 03: Prominent Aerospace Guarded Safety Switch (LIVE TYPE) ---- */
+/* ---- BAY 03: Big Semi-Translucent Illuminated See-Saw Rocker Switch (TYPE) ---- */
 .bay-type {
   align-items: center;
 }
@@ -960,10 +1049,10 @@ body {
 .bay-type .bay-head {
   width: 100%;
   justify-content: center;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 
-.guarded-bay {
+.rocker-bay {
   flex: 1;
   width: 100%;
   display: flex;
@@ -971,65 +1060,50 @@ body {
   justify-content: center;
 }
 
-.guarded-switch {
+.rocker-switch {
   appearance: none;
   position: relative;
-  width: 100%;
-  padding: 6px 4px 5px;
-  border: 1px solid rgba(255, 46, 147, 0.28);
-  border-radius: 10px;
-  background:
-    linear-gradient(180deg, rgba(255, 46, 147, 0.09) 0%, rgba(8, 9, 12, 0.65) 100%);
-  box-shadow:
-    inset 0 2px 6px rgba(0, 0, 0, 0.85),
-    0 1px 0 rgba(255, 255, 255, 0.1);
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
   cursor: pointer;
+  border-radius: 10px;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 5px;
-  transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
+  justify-content: center;
 }
 
-.guarded-switch:hover {
-  border-color: rgba(255, 46, 147, 0.56);
-  box-shadow:
-    inset 0 2px 6px rgba(0, 0, 0, 0.85),
-    0 0 14px rgba(255, 46, 147, 0.22);
-}
-
-.guarded-switch.is-on {
-  border-color: rgba(255, 46, 147, 0.85);
-  background:
-    linear-gradient(180deg, rgba(255, 46, 147, 0.18) 0%, rgba(16, 8, 14, 0.8) 100%);
-  box-shadow:
-    inset 0 2px 6px rgba(0, 0, 0, 0.88),
-    0 0 18px rgba(255, 46, 147, 0.34);
-}
-
-.guarded-switch:focus-visible {
+.rocker-switch:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline-offset: 3px;
 }
 
-.guarded-stage {
+.rocker-stage {
   position: relative;
-  width: 48px;
-  height: 105px;
+  width: 78px;
+  height: 104px;
   display: block;
-  filter: drop-shadow(0 5px 7px rgba(0, 0, 0, 0.82));
-  transition: transform 80ms ease, filter 110ms ease;
+  border-radius: 8px;
+  filter: drop-shadow(0 5px 8px rgba(0, 0, 0, 0.62));
+  transition: transform 75ms ease, filter 130ms ease;
 }
 
-.guarded-switch:hover .guarded-stage {
-  filter: drop-shadow(0 5px 7px rgba(0, 0, 0, 0.85)) brightness(1.07);
+.rocker-switch:hover .rocker-stage {
+  filter: drop-shadow(0 5px 8px rgba(0, 0, 0, 0.66)) brightness(1.06);
 }
 
-.guarded-switch:active .guarded-stage {
+.rocker-switch.is-on .rocker-stage {
+  filter:
+    drop-shadow(0 0 14px rgba(255, 46, 147, 0.58))
+    drop-shadow(0 4px 7px rgba(0, 0, 0, 0.68));
+}
+
+.rocker-switch:active .rocker-stage {
   transform: scale(0.97);
 }
 
-.guarded-img {
+.rocker-img {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -1037,41 +1111,26 @@ body {
   object-fit: contain;
   pointer-events: none;
   user-select: none;
+  transition: opacity 90ms ease;
 }
 
-.guarded-img-closed {
+.rocker-img-off {
   opacity: 1;
 }
 
-.guarded-img-open {
+.rocker-img-on {
   opacity: 0;
 }
 
-.guarded-switch.is-on .guarded-img-closed {
+.rocker-switch.is-on .rocker-img-off {
   opacity: 0;
 }
 
-.guarded-switch.is-on .guarded-img-open {
+.rocker-switch.is-on .rocker-img-on {
   opacity: 1;
 }
 
-.guarded-caption {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-family: var(--mono);
-  font-size: 0.52rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: #e4a3c3;
-  white-space: nowrap;
-}
-
-.guarded-switch.is-on .guarded-caption {
-  color: var(--accent-hi);
-}
-
-/* ---- BAY 04: Stop Kill Switch, UI SFX & Core Bank ---- */
+/* ---- BAY 04: Stop, SFX & WASM Core Bank ---- */
 .actuator-row {
   display: flex;
   align-items: flex-start;
@@ -1084,10 +1143,64 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
 }
 
-/* Pixel-Registered Macro-Photographed Machined Steel Toggle Switch */
+.kill-btn {
+  appearance: none;
+  position: relative;
+  width: 54px;
+  height: 54px;
+  border: 0;
+  padding: 0;
+  margin: 6px 0 2px;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 50%;
+}
+
+.kill-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.kill-halo {
+  position: absolute;
+  inset: -2px;
+  border-radius: 50%;
+  pointer-events: none;
+  box-shadow: 0 4px 9px rgba(0, 0, 0, 0.52);
+  transition: box-shadow 160ms ease;
+}
+
+.kill-btn.is-live .kill-halo {
+  box-shadow:
+    0 0 0 2px rgba(255, 46, 147, 0.85),
+    0 0 16px rgba(255, 46, 147, 0.45),
+    0 4px 9px rgba(0, 0, 0, 0.55);
+}
+
+.kill-img {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+  transition: transform 65ms ease, filter 75ms ease;
+}
+
+.kill-btn:hover .kill-img {
+  filter: brightness(1.09);
+}
+
+.kill-btn:active .kill-img {
+  transform: scale(0.955) translateY(1.5px);
+  filter: brightness(0.88);
+}
+
 .photo-toggle {
   appearance: none;
   border: 0;
@@ -1112,35 +1225,25 @@ body {
   align-items: center;
   gap: 4px;
   font-family: var(--mono);
-  font-size: 0.54rem;
-  font-weight: 600;
+  font-size: 0.56rem;
+  font-weight: 700;
   letter-spacing: 0.08em;
-  color: var(--silk-dim);
-  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.78);
+  color: var(--etch-dim);
+  text-shadow: var(--etch-shadow);
   transition: color 120ms ease;
 }
 
 .photo-toggle:not(.is-on) .toggle-top,
 .photo-toggle.is-on .toggle-bot {
-  color: var(--silk-hi);
+  color: var(--etch-hi);
 }
 
 .photo-toggle-stage {
   position: relative;
-  width: 48px;
-  height: 48px;
-  display: block;
-  filter: drop-shadow(0 4px 5px rgba(0, 0, 0, 0.72));
-  transition: filter 100ms ease;
-}
-
-.photo-toggle-sm .photo-toggle-stage {
   width: 42px;
   height: 42px;
-}
-
-.photo-toggle:hover .photo-toggle-stage {
-  filter: drop-shadow(0 4px 5px rgba(0, 0, 0, 0.75)) brightness(1.08);
+  display: block;
+  filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.5));
 }
 
 .toggle-img {
@@ -1153,101 +1256,25 @@ body {
   user-select: none;
 }
 
-.toggle-img-up {
-  opacity: 1;
-}
-
-.toggle-img-dn {
-  opacity: 0;
-}
-
-.photo-toggle.is-on .toggle-img-up {
-  opacity: 0;
-}
-
-.photo-toggle.is-on .toggle-img-dn {
-  opacity: 1;
-}
+.toggle-img-up { opacity: 1; }
+.toggle-img-dn { opacity: 0; }
+.photo-toggle.is-on .toggle-img-up { opacity: 0; }
+.photo-toggle.is-on .toggle-img-dn { opacity: 1; }
 
 .mini-led {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: #17191f;
-  box-shadow:
-    inset 0 1px 1px rgba(0, 0, 0, 0.9),
-    0 1px 0 rgba(255, 255, 255, 0.14);
-  transition: background 120ms ease, box-shadow 120ms ease;
-}
-
-.mini-led.is-lit {
-  background: var(--accent);
-  box-shadow: 0 0 8px rgba(255, 46, 147, 1);
+  background: var(--pip-off);
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.7);
 }
 
 .mini-led-ok.is-lit {
   background: var(--ok);
-  box-shadow: 0 0 8px rgba(52, 211, 153, 0.95);
+  box-shadow: 0 0 7px rgba(52, 211, 153, 0.9);
 }
 
-/* Photorealistic CNC Recessed Concave Kill-Switch (STOP) */
-.kill-btn {
-  appearance: none;
-  position: relative;
-  width: 54px;
-  height: 54px;
-  border: 0;
-  padding: 0;
-  margin: 5px 0 2px;
-  background: transparent;
-  cursor: pointer;
-  border-radius: 50%;
-  transition: transform 65ms ease, filter 75ms ease;
-}
-
-.kill-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.kill-halo {
-  position: absolute;
-  inset: -2px;
-  border-radius: 50%;
-  pointer-events: none;
-  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.78);
-  transition: box-shadow 160ms ease;
-}
-
-.kill-btn.is-live .kill-halo {
-  box-shadow:
-    0 0 0 1.5px rgba(255, 46, 147, 0.8),
-    0 0 18px rgba(255, 46, 147, 0.45),
-    0 4px 10px rgba(0, 0, 0, 0.78);
-}
-
-.kill-img {
-  position: relative;
-  z-index: 1;
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  pointer-events: none;
-  user-select: none;
-  transition: transform 65ms ease, filter 75ms ease;
-}
-
-.kill-btn:hover .kill-img {
-  filter: brightness(1.09);
-}
-
-.kill-btn:active .kill-img {
-  transform: scale(0.955) translateY(1.5px);
-  filter: brightness(0.88);
-}
-
-/* Recessed Smoked-Acrylic 5-Position Gunmetal WASM Core Selector */
+/* 5-Position WASM Core Selector */
 .core-module {
   margin-top: 6px;
 }
@@ -1255,16 +1282,7 @@ body {
 .core-module-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   margin-bottom: 5px;
-}
-
-.core-module-hint {
-  font-family: var(--mono);
-  font-size: 0.54rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  color: var(--silk-dim);
 }
 
 .core-bank {
@@ -1273,10 +1291,8 @@ body {
   gap: 4px;
   padding: 4px;
   border-radius: 8px;
-  background: #0a0b0e;
-  box-shadow:
-    inset 0 2.5px 6px rgba(0, 0, 0, 0.95),
-    0 1px 0 rgba(255, 255, 255, 0.12);
+  background: var(--well-bg);
+  box-shadow: var(--well-shadow);
 }
 
 .core-key {
@@ -1284,12 +1300,14 @@ body {
   position: relative;
   border: 0;
   border-radius: 5px;
-  height: 31px;
+  height: 32px;
   padding: 0;
   cursor: pointer;
-  background: transparent;
+  background-color: transparent;
+  background-image: var(--keycap-tex);
+  background-size: 100% 100%;
   overflow: hidden;
-  filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.72));
+  filter: drop-shadow(0 1.5px 1.5px rgba(0, 0, 0, 0.42));
   transition: transform 60ms ease, filter 75ms ease;
 }
 
@@ -1303,27 +1321,23 @@ body {
   align-items: center;
   justify-content: center;
   gap: 3px;
-  color: #9398a6;
+  color: var(--key-ink);
   font-family: var(--mono);
-  text-shadow: 0 -1px 1px rgba(0, 0, 0, 0.85);
+  text-shadow: var(--key-shadow-text);
   transition: color 100ms ease;
 }
 
 .core-key:hover {
-  filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.72)) brightness(1.1);
-}
-
-.core-key:hover .core-key-content {
-  color: #eef0f6;
+  filter: drop-shadow(0 1.5px 1.5px rgba(0, 0, 0, 0.45)) brightness(1.06);
 }
 
 .core-key.is-active {
   transform: translateY(1px);
-  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.85)) brightness(1.06);
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.5)) brightness(1.02);
 }
 
 .core-key.is-active .core-key-content {
-  color: #ffffff;
+  color: var(--key-ink-active);
 }
 
 .core-key:active {
@@ -1337,8 +1351,8 @@ body {
 }
 
 .core-key-label {
-  font-size: 0.54rem;
-  font-weight: 600;
+  font-size: 0.56rem;
+  font-weight: 700;
   letter-spacing: 0.02em;
   line-height: 1;
 }
@@ -1347,8 +1361,8 @@ body {
   width: 13px;
   height: 2.5px;
   border-radius: 2px;
-  background: #23262e;
-  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.9);
+  background: var(--key-led-off);
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.55);
   transition: background 120ms ease, box-shadow 120ms ease;
 }
 
@@ -1357,34 +1371,18 @@ body {
   box-shadow: 0 0 7px rgba(255, 46, 147, 1);
 }
 
-/* ---- BAY 04: Gunmetal Perforated Emitter Grille & CNC Level Micro-Knob ---- */
+/* ---- BAY 05: Honest Perforated Speaker Grille (Zero Glow) & Level Dial ---- */
 .speaker-grille {
   position: relative;
   padding: 9px 10px;
   border-radius: 9px;
-  background: rgba(8, 9, 12, 0.52);
+  background: var(--grille-bg);
   box-shadow:
-    inset 0 2px 5px rgba(0, 0, 0, 0.88),
-    0 1px 0 rgba(255, 255, 255, 0.12);
-  overflow: hidden;
-}
-
-.grille-chamber {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0;
-  background: radial-gradient(circle at 50% 50%, rgba(255, 46, 147, 0.34) 0%, transparent 68%);
-  transition: opacity 220ms ease;
-}
-
-.speaker-grille.is-emitting .grille-chamber {
-  opacity: 1;
+    inset 0 2px 5px rgba(0, 0, 0, 0.45),
+    0 1px 0 var(--groove-hi);
 }
 
 .grille-grid {
-  position: relative;
-  z-index: 1;
   display: grid;
   grid-template-columns: repeat(11, 1fr);
   gap: 5px;
@@ -1395,10 +1393,10 @@ body {
   width: 4.5px;
   height: 4.5px;
   border-radius: 50%;
-  background: #020204;
+  background: var(--grille-hole);
   box-shadow:
-    inset 0 1px 1px rgba(0, 0, 0, 1),
-    0 0.7px 0 rgba(255, 255, 255, 0.15);
+    inset 0 1px 1px rgba(0, 0, 0, 0.9),
+    0 0.7px 0 var(--grille-hole-hi);
 }
 
 .gain-strip {
@@ -1419,8 +1417,9 @@ body {
 .gain-val {
   font-family: var(--mono);
   font-size: 0.74rem;
-  font-weight: 600;
-  color: var(--silk-hi);
+  font-weight: 700;
+  color: var(--etch-hi);
+  text-shadow: var(--etch-shadow);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1447,9 +1446,9 @@ body {
   position: absolute;
   inset: 3px;
   border-radius: 50%;
-  background: rgba(0, 0, 0, 0.76);
-  filter: blur(5px);
-  transform: translate(3px, 5px);
+  background: rgba(0, 0, 0, 0.56);
+  filter: blur(4px);
+  transform: translate(2.5px, 4.5px);
   pointer-events: none;
 }
 
@@ -1472,7 +1471,7 @@ body {
   user-select: none;
 }
 
-/* ---- Studio Desk Attribution Strip (Clear Above Chassis Shadow, Quiet & Legible) ---- */
+/* ---- Readable Studio Desk Attribution Footer ---- */
 .desk-foot {
   position: relative;
   z-index: 6;
@@ -1499,18 +1498,23 @@ body {
   color: var(--accent-hi);
 }
 
-/* ---- Responsive Refinements ---- */
+/* ============================================================================ */
+/* ---- TABLET & MOBILE RESPONSIVE ERGONOMICS                              ---- */
+/* ============================================================================ */
+
 @media (max-width: 900px) {
   html,
   body {
     height: auto;
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
   }
 
   .desk {
     height: auto;
     min-height: 100dvh;
     overflow: visible;
+    justify-content: flex-start;
   }
 
   .chassis {
@@ -1518,14 +1522,20 @@ body {
     min-height: 0;
   }
 
+  .display-bezel,
+  .display-screen {
+    flex: 0 0 auto;
+    min-height: auto;
+  }
+
   .display-stage {
-    height: clamp(280px, 46dvh, 420px);
+    height: clamp(270px, 44dvh, 390px);
     flex: none;
   }
 
   .deck {
     grid-template-columns: repeat(3, 1fr);
-    gap: 10px 0;
+    gap: 8px 0;
   }
 
   .bay-controls {
@@ -1538,84 +1548,182 @@ body {
 
   .bay:nth-child(4),
   .bay:nth-child(5) {
-    border-top: 1px solid var(--gm-groove-dk);
-    box-shadow: inset 0 1px 0 var(--gm-groove-hi);
+    border-top: 1px solid var(--groove-dk);
+    box-shadow: inset 0 1px 0 var(--groove-hi);
   }
 }
 
-@media (max-width: 620px) {
+@media (max-width: 640px) {
   .desk {
-    padding: 10px 8px 22px;
+    padding: 8px 8px 20px;
   }
 
   .chassis {
     border-radius: 16px;
   }
 
-  .faceplate-head {
-    padding: 14px 18px 10px;
+  .screw-slot {
+    width: 10px;
+    height: 10px;
   }
 
-  .brand-divider,
-  .silk-model,
-  .silk-spec {
-    display: none;
+  .faceplate-head {
+    padding: 12px 18px 9px;
+  }
+
+  .brand-mark {
+    width: 22px;
+    height: 22px;
+  }
+
+  .brand-wordmark {
+    font-size: 1.04rem;
+  }
+
+  .finish-btn {
+    height: 28px;
+    padding: 0 7px;
+    font-size: 0.56rem;
+  }
+
+  .github-btn {
+    height: 32px;
+    padding: 0 9px;
+    font-size: 0.62rem;
   }
 
   .display-bezel {
-    margin: 0 12px;
+    margin: 0 10px;
   }
 
   .oled-bar {
-    padding: 8px 14px;
+    padding: 7px 12px;
+    gap: 8px;
   }
 
-  .spectrum-frame {
-    width: 108px;
-    height: 24px;
+  .oled-status {
+    font-size: 0.68rem;
   }
 
-  .oled-mode-chip {
-    display: none;
+  .lcd-bezel {
+    width: 132px;
+    height: 30px;
   }
 
   .display-stage {
-    height: clamp(250px, 44dvh, 360px);
+    height: clamp(235px, 41dvh, 330px);
+    padding: 14px 16px 18px;
   }
 
+  .title {
+    font-size: 1.15rem;
+    margin-bottom: 10px;
+  }
+
+  .prose {
+    font-size: 0.98rem;
+    line-height: 1.62;
+  }
+
+  /* Clean thumb-friendly mobile control deck */
   .deck {
     grid-template-columns: 1fr 1fr;
-    margin: 12px 14px 16px;
-  }
-
-  .bay-passages,
-  .bay-controls {
-    grid-column: span 2;
+    margin: 10px 12px 14px;
+    gap: 0;
   }
 
   .bay {
-    padding: 14px 6px 4px !important;
+    padding: 11px 6px 6px !important;
   }
 
   .bay::before {
     display: none;
   }
 
-  .bay + .bay {
-    border-top: 1px solid var(--gm-groove-dk);
-    box-shadow: inset 0 1px 0 var(--gm-groove-hi);
+  .bay-passages {
+    grid-column: 1 / -1;
+    padding-top: 10px !important;
+  }
+
+  .bay-rate,
+  .bay-type {
+    border-top: 1px solid var(--groove-dk);
+    box-shadow: inset 0 1px 0 var(--groove-hi);
+  }
+
+  .bay-type {
+    border-left: 1px solid var(--groove-dk);
+  }
+
+  .bay-controls {
+    grid-column: 1 / -1;
+    border-top: 1px solid var(--groove-dk);
+    box-shadow: inset 0 1px 0 var(--groove-hi);
+  }
+
+  .bay-emitter {
+    grid-column: 1 / -1;
+    border-top: 1px solid var(--groove-dk);
+    box-shadow: inset 0 1px 0 var(--groove-hi);
+  }
+
+  .bay-emitter .bay-head,
+  .bay-emitter .speaker-grille {
+    display: none;
+  }
+
+  .bay-emitter .gain-strip {
+    margin-top: 2px;
+    padding: 0 6px;
+  }
+
+  .bay-emitter .gain-meta {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 10px;
   }
 
   .key-well {
     flex-direction: row;
+    gap: 5px;
+  }
+
+  .mech-key {
+    height: 40px;
   }
 
   .mech-key-content {
     justify-content: center;
     padding: 0 6px;
+    gap: 6px;
   }
 
-  .key-code {
-    display: none;
+  .dial-stage {
+    width: 150px;
+    height: 124px;
+  }
+
+  .dial-stop {
+    font-size: 0.58rem;
+  }
+
+  .rotary-knob {
+    width: 76px;
+    height: 76px;
+  }
+
+  .rocker-stage {
+    width: 74px;
+    height: 98px;
+  }
+
+  .core-key {
+    height: 40px;
+  }
+
+  .desk-foot {
+    font-size: 0.7rem;
+    text-align: center;
+    padding: 2px 10px;
   }
 }
