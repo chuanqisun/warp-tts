@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Interactive Scrubbable Speech Demo App (built on top of core speech engine + AudioPlayer)
+// Interactive Tactile Hardware Console Demo (built strictly atop core warp-tts + AudioPlayer)
 
 import './style.css';
 import {
@@ -10,12 +10,15 @@ import {
   type BackendKind,
   type StreamingSynthesizer,
 } from 'warp-tts';
-import { APP_META } from './meta.ts';
+import { RotaryDialController, detentIndexToAngle } from './controls.ts';
+import { TactileAudio } from './haptics.ts';
 import { LiveTypeSpeaker } from './live-typer.ts';
+import { APP_META } from './meta.ts';
 import { PASSAGES } from './passages.ts';
 import { segmentLiveTypeDocument } from './punctuation.ts';
 import { SpeechScrubber, type ScrubberVisualState } from './scrubber.ts';
 import { segmentDocument, type SegmentedDocument } from './segmenter.ts';
+import { AudioMeterBridge, DotMatrixSpectrum } from './spectrum.ts';
 
 interface WordBox {
   x: number;
@@ -26,13 +29,34 @@ interface WordBox {
 }
 
 const SPEED_PRESETS = [0.5, 0.75, 1, 1.5, 2, 4] as const;
+const GAIN_STEPS = 11; // 0% to 100% in 10% detents
+
+interface CoreOption {
+  readonly id: BackendKind;
+  readonly short: string;
+  readonly badge: string;
+  readonly title: string;
+}
+
+const CORE_OPTIONS: readonly CoreOption[] = [
+  { id: 'auto', short: 'AUTO', badge: 'AUTO·SIMD', title: 'Automatic fastest WebAssembly backend' },
+  { id: 'wat-relaxed', short: 'WAT·R', badge: 'WAT·RLX', title: 'Hand-written WAT Relaxed SIMD' },
+  { id: 'wat-simd128', short: 'WAT·S', badge: 'WAT·128', title: 'Hand-written WAT Standard SIMD128' },
+  { id: 'c-relaxed', short: 'C23·R', badge: 'C23·RLX', title: 'Modern C23 Relaxed SIMD' },
+  { id: 'c-simd128', short: 'C23·S', badge: 'C23·128', title: 'Modern C23 Standard SIMD128' },
+];
 
 const caps = detectCapabilities();
 const isCoarsePointer =
   typeof window !== 'undefined' &&
   typeof window.matchMedia === 'function' &&
   window.matchMedia('(pointer: coarse)').matches;
-const wasmBaseUrl = new URL(`${import.meta.env.BASE_URL}wasm/`, window.location.href).href;
+
+const baseHref = import.meta.env.BASE_URL;
+const wasmBaseUrl = new URL(`${baseHref}wasm/`, window.location.href).href;
+const soundsBaseUrl = new URL(`${baseHref}sounds/btn/`, window.location.href).href;
+
+const haptics = new TactileAudio(soundsBaseUrl);
 
 let synth: StreamingSynthesizer | null = null;
 let workerClient: WorkerClient | null = null;
@@ -41,8 +65,8 @@ let liveTyper: LiveTypeSpeaker | null = null;
 let currentBackend: BackendKind = 'auto';
 let speedIdx = 3; // 1.5x default
 let baseRate: number = SPEED_PRESETS[speedIdx];
+let gainStep = GAIN_STEPS - 1; // 100% default
 let audioUnlocked = false;
-// Armed only after an explicit click/tap; Stop / Esc disarms so hover never restarts accidentally
 let scrubArmed = false;
 let isTypingMode = false;
 
@@ -69,85 +93,350 @@ const player = new AudioPlayer({
   onStateChange: ({ playing }) => {
     if (!playing) {
       statusDot.classList.remove('speaking', 'warping');
+      stopBtn.classList.remove('is-live');
+      emitterGrille.classList.remove('is-emitting');
       if (synth) statusDot.classList.add('ready');
     }
   },
 });
+const meterBridge = new AudioMeterBridge(player);
 
-document.title = APP_META.title;
+document.title = APP_META.title.toLowerCase();
 
-// ---- Minimalist Pure-Black DOM ----
+function buildRadialTicksHtml(): string {
+  return SPEED_PRESETS.map((rate, i) => {
+    const angle = detentIndexToAngle(i, SPEED_PRESETS.length, -135, 135);
+    const rad = ((angle - 90) * Math.PI) / 180;
+    const tx = 50 + Math.cos(rad) * 46.5;
+    const ty = 50 + Math.sin(rad) * 45.5;
+    const px = 50 + Math.cos(rad) * 34.5;
+    const py = 50 + Math.sin(rad) * 34.5;
+    const activeCls = i === speedIdx ? ' is-active' : '';
+    return `
+      <span class="dial-pip${activeCls}" data-pip="${i}" style="left:${px.toFixed(2)}%;top:${py.toFixed(2)}%"></span>
+      <button
+        type="button"
+        class="dial-stop${activeCls}"
+        data-speed-idx="${i}"
+        style="left:${tx.toFixed(2)}%;top:${ty.toFixed(2)}%"
+        aria-label="Set speed to ${rate}x"
+      >${rate}×</button>
+    `;
+  }).join('');
+}
+
+function buildCoreButtonsHtml(): string {
+  return CORE_OPTIONS.map((opt, idx) => {
+    const activeCls = idx === 0 ? ' is-active' : '';
+    return `
+      <button
+        type="button"
+        class="core-key${activeCls}"
+        role="radio"
+        aria-checked="${idx === 0 ? 'true' : 'false'}"
+        data-backend="${opt.id}"
+        title="${opt.title}"
+      >
+        <span class="core-key-label">${opt.short}</span>
+        <span class="core-key-led" aria-hidden="true"></span>
+      </button>
+    `;
+  }).join('');
+}
+
+function buildSpeakerHolesHtml(): string {
+  // Precision 11x5 circular Dieter Rams acoustic grille pattern
+  const holes: string[] = [];
+  for (let i = 0; i < 55; i++) {
+    holes.push('<span class="grille-hole"></span>');
+  }
+  return holes.join('');
+}
+
+const SCREW_SVG = `
+  <span class="screw" aria-hidden="true">
+    <svg viewBox="0 0 12 12" fill="none">
+      <circle cx="6" cy="6" r="5" class="screw-head" />
+      <polygon points="6,3.1 8.5,4.55 8.5,7.45 6,8.9 3.5,7.45 3.5,4.55" class="screw-hex" />
+    </svg>
+  </span>
+`;
+
+// ---- Hyper-Realistic Industrial Instrument DOM ----
 const app = document.querySelector<HTMLDivElement>('#app')!;
 app.innerHTML = `
-  <header class="bar">
-    <div class="bar-inner">
-      <div class="bar-left">
-        <span class="brand-mark" aria-hidden="true">${APP_META.logoSvg}</span>
-        <span class="wordmark">${APP_META.title}</span>
-        <span class="dot" id="status-dot"></span>
-        <button id="status-btn" class="status-btn needs-start" type="button">
-          ${isCoarsePointer ? 'Tap any word' : 'Click any word'}
-        </button>
-      </div>
-      <div class="bar-right">
-        <div id="passage-tabs" style="display:flex;align-items:center;gap:1px"></div>
-        <span class="sep"></span>
-        <button id="speed-btn" class="ctl ctl-mono" type="button" title="Cycle reading speed">1.5×</button>
-        <button id="type-btn" class="ctl" type="button" title="Live type-to-speak mode">Type</button>
-        <button id="stop-btn" class="ctl" type="button" title="Stop speech (Esc)">Stop</button>
-        <label class="ctl ctl-select-wrap" title="Select WebAssembly engine backend">
-          <span id="backend-label">Auto</span>
-          <svg class="ctl-caret" viewBox="0 0 10 6" aria-hidden="true">
-            <path d="M1 1.25 5 4.75 9 1.25" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-          <select id="backend-select" class="ctl-select" aria-label="WASM Engine Backend">
-            <option value="auto">Auto</option>
-            <option value="wat-relaxed">WAT Relaxed</option>
-            <option value="wat-simd128">WAT SIMD128</option>
-            <option value="c-relaxed">C23 Relaxed</option>
-            <option value="c-simd128">C23 SIMD128</option>
-          </select>
-        </label>
-      </div>
-    </div>
-  </header>
+  <div class="desk">
+    <section class="chassis" aria-label="${APP_META.title} tactile neural speech synthesizer">
+      <span class="screw-slot screw-tl">${SCREW_SVG}</span>
+      <span class="screw-slot screw-tr">${SCREW_SVG}</span>
+      <span class="screw-slot screw-bl">${SCREW_SVG}</span>
+      <span class="screw-slot screw-br">${SCREW_SVG}</span>
 
-  <main class="stage">
-    <h1 class="title" id="passage-title"></h1>
-    <div class="prose-slot" id="prose-slot">
-      <div class="focus-layer" aria-hidden="true">
-        <div class="focus-ghost" id="focus-ghost"></div>
-        <div class="focus-pill" id="focus-pill"></div>
-        <div class="target-pill" id="target-pill"></div>
-      </div>
-      <div class="prose" id="text-wall" aria-label="Interactive speech text"></div>
-      <textarea
-        class="prose editor hidden"
-        id="text-editor"
-        spellcheck="false"
-        placeholder="Start typing. Words and punctuation speak live as you go."
-        aria-label="Live type to speak"
-      ></textarea>
-    </div>
+      <header class="faceplate-head">
+        <div class="brand-lockup">
+          <span class="brand-mark" aria-hidden="true">${APP_META.logoLightSvg}</span>
+          <span class="brand-wordmark">${APP_META.title}</span>
+          <span class="brand-divider" aria-hidden="true"></span>
+          <span class="silk-model">MODEL 01 · SPEECH ENGINE</span>
+        </div>
+        <div class="faceplate-specs">
+          <span class="silk-spec">24 kHz · 4-BIT WASM</span>
+          <span class="core-badge" id="core-badge">AUTO·SIMD</span>
+        </div>
+      </header>
 
-    <footer class="foot">
+      <div class="display-bezel">
+        <div class="display-screen">
+          <div class="oled-bar">
+            <div class="oled-left">
+              <span class="led-jewel" id="status-dot" aria-hidden="true"></span>
+              <button id="status-btn" class="oled-status needs-start" type="button">
+                ${isCoarsePointer ? 'TAP ANY WORD' : 'CLICK ANY WORD'}
+              </button>
+              <span class="oled-mode-chip" id="oled-mode-chip">SCRUB</span>
+            </div>
+            <div class="oled-right">
+              <div class="spectrum-frame" aria-hidden="true">
+                <canvas id="spectrum-canvas" class="spectrum-canvas"></canvas>
+              </div>
+              <span class="oled-rate-tag" id="oled-rate-tag">1.5×</span>
+            </div>
+          </div>
+
+          <main class="display-stage">
+            <h1 class="title" id="passage-title"></h1>
+            <div class="prose-slot" id="prose-slot">
+              <div class="focus-layer" aria-hidden="true">
+                <div class="focus-ghost" id="focus-ghost"></div>
+                <div class="focus-pill" id="focus-pill"></div>
+                <div class="target-pill" id="target-pill"></div>
+              </div>
+              <div class="prose" id="text-wall" aria-label="Interactive speech text"></div>
+              <textarea
+                class="prose editor hidden"
+                id="text-editor"
+                spellcheck="false"
+                placeholder="Start typing. Words and punctuation speak live as you go."
+                aria-label="Live type to speak"
+              ></textarea>
+            </div>
+          </main>
+        </div>
+      </div>
+
+      <div class="deck" role="region" aria-label="Hardware controls">
+        <!-- Bay 01: Passage Bank -->
+        <div class="bay bay-passages">
+          <div class="bay-head">
+            <span class="bay-idx">01</span>
+            <span class="bay-name">PASSAGE</span>
+          </div>
+          <div class="key-well" id="passage-tabs" role="tablist" aria-label="Demo passages"></div>
+        </div>
+
+        <!-- Bay 02: Knurled Hot-Pink Rate Rotary Dial -->
+        <div class="bay bay-rate">
+          <div class="bay-head">
+            <span class="bay-idx">02</span>
+            <span class="bay-name">SPEED</span>
+            <span class="bay-readout" id="rate-readout">1.5×</span>
+          </div>
+          <div class="dial-stage">
+            <div class="dial-scale" id="rate-scale">
+              ${buildRadialTicksHtml()}
+            </div>
+            <div
+              id="rate-knob"
+              class="rotary-knob"
+              tabindex="0"
+              aria-label="Reading speed dial"
+              title="Drag, scroll, or click to adjust reading speed"
+            >
+              <div class="knob-well"></div>
+              <div class="knob-shadow"></div>
+              <div class="knob-rotor" id="rate-knob-cap">
+                <div class="knob-knurl"></div>
+                <div class="knob-cap">
+                  <span class="knob-pointer"></span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bay 03: Switches, Kill-Stop, and Frosted WASM Core Selector -->
+        <div class="bay bay-controls">
+          <div class="bay-head">
+            <span class="bay-idx">03</span>
+            <span class="bay-name">CONTROL &amp; CORE</span>
+          </div>
+
+          <div class="actuator-row">
+            <!-- Machined Metal Bat-Handle Mode Switch -->
+            <div class="actuator-unit">
+              <span class="unit-label">MODE</span>
+              <button
+                id="mode-toggle"
+                class="metal-toggle"
+                type="button"
+                role="switch"
+                aria-checked="false"
+                aria-label="Toggle live type-to-speak mode"
+                title="Flip between Scrub and Live Type mode"
+              >
+                <span class="toggle-side-lbl toggle-top">SCRUB</span>
+                <span class="toggle-socket">
+                  <span class="toggle-nut"></span>
+                  <span class="toggle-well"></span>
+                  <span class="toggle-bat-shadow"></span>
+                  <span class="toggle-bat"></span>
+                </span>
+                <span class="toggle-side-lbl toggle-bot">
+                  <span class="mini-led" id="type-led" aria-hidden="true"></span>
+                  TYPE
+                </span>
+              </button>
+            </div>
+
+            <!-- Recessed Concave Stop Kill Switch -->
+            <div class="actuator-unit">
+              <span class="unit-label">STOP</span>
+              <button
+                id="stop-btn"
+                class="kill-btn"
+                type="button"
+                aria-label="Stop speech (Escape)"
+                title="Stop speech (Esc)"
+              >
+                <span class="kill-collar">
+                  <span class="kill-cap">
+                    <span class="kill-glyph" aria-hidden="true"></span>
+                  </span>
+                </span>
+              </button>
+              <span class="unit-sub">ESC</span>
+            </div>
+
+            <!-- Mini Machined Metal UI SFX Switch -->
+            <div class="actuator-unit">
+              <span class="unit-label">UI SFX</span>
+              <button
+                id="sfx-toggle"
+                class="metal-toggle metal-toggle-sm is-on"
+                type="button"
+                role="switch"
+                aria-checked="true"
+                aria-label="Toggle tactile hardware sound effects"
+                title="Toggle mechanical button and dial sounds"
+              >
+                <span class="toggle-side-lbl toggle-top">OFF</span>
+                <span class="toggle-socket">
+                  <span class="toggle-nut"></span>
+                  <span class="toggle-well"></span>
+                  <span class="toggle-bat-shadow"></span>
+                  <span class="toggle-bat"></span>
+                </span>
+                <span class="toggle-side-lbl toggle-bot">
+                  <span class="mini-led mini-led-ok is-lit" id="sfx-led" aria-hidden="true"></span>
+                  ON
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div class="core-module">
+            <div class="core-module-head">
+              <span class="unit-label">WASM SILICON</span>
+              <span class="core-module-hint" id="core-status-hint">SIMD</span>
+            </div>
+            <div
+              id="backend-bank"
+              class="core-bank"
+              role="radiogroup"
+              aria-label="WASM Engine Backend"
+            >
+              ${buildCoreButtonsHtml()}
+            </div>
+          </div>
+        </div>
+
+        <!-- Bay 04: Dieter Rams Speaker Grille & Output Level Micro-Knob -->
+        <div class="bay bay-emitter">
+          <div class="bay-head">
+            <span class="bay-idx">04</span>
+            <span class="bay-name">EMITTER</span>
+          </div>
+
+          <div class="speaker-grille" id="emitter-grille" aria-hidden="true">
+            <div class="grille-chamber"></div>
+            <div class="grille-grid">
+              ${buildSpeakerHolesHtml()}
+            </div>
+          </div>
+
+          <div class="gain-strip">
+            <div class="gain-meta">
+              <span class="unit-label">LEVEL</span>
+              <span class="gain-val" id="gain-readout">100%</span>
+            </div>
+            <div
+              id="gain-knob"
+              class="mini-knob"
+              tabindex="0"
+              aria-label="Speech output level"
+              title="Drag, scroll, or click to adjust speech volume"
+            >
+              <div class="mini-knob-well"></div>
+              <div class="mini-knob-shadow"></div>
+              <div class="mini-knob-rotor" id="gain-knob-cap">
+                <div class="mini-knob-cap">
+                  <span class="mini-knob-notch"></span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="desk-foot">
       <a href="${APP_META.repoUrl}" target="_blank" rel="noreferrer">GitHub</a>
       <span>·</span>
       <span>${APP_META.license}</span>
       <span>·</span>
-      <span>Weights &amp; lexicon from <a href="https://github.com/kantiai/kanti-tts" target="_blank" rel="noreferrer">Kanti AI</a> &amp; <a href="https://github.com/cmusphinx/cmudict" target="_blank" rel="noreferrer">CMUdict</a></span>
+      <span>Weights from <a href="https://github.com/kantiai/kanti-tts" target="_blank" rel="noreferrer">Kanti AI</a> &amp; <a href="https://github.com/cmusphinx/cmudict" target="_blank" rel="noreferrer">CMUdict</a></span>
+      <span>·</span>
+      <span>Tactile SFX from <a href="https://buttons.joshwcomeau.com/" target="_blank" rel="noreferrer">Button Sounds</a> (MIT)</span>
     </footer>
-  </main>
+  </div>
 `;
 
 const statusDot = document.querySelector<HTMLSpanElement>('#status-dot')!;
 const statusBtn = document.querySelector<HTMLButtonElement>('#status-btn')!;
+const oledModeChip = document.querySelector<HTMLSpanElement>('#oled-mode-chip')!;
+const oledRateTag = document.querySelector<HTMLSpanElement>('#oled-rate-tag')!;
+const coreBadge = document.querySelector<HTMLSpanElement>('#core-badge')!;
+const coreStatusHint = document.querySelector<HTMLSpanElement>('#core-status-hint')!;
+const spectrumCanvas = document.querySelector<HTMLCanvasElement>('#spectrum-canvas')!;
+const emitterGrille = document.querySelector<HTMLDivElement>('#emitter-grille')!;
+
 const passageTabs = document.querySelector<HTMLDivElement>('#passage-tabs')!;
-const speedBtn = document.querySelector<HTMLButtonElement>('#speed-btn')!;
-const typeBtn = document.querySelector<HTMLButtonElement>('#type-btn')!;
+const rateKnobEl = document.querySelector<HTMLDivElement>('#rate-knob')!;
+const rateKnobCap = document.querySelector<HTMLDivElement>('#rate-knob-cap')!;
+const rateReadout = document.querySelector<HTMLSpanElement>('#rate-readout')!;
+const rateScale = document.querySelector<HTMLDivElement>('#rate-scale')!;
+
+const modeToggle = document.querySelector<HTMLButtonElement>('#mode-toggle')!;
+const typeLed = document.querySelector<HTMLSpanElement>('#type-led')!;
 const stopBtn = document.querySelector<HTMLButtonElement>('#stop-btn')!;
-const backendLabel = document.querySelector<HTMLSpanElement>('#backend-label')!;
-const backendSelect = document.querySelector<HTMLSelectElement>('#backend-select')!;
+const sfxToggle = document.querySelector<HTMLButtonElement>('#sfx-toggle')!;
+const sfxLed = document.querySelector<HTMLSpanElement>('#sfx-led')!;
+const backendBank = document.querySelector<HTMLDivElement>('#backend-bank')!;
+
+const gainKnobEl = document.querySelector<HTMLDivElement>('#gain-knob')!;
+const gainKnobCap = document.querySelector<HTMLDivElement>('#gain-knob-cap')!;
+const gainReadout = document.querySelector<HTMLSpanElement>('#gain-readout')!;
+
 const passageTitle = document.querySelector<HTMLHeadingElement>('#passage-title')!;
 const proseSlot = document.querySelector<HTMLDivElement>('#prose-slot')!;
 const focusGhost = document.querySelector<HTMLDivElement>('#focus-ghost')!;
@@ -155,6 +444,18 @@ const focusPill = document.querySelector<HTMLDivElement>('#focus-pill')!;
 const targetPill = document.querySelector<HTMLDivElement>('#target-pill')!;
 const textWall = document.querySelector<HTMLDivElement>('#text-wall')!;
 const textEditor = document.querySelector<HTMLTextAreaElement>('#text-editor')!;
+
+const spectrum = new DotMatrixSpectrum(spectrumCanvas, meterBridge);
+spectrum.start();
+
+// Preload soundpack smoothly on first gesture
+window.addEventListener(
+  'pointerdown',
+  () => {
+    haptics.preload();
+  },
+  { once: true, passive: true },
+);
 
 // ---- Zero-Reflow Word Box Geometry Cache ----
 
@@ -324,21 +625,21 @@ function hideTargetPill(): void {
   curTargetWord = -1;
 }
 
-// ---- Status & Visual Sync ----
+// ---- OLED Status & Hardware LED Sync ----
 
 function formatLatency(ms: number): string {
   return ms < 10 ? `${ms.toFixed(1)} ms` : `${Math.round(ms)} ms`;
 }
 
 function idleStatusText(): string {
-  if (!synth) return 'Loading…';
+  if (!synth) return 'BOOTING CORE…';
   if (isTypingMode) {
     return lastLiveLatencyMs !== null
       ? `${baseRate.toFixed(2)}× · ${formatLatency(lastLiveLatencyMs)}`
-      : 'Type + Space';
+      : 'TYPE + SPACE';
   }
   if (!scrubArmed) {
-    return isCoarsePointer ? 'Tap any word' : 'Click any word';
+    return isCoarsePointer ? 'TAP ANY WORD' : 'CLICK ANY WORD';
   }
   return lastLiveLatencyMs !== null
     ? `${baseRate.toFixed(2)}× · ${formatLatency(lastLiveLatencyMs)}`
@@ -347,6 +648,8 @@ function idleStatusText(): string {
 
 function updateStatusIdle(): void {
   statusDot.classList.remove('speaking', 'warping');
+  stopBtn.classList.remove('is-live');
+  emitterGrille.classList.remove('is-emitting');
   if (synth) statusDot.classList.add('ready');
   statusBtn.classList.toggle('needs-start', !scrubArmed && !isTypingMode);
   statusBtn.classList.remove('live-rate', 'synth-pulse');
@@ -358,6 +661,9 @@ function applyVisualState(state: ScrubberVisualState): void {
   const isElastic = state.playing && state.mode === 'catching-up';
 
   statusDot.classList.remove('ready', 'speaking', 'warping');
+  stopBtn.classList.toggle('is-live', state.playing);
+  emitterGrille.classList.toggle('is-emitting', state.playing);
+
   if (isWarp) statusDot.classList.add('warping');
   else if (state.playing) statusDot.classList.add('speaking');
   else if (synth) statusDot.classList.add('ready');
@@ -417,7 +723,7 @@ function applyVisualState(state: ScrubberVisualState): void {
   }
 }
 
-// ---- Stop / Disarm (Identical to Initial State) ----
+// ---- Stop / Disarm ----
 
 function stopAndDisarm(): void {
   scrubArmed = false;
@@ -432,7 +738,11 @@ function stopAndDisarm(): void {
 
 // ---- Passage Rendering & Live Type-to-Speak Mirrored Overlay ----
 
-function rebuildWordSpans(nextDoc: SegmentedDocument, rawText: string, preserveActiveInk = false): void {
+function rebuildWordSpans(
+  nextDoc: SegmentedDocument,
+  rawText: string,
+  preserveActiveInk = false,
+): void {
   doc = nextDoc;
   wordSpans = [];
 
@@ -450,7 +760,6 @@ function rebuildWordSpans(nextDoc: SegmentedDocument, rawText: string, preserveA
       frag.appendChild(document.createTextNode(seg.segment));
     }
   }
-  // Keep trailing empty line height identical to textarea when text ends with a newline
   if (rawText.endsWith('\n')) {
     frag.appendChild(document.createTextNode('\u200b'));
   }
@@ -471,7 +780,7 @@ function renderTextWall(title: string, text: string): void {
   requestAnimationFrame(measureWordBoxes);
 }
 
-const LIVE_TYPE_MIN_HEIGHT = 220;
+const LIVE_TYPE_MIN_HEIGHT = 210;
 
 function syncEditorHeight(): void {
   textEditor.style.height = 'auto';
@@ -479,8 +788,17 @@ function syncEditorHeight(): void {
   textEditor.style.height = `${Math.max(LIVE_TYPE_MIN_HEIGHT, wallHeight, textEditor.scrollHeight)}px`;
 }
 
-function enterTypeMode(): void {
+function syncModeSwitchUI(typing: boolean): void {
+  modeToggle.classList.toggle('is-on', typing);
+  modeToggle.setAttribute('aria-checked', typing ? 'true' : 'false');
+  typeLed.classList.toggle('is-lit', typing);
+  oledModeChip.textContent = typing ? 'LIVE TYPE' : 'SCRUB';
+  oledModeChip.classList.toggle('is-type', typing);
+}
+
+function enterTypeMode(playSwitchSound = true): void {
   if (isTypingMode) return;
+  if (playSwitchSound) haptics.playToggle(true);
   void ensureAudioUnlocked();
   scrubber?.stop();
   scrubArmed = false;
@@ -500,11 +818,10 @@ function enterTypeMode(): void {
   passageTitle.textContent = 'Type to Speak';
 
   isTypingMode = true;
+  syncModeSwitchUI(true);
   proseSlot.classList.add('typing-mode');
   textEditor.value = initialText;
   textEditor.classList.remove('hidden');
-  typeBtn.textContent = 'Done';
-  typeBtn.classList.add('accent');
 
   const nextDoc = liveTyper
     ? liveTyper.start(initialText)
@@ -519,17 +836,19 @@ function enterTypeMode(): void {
   textEditor.setSelectionRange(end, end);
 }
 
-function exitTypeMode(): void {
+function exitTypeMode(playSwitchSound = true, restorePassage = true): void {
   if (!isTypingMode) return;
+  if (playSwitchSound) haptics.playToggle(false);
   isTypingMode = false;
+  syncModeSwitchUI(false);
   liveTyper?.deactivate();
   proseSlot.classList.remove('typing-mode');
-  typeBtn.textContent = 'Type';
-  typeBtn.classList.remove('accent');
 
   const typed = textEditor.value.trim();
   textEditor.classList.add('hidden');
   textEditor.style.height = '';
+
+  if (!restorePassage) return;
 
   if (typed) {
     activePassageIdx = -1;
@@ -549,6 +868,7 @@ async function ensureAudioUnlocked(): Promise<boolean> {
   if (audioUnlocked) return true;
   try {
     await player.unlock();
+    player.setVolume(gainStep / (GAIN_STEPS - 1));
     audioUnlocked = true;
     scrubber?.syncPlayer();
     return true;
@@ -558,8 +878,10 @@ async function ensureAudioUnlocked(): Promise<boolean> {
 }
 
 async function armAndStartAt(wordIndex: number, immediate: boolean): Promise<void> {
+  const wasArmed = scrubArmed;
   const ok = await ensureAudioUnlocked();
   if (!ok || !scrubber || wordIndex < 0) return;
+  if (!wasArmed) haptics.playLatch(true);
   scrubArmed = true;
   lastScrubbedWord = wordIndex;
   updateStatusIdle();
@@ -574,7 +896,7 @@ function attachScrubber(): void {
     liveTyper.setSynthesizer(synth);
     if (isTypingMode) liveTyper.start(textEditor.value);
   } else {
-    liveTyper = new LiveTypeSpeaker(synth, player, {
+    liveTyper = new LiveTypeSpeaker(synth, meterBridge, {
       baseRate,
       onState: (state) => {
         if (isTypingMode) applyVisualState(state);
@@ -587,7 +909,7 @@ function attachScrubber(): void {
     scrubber.syncPlayer();
     return;
   }
-  scrubber = new SpeechScrubber(synth, player, {
+  scrubber = new SpeechScrubber(synth, meterBridge, {
     baseRate,
     elasticCatchUp: true,
     cacheMode: 'single-sentence',
@@ -601,10 +923,23 @@ function attachScrubber(): void {
   if (audioUnlocked) scrubber.syncPlayer();
 }
 
+function updateCoreBankUI(selected: BackendKind): void {
+  const meta = CORE_OPTIONS.find((c) => c.id === selected) ?? CORE_OPTIONS[0];
+  coreBadge.textContent = meta.badge;
+  const buttons = backendBank.querySelectorAll<HTMLButtonElement>('.core-key');
+  buttons.forEach((btn) => {
+    const active = btn.dataset.backend === selected;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-checked', active ? 'true' : 'false');
+  });
+}
+
 async function initEngine(backend: BackendKind): Promise<void> {
   currentBackend = backend;
+  updateCoreBankUI(backend);
   scrubArmed = false;
-  statusBtn.textContent = 'Loading…';
+  statusBtn.textContent = 'BOOTING CORE…';
+  coreStatusHint.textContent = 'LOADING';
   scrubber?.stop();
   workerClient?.dispose();
   workerClient = null;
@@ -623,15 +958,18 @@ async function initEngine(backend: BackendKind): Promise<void> {
     } else {
       synth = await SpeechEngine.create({ backend, wasmBaseUrl });
     }
+    coreStatusHint.textContent = caps.relaxedSimd ? 'RELAXED' : 'SIMD128';
     attachScrubber();
     updateStatusIdle();
   } catch {
     try {
       synth = await SpeechEngine.create({ backend, wasmBaseUrl });
+      coreStatusHint.textContent = caps.relaxedSimd ? 'RELAXED' : 'SIMD128';
       attachScrubber();
       updateStatusIdle();
     } catch (fatal) {
-      statusBtn.textContent = `Error: ${fatal instanceof Error ? fatal.message : String(fatal)}`;
+      coreStatusHint.textContent = 'FAULT';
+      statusBtn.textContent = `ERR: ${fatal instanceof Error ? fatal.message : String(fatal)}`;
     }
   }
 }
@@ -808,7 +1146,7 @@ textWall.addEventListener('touchcancel', () => {
   clearTouchState();
 });
 
-// ---- Compact Bar Controls ----
+// ---- Hardware Control Deck Bindings ----
 
 statusBtn.addEventListener('click', () => {
   if (isTypingMode) {
@@ -820,20 +1158,113 @@ statusBtn.addEventListener('click', () => {
   }
 });
 
-speedBtn.addEventListener('click', () => {
-  speedIdx = (speedIdx + 1) % SPEED_PRESETS.length;
+// 1. Knurled Hot-Pink Rate Rotary Dial
+const rateStopEls = Array.from(rateScale.querySelectorAll<HTMLButtonElement>('.dial-stop'));
+const ratePipEls = Array.from(rateScale.querySelectorAll<HTMLSpanElement>('.dial-pip'));
+
+function applySpeedIndex(idx: number): void {
+  speedIdx = idx;
   baseRate = SPEED_PRESETS[speedIdx];
-  speedBtn.textContent = `${baseRate}×`;
+  const label = `${baseRate}×`;
+  rateReadout.textContent = label;
+  oledRateTag.textContent = label;
+  ratePipEls.forEach((pip, i) => {
+    pip.classList.toggle('is-active', i === speedIdx);
+    pip.classList.toggle('is-passed', i <= speedIdx);
+  });
   scrubber?.setBaseRate(baseRate);
   liveTyper?.setBaseRate(baseRate);
   updateStatusIdle();
+}
+
+const rateDial = new RotaryDialController({
+  element: rateKnobEl,
+  capElement: rateKnobCap,
+  tickElements: rateStopEls,
+  stepCount: SPEED_PRESETS.length,
+  initialIndex: speedIdx,
+  minDeg: -135,
+  maxDeg: 135,
+  pixelsPerStep: 22,
+  tapStepsForward: true,
+  haptics,
+  soundKind: 'knob',
+  formatValue: (i) => `${SPEED_PRESETS[i]}x speed`,
+  onChange: applySpeedIndex,
 });
 
-typeBtn.addEventListener('click', () => {
-  if (isTypingMode) exitTypeMode();
-  else enterTypeMode();
+rateStopEls.forEach((stopBtn) => {
+  stopBtn.addEventListener('click', () => {
+    const idx = Number(stopBtn.dataset.speedIdx);
+    if (!Number.isNaN(idx)) rateDial.setIndex(idx);
+  });
 });
 
+// 2. Machined Silver Output Gain Micro-Knob
+function applyGainStep(step: number): void {
+  gainStep = step;
+  const pct = Math.round((step / (GAIN_STEPS - 1)) * 100);
+  gainReadout.textContent = pct === 0 ? 'MUTE' : `${pct}%`;
+  player.setVolume(step / (GAIN_STEPS - 1));
+}
+
+new RotaryDialController({
+  element: gainKnobEl,
+  capElement: gainKnobCap,
+  stepCount: GAIN_STEPS,
+  initialIndex: gainStep,
+  minDeg: -135,
+  maxDeg: 135,
+  pixelsPerStep: 14,
+  tapStepsForward: false,
+  haptics,
+  soundKind: 'gain',
+  formatValue: (i) => `${Math.round((i / (GAIN_STEPS - 1)) * 100)}% output level`,
+  onChange: applyGainStep,
+});
+
+// 3. Machined Metal Bat-Handle Mode Toggle (SCRUB <-> TYPE)
+modeToggle.addEventListener('click', () => {
+  if (isTypingMode) exitTypeMode(true);
+  else enterTypeMode(true);
+});
+
+// 4. Recessed Concave Kill-Switch (STOP)
+haptics.bindPushButton(stopBtn, 'stop');
+stopBtn.addEventListener('click', () => {
+  if (isTypingMode) {
+    liveTyper?.stopSpeech();
+    hideFocusPill();
+    hideTargetPill();
+    lastLiveLatencyMs = null;
+    updateStatusIdle();
+    textEditor.focus();
+    return;
+  }
+  stopAndDisarm();
+});
+
+// 5. Mini Metal UI SFX Toggle
+sfxToggle.addEventListener('click', () => {
+  const next = !haptics.isEnabled;
+  haptics.setEnabled(next, true);
+  sfxToggle.classList.toggle('is-on', next);
+  sfxToggle.setAttribute('aria-checked', next ? 'true' : 'false');
+  sfxLed.classList.toggle('is-lit', next);
+});
+
+// 6. Frosted 5-Position WASM Core Selector
+backendBank.querySelectorAll<HTMLButtonElement>('.core-key').forEach((btn) => {
+  haptics.bindPushButton(btn, 'core');
+  btn.addEventListener('click', () => {
+    const next = btn.dataset.backend as BackendKind | undefined;
+    if (next && next !== currentBackend) {
+      void initEngine(next);
+    }
+  });
+});
+
+// 7. Live Type-to-Speak Editor Input & Subtle Mechanical Keystrokes
 textEditor.addEventListener('input', () => {
   if (!isTypingMode) return;
   const val = textEditor.value;
@@ -855,10 +1286,10 @@ textEditor.addEventListener('pointerdown', () => {
 textEditor.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     e.preventDefault();
-    exitTypeMode();
+    exitTypeMode(true);
   } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
     e.preventDefault();
-    exitTypeMode();
+    exitTypeMode(true);
   } else {
     if (
       e.key === 'ArrowLeft' ||
@@ -871,57 +1302,51 @@ textEditor.addEventListener('keydown', (e) => {
       e.key === 'PageDown'
     ) {
       liveTyper?.notifyCursorMoved();
+    } else if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (e.key === ' ' || e.key === 'Enter') {
+        haptics.playKeystroke(true);
+      } else if (e.key.length === 1 || e.key === 'Backspace') {
+        haptics.playKeystroke(false);
+      }
     }
     void ensureAudioUnlocked();
   }
 });
 
-stopBtn.addEventListener('click', () => {
-  if (isTypingMode) {
-    liveTyper?.stopSpeech();
-    hideFocusPill();
-    hideTargetPill();
-    lastLiveLatencyMs = null;
-    updateStatusIdle();
-    textEditor.focus();
-    return;
-  }
-  stopAndDisarm();
-});
-
-backendSelect.addEventListener('change', () => {
-  const next = backendSelect.value as BackendKind;
-  backendLabel.textContent = backendSelect.selectedOptions[0]?.textContent ?? 'Auto';
-  if (next !== currentBackend) void initEngine(next);
-});
-
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !isTypingMode) {
+    haptics.playLatch(false);
     stopAndDisarm();
   }
 });
 
-const TAB_LABELS = PASSAGES.map((p) => p.label.split(' ')[0]);
+// 8. Sculpted Braun Mechanical Passage Bank Keys
+const PASSAGE_SHORT = PASSAGES.map((p) => p.label.split(' ')[0].toUpperCase());
 
 function updatePassageTabState(): void {
-  const buttons = passageTabs.querySelectorAll<HTMLButtonElement>('button');
-  buttons.forEach((b, idx) => b.classList.toggle('on', idx === activePassageIdx));
+  const buttons = passageTabs.querySelectorAll<HTMLButtonElement>('.mech-key');
+  buttons.forEach((b, idx) => {
+    const active = idx === activePassageIdx;
+    b.classList.toggle('is-active', active);
+    b.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
 }
 
 PASSAGES.forEach((passage, idx) => {
   const btn = document.createElement('button');
   btn.type = 'button';
-  btn.className = idx === 0 ? 'ctl on' : 'ctl';
-  btn.textContent = TAB_LABELS[idx] ?? passage.label;
+  btn.role = 'tab';
+  btn.className = idx === 0 ? 'mech-key is-active' : 'mech-key';
+  btn.setAttribute('aria-selected', idx === 0 ? 'true' : 'false');
+  btn.innerHTML = `
+    <span class="key-led" aria-hidden="true"></span>
+    <span class="key-code">0${idx + 1}</span>
+    <span class="key-name">${PASSAGE_SHORT[idx] ?? passage.label}</span>
+  `;
+  haptics.bindPushButton(btn, 'passage');
   btn.addEventListener('click', () => {
     if (isTypingMode) {
-      isTypingMode = false;
-      liveTyper?.deactivate();
-      proseSlot.classList.remove('typing-mode');
-      typeBtn.textContent = 'Type';
-      typeBtn.classList.remove('accent');
-      textEditor.classList.add('hidden');
-      textEditor.style.height = '';
+      exitTypeMode(false, false);
     }
     activePassageIdx = idx;
     lastPresetPassageIdx = idx;
@@ -932,8 +1357,12 @@ PASSAGES.forEach((passage, idx) => {
 });
 
 if (typeof ResizeObserver === 'function') {
-  const ro = new ResizeObserver(() => measureWordBoxes());
+  const ro = new ResizeObserver(() => {
+    measureWordBoxes();
+    spectrum.resize();
+  });
   ro.observe(proseSlot);
+  ro.observe(spectrumCanvas);
 }
 if (typeof document !== 'undefined' && document.fonts?.ready) {
   void document.fonts.ready.then(() => measureWordBoxes());

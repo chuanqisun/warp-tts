@@ -118,7 +118,7 @@ Median TTFA measures time to the first audio chunk across ten short phrases. Lar
 
 ```bash
 npm install          # Install dev dependencies
-npm test             # Run all 41 Vitest tests (4-backend parity, timings, WSOLA, duplex, live type)
+npm test             # Run all 44 Vitest tests (4-backend parity, timings, WSOLA, duplex, live type, demo UI)
 npm run bench        # Run benchmark suite vs. kanti-tts and sam-js
 npm run build:lib    # Build ESM library and TypeScript declarations (dist/)
 npm run dev:demo     # Launch the interactive scrubbable speech demo

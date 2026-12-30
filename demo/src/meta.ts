@@ -3,6 +3,7 @@
 
 import pkg from '../../package.json';
 import logoSvg from '../../assets/logo.svg?raw';
+import logoLightSvg from '../../assets/logo-light.svg?raw';
 
 export const APP_META = {
   title: pkg.displayName,
@@ -11,4 +12,5 @@ export const APP_META = {
   repoUrl: pkg.homepage,
   license: pkg.license,
   logoSvg,
+  logoLightSvg,
 } as const;

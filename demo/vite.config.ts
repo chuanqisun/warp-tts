@@ -3,6 +3,55 @@ import { resolve, join } from 'node:path';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 
 const WASM_DIR = resolve(__dirname, '../dist-wasm');
+const BUTTON_SOUNDS_DIR = resolve(__dirname, 'node_modules/button-sounds/assets');
+
+const CURATED_SOUNDS = [
+  'hi75-knob.mp3',
+  'guitar-toggle-on.mp3',
+  'guitar-toggle-off.mp3',
+  'raddy-medium.mp3',
+  'kvm-switch.mp3',
+  'camera-latch.mp3',
+  'lock-open.mp3',
+  'lock-closed.mp3',
+  'hi75-soft.mp3',
+  'hi75-space.mp3',
+] as const;
+
+function buttonSoundsPlugin(): Plugin {
+  return {
+    name: 'button-sounds-assets',
+    configureServer(server) {
+      server.middlewares.use('/sounds/btn/', (req, res, next) => {
+        const clean = (req.url ?? '').split('?')[0].replace(/^\/+/, '');
+        if (!clean || clean.includes('..') || !clean.endsWith('.mp3')) {
+          next();
+          return;
+        }
+        const filePath = join(BUTTON_SOUNDS_DIR, clean);
+        if (!existsSync(filePath)) {
+          res.statusCode = 404;
+          res.end('Not found');
+          return;
+        }
+        res.setHeader('Content-Type', 'audio/mpeg');
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.end(readFileSync(filePath));
+      });
+    },
+    closeBundle() {
+      if (!existsSync(BUTTON_SOUNDS_DIR)) return;
+      const outDir = resolve(__dirname, 'dist/sounds/btn');
+      mkdirSync(outDir, { recursive: true });
+      for (const file of CURATED_SOUNDS) {
+        const src = join(BUTTON_SOUNDS_DIR, file);
+        if (existsSync(src)) {
+          copyFileSync(src, join(outDir, file));
+        }
+      }
+    },
+  };
+}
 
 function wasmAssetsPlugin(): Plugin {
   return {
@@ -38,7 +87,7 @@ function wasmAssetsPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [wasmAssetsPlugin()],
+  plugins: [wasmAssetsPlugin(), buttonSoundsPlugin()],
   resolve: {
     alias: {
       'warp-tts': resolve(__dirname, '../src/index.ts'),
