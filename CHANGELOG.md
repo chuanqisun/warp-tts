@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.2.0
 
 - Changed: Unified the public API and subpaths (`./engine`, `./audio`, `./worker`, `./worker-host`) with `warp-stt` using conflict-free naming (`Synthesizer`, `WorkerSynthesizer`, `SynthesisSession`, `Speaker`, `Timeline`, `getTtsCapabilities`, `TTS_SAMPLE_RATE`, `SpeechWord`)
 - Added: Zero-config static WASM bundling across Vite, Node, and `esm.sh`, plus shared-`AudioContext` worklet caching (`WeakSet`) and suspended-context recovery in `Speaker.enqueue()` and `Timeline` seeks
