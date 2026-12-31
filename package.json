@@ -1,7 +1,7 @@
 {
   "name": "warp-tts",
   "displayName": "Warp",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Faster-than-light speech synthesis for the web",
   "license": "Apache-2.0",
   "homepage": "https://github.com/chuanqisun/warp-tts",
