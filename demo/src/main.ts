@@ -3,9 +3,10 @@
 // Built cleanly on warp-tts's decoupled subpath modules (`engine`, `player`, `worker`).
 
 import "./style.css";
-import { SpeechEngine, detectCapabilities, type BackendKind, type SpeechSynthesizer } from "warp-tts/engine";
-import { AudioPlayer } from "warp-tts/player";
-import { WorkerClient } from "warp-tts/worker";
+import { Synthesizer, getTtsCapabilities, type BackendKind, type SpeechSynthesizer } from "warp-tts/engine";
+import { Speaker } from "warp-tts/audio";
+import { WorkerSynthesizer } from "warp-tts/worker";
+import TtsWorker from "warp-tts/worker-host?worker";
 
 import beigeSurfaceUrl from "./assets/hw/beige-surface.webp";
 import gunmetalSurfaceUrl from "./assets/hw/gunmetal-surface.webp";
@@ -62,11 +63,10 @@ function resolveInitialFinish(): ChassisFinish {
   return "beige";
 }
 
-const caps = detectCapabilities();
+const caps = getTtsCapabilities();
 const isCoarsePointer = typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
 
 const baseHref = import.meta.env.BASE_URL;
-const wasmBaseUrl = new URL(`${baseHref}wasm/`, window.location.href).href;
 const soundsBaseUrl = new URL(`${baseHref}sounds/btn/`, window.location.href).href;
 const haptics = new TactileAudio(soundsBaseUrl);
 
@@ -98,7 +98,7 @@ let liveWarping = false;
 let synthPulseActive = false;
 let synthPulseTimer: ReturnType<typeof setTimeout> | null = null;
 
-const player = new AudioPlayer({
+const player = new Speaker({
   onStateChange: ({ playing }) => {
     if (!playing) {
       liveSpeaking = false;
@@ -736,7 +736,7 @@ async function ensureAudioUnlocked(): Promise<boolean> {
     // Ignore unsupported audioSession
   }
   haptics.unlockSync();
-  if (player.isReady && meterAttached) {
+  if (player.ready && meterAttached) {
     audioUnlocked = true;
     return true;
   }
@@ -747,8 +747,8 @@ async function ensureAudioUnlocked(): Promise<boolean> {
       lcdMeter.attach(player);
       meterAttached = true;
     }
-    audioUnlocked = player.isReady;
-    return player.isReady;
+    audioUnlocked = player.ready;
+    return player.ready;
   } catch {
     audioUnlocked = false;
     return false;
@@ -807,18 +807,17 @@ async function initEngine(backend: BackendKind): Promise<void> {
   renderTelemetryLcd();
 
   try {
-    synth = caps.webWorker
-      ? await WorkerClient.create({
+    synth = caps.workers
+      ? await WorkerSynthesizer.create({
           backend,
-          wasmBaseUrl,
-          createWorker: () => new Worker(new URL("../../src/worker.ts", import.meta.url), { type: "module" }),
+          worker: () => new TtsWorker(),
         })
-      : await SpeechEngine.create({ backend, wasmBaseUrl });
+      : await Synthesizer.create({ backend });
     attachControllers();
     updateStatusIdle();
   } catch {
     try {
-      synth = await SpeechEngine.create({ backend, wasmBaseUrl });
+      synth = await Synthesizer.create({ backend });
       attachControllers();
       updateStatusIdle();
     } catch (fatal) {
@@ -965,7 +964,7 @@ textWall.addEventListener(
       if (typeof navigator.vibrate === "function") navigator.vibrate(10);
       if (touchStartWord >= 0) {
         overlay.moveTarget(touchStartWord);
-        if (player.isReady) void armAndStartAt(touchStartWord, !scrubArmed);
+        if (player.ready) void armAndStartAt(touchStartWord, !scrubArmed);
       }
     }, 180);
   },
@@ -1005,7 +1004,7 @@ textWall.addEventListener(
       if (idx >= 0) {
         touchScrubWord = idx;
         overlay.moveTarget(idx);
-        if (idx !== lastScrubbedWord && player.isReady) {
+        if (idx !== lastScrubbedWord && player.ready) {
           if (scrubArmed && scrubber) {
             lastScrubbedWord = idx;
             scrubber.scrubToWord(idx);
@@ -1030,7 +1029,7 @@ textWall.addEventListener("touchend", () => {
   lastTouchEndTime = performance.now();
   if (wasTap && tapWord >= 0) {
     void armAndStartAt(tapWord, true);
-  } else if (wasScrub && scrubWord >= 0 && (!player.isReady || !scrubArmed)) {
+  } else if (wasScrub && scrubWord >= 0 && (!player.ready || !scrubArmed)) {
     void armAndStartAt(scrubWord, true);
   }
 });

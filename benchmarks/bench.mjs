@@ -11,7 +11,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 
 import { stream as kantiStream } from "kanti-tts";
 import SamJs from "sam-js";
-import { DEFAULT_SEED, SAMPLE_RATE, SpeechEngine, detectCapabilities } from "../dist/index.js";
+import { DEFAULT_SEED, TTS_SAMPLE_RATE, Synthesizer, getTtsCapabilities } from "../dist/index.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DIST_WASM = path.join(ROOT, "dist-wasm");
@@ -81,7 +81,7 @@ function fnv1aInt16Array(pcm16) {
 
 async function benchEngine(backend, label, files) {
   const size = measureFiles(files.map((f) => path.join(DIST_WASM, f)));
-  const engine = await SpeechEngine.create({ backend });
+  const engine = await Synthesizer.create({ backend });
 
   // 1. Parity verification across all 50 official sentences
   let exact = 0;
@@ -118,7 +118,7 @@ async function benchEngine(backend, label, files) {
   }
   ttfas.sort((a, b) => a - b);
 
-  const audioSec = totalSamples / SAMPLE_RATE;
+  const audioSec = totalSamples / TTS_SAMPLE_RATE;
   return {
     name: label,
     type: "Neural 24 kHz",
@@ -189,7 +189,7 @@ async function benchKanti() {
   }
   ttfas.sort((a, b) => a - b);
 
-  const audioSec = totalSamples / SAMPLE_RATE;
+  const audioSec = totalSamples / TTS_SAMPLE_RATE;
   return {
     name: "kanti-tts (upstream -Oz)",
     type: "Neural 24 kHz",
@@ -265,12 +265,12 @@ function benchSamJs() {
 }
 
 async function main() {
-  const caps = detectCapabilities();
+  const caps = getTtsCapabilities();
   const cpu = os.cpus()[0]?.model ?? "unknown CPU";
   console.log(`\n${BRAND} Benchmark Suite`);
   console.log(`Runtime : Node ${process.version} (${process.platform} ${process.arch})`);
   console.log(`CPU     : ${cpu}`);
-  console.log(`WASM    : SIMD128=${caps.simd128}, RelaxedSIMD=${caps.relaxedSimd}`);
+  console.log(`WASM    : SIMD128=${caps.simd}, RelaxedSIMD=${caps.relaxedSimd}`);
   console.log(`Corpus  : ${sentences.length} official sentences (128.53 s @ 24 kHz, seed 0x5EED1234)\n`);
 
   const results = [];

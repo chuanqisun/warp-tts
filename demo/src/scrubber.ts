@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Demo App: Live Single-Sentence Speech Scrubber built cleanly atop SpeechSynthesizer + AudioPlayer
+// Demo App: Live Single-Sentence Speech Scrubber built cleanly atop SpeechSynthesizer + Speaker
 
-import { DEFAULT_SEED, type SpeechSynthesizer, type WordTiming } from "warp-tts/engine";
-import type { AudioPlayer, AudioTimeline, TimelinePosition } from "warp-tts/player";
+import { DEFAULT_SEED, type SpeechSynthesizer, type SpeechWord } from "warp-tts/engine";
+import type { Speaker, Timeline, TimelinePosition } from "warp-tts/audio";
 import { concatFloat32, mapTimingsToWords, nowMs, refineSeekOnsets, type MappedWordTiming } from "./alignment.ts";
 import { segmentDocument, type SegmentedDocument, type SentenceSegment } from "./segmenter.ts";
 
@@ -27,12 +27,12 @@ export interface ScrubberOptions {
   onState?: (state: ScrubberVisualState) => void;
 }
 
-/** Minimal slice of `AudioPlayer` needed by demo controllers (also easy to mock in unit tests). */
-export type TimelineHost = Pick<AudioPlayer, "createTimeline">;
+/** Minimal slice of `Speaker` needed by demo controllers (also easy to mock in unit tests). */
+export type TimelineHost = Pick<Speaker, "createTimeline">;
 
 /**
  * Live sentence-on-demand speech scrubber.
- * - Within the active sentence: steers the `AudioTimeline` directly via WSOLA glide or crossfade seek.
+ * - Within the active sentence: steers the `Timeline` directly via WSOLA glide or crossfade seek.
  * - Across sentences: synthesizes the target sentence live with zero pre-warming while keeping the
  *   outgoing sentence playing, then hands off with an equal-power crossfade once the target word is ready.
  */
@@ -52,7 +52,7 @@ export class SpeechScrubber {
     wordToSentence: new Int32Array(0),
   };
 
-  private timeline: AudioTimeline | null = null;
+  private timeline: Timeline | null = null;
   private liveSentenceIdx = -1;
   private liveTimings: MappedWordTiming[] = [];
   private inFlightSentenceIdx = -1;
@@ -192,9 +192,9 @@ export class SpeechScrubber {
     const sentIdx = sentence.sentenceIndex;
     const pcmParts: Float32Array[] = [];
     let totalSamples = 0;
-    let latestHostTimings: WordTiming[] = [];
+    let latestHostTimings: SpeechWord[] = [];
     let mappedTimings: MappedWordTiming[] = [];
-    let activeTl: AudioTimeline | null = null;
+    let activeTl: Timeline | null = null;
 
     try {
       for await (const chunk of this.synth.stream(sentence.text, {
@@ -276,7 +276,7 @@ export class SpeechScrubber {
     }
   }
 
-  private handlePosition(tl: AudioTimeline, pos: TimelinePosition): void {
+  private handlePosition(tl: Timeline, pos: TimelinePosition): void {
     if (tl !== this.timeline || !this.playing) return;
     this.liveRate = pos.rate;
     const wordIdx = findWordAtSample(this.liveTimings, pos.sample);
@@ -291,7 +291,7 @@ export class SpeechScrubber {
     this.emitState();
   }
 
-  private handleEnded(tl: AudioTimeline): void {
+  private handleEnded(tl: Timeline): void {
     if (tl !== this.timeline || !this.playing) return;
     const nextSentIdx = this.liveSentenceIdx + 1;
     if (nextSentIdx >= 0 && nextSentIdx < this.doc.sentences.length) {

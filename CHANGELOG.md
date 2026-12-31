@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Changed: Unified the public API and subpaths (`./engine`, `./audio`, `./worker`, `./worker-host`) with `warp-stt` using conflict-free naming (`Synthesizer`, `WorkerSynthesizer`, `SynthesisSession`, `Speaker`, `Timeline`, `getTtsCapabilities`, `TTS_SAMPLE_RATE`, `SpeechWord`)
+- Added: Zero-config static WASM bundling across Vite, Node, and `esm.sh`, plus shared-`AudioContext` worklet caching (`WeakSet`) and suspended-context recovery in `Speaker.enqueue()` and `Timeline` seeks
+- Fixed: `WorkerSynthesizer` bundling (removed broken `/assets/worker-*.js` root path and inlined TypeScript fallback), worker leaks on init failure, and hanging streams after worker crashes
+
 ## v0.1.2
 
 - Fixed: Audio session type issue with iOS
@@ -15,7 +21,7 @@
 ## v0.0.4
 
 - Changed: Ported kanti tiny `v1.0.1`
-- Changed: Simp
+- Changed: Simplified engine orchestration
 - Fixed: Ring buffer overflow for long synthesis
 - Fixed: Handling varying input rates
 

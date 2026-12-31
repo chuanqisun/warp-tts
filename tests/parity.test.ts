@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SEED, SAMPLE_RATE, SpeechEngine, detectCapabilities, resolveBackend, type ResolvedBackend } from "../src/index.js";
+import { DEFAULT_SEED, TTS_SAMPLE_RATE, Synthesizer, getTtsCapabilities, resolveBackend, type ResolvedBackend } from "../src/index.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const sentences = readFileSync(resolve(here, "fixtures/sentences.txt"), "utf8").trim().split("\n");
@@ -37,8 +37,8 @@ function fnv1aInt16(chunks: readonly Int16Array[]): { samples: number; hash: num
 
 describe("WebAssembly capability probes", () => {
   it("detects SIMD128 and resolves an optimal backend", () => {
-    const caps = detectCapabilities();
-    expect(caps.simd128).toBe(true);
+    const caps = getTtsCapabilities();
+    expect(caps.simd).toBe(true);
     const chosen = resolveBackend("auto");
     expect(chosen).toBe(caps.relaxedSimd ? "wat-relaxed" : "wat-simd128");
   });
@@ -47,14 +47,14 @@ describe("WebAssembly capability probes", () => {
 const BACKENDS: ResolvedBackend[] = ["wat-relaxed", "wat-simd128", "c-relaxed", "c-simd128"];
 
 describe("50-sentence bit-exact parity vs upstream reference", () => {
-  const caps = detectCapabilities();
+  const caps = getTtsCapabilities();
 
   for (const backend of BACKENDS) {
     const needsRelaxed = backend.endsWith("relaxed");
     const runner = needsRelaxed && !caps.relaxedSimd ? it.skip : it;
 
     runner(`${backend}: matches all 50 reference FNV-1a checksums bit-for-bit`, async () => {
-      const engine = await SpeechEngine.create({ backend });
+      const engine = await Synthesizer.create({ backend });
       expect(engine.backend).toBe(backend);
       expect(engine.initMs).toBeGreaterThanOrEqual(0);
 
@@ -66,7 +66,7 @@ describe("50-sentence bit-exact parity vs upstream reference", () => {
     });
 
     runner(`${backend}: streaming stream() matches reference PCM bit-for-bit`, async () => {
-      const engine = await SpeechEngine.create({ backend });
+      const engine = await Synthesizer.create({ backend });
 
       // Spot-check short, medium, and long utterances via tile-by-tile streaming
       for (const i of [0, 7, 19, 34, 49]) {
@@ -75,7 +75,7 @@ describe("50-sentence bit-exact parity vs upstream reference", () => {
         let sawFinal = false;
 
         for await (const chunk of engine.stream(sentences[i], { seed: DEFAULT_SEED })) {
-          expect(chunk.sampleRate).toBe(SAMPLE_RATE);
+          expect(chunk.sampleRate).toBe(TTS_SAMPLE_RATE);
           expect(chunk.chunkIndex).toBe(chunks);
           expect(chunk.pcm.length).toBe(chunk.pcm16.length);
           if (chunks === 0) {
@@ -102,12 +102,12 @@ describe("50-sentence bit-exact parity vs upstream reference", () => {
   }
 
   it("synthesize() returns valid normalized Float32 PCM matching Int16 output", async () => {
-    const engine = await SpeechEngine.create({ backend: "auto" });
+    const engine = await Synthesizer.create({ backend: "auto" });
     const res = engine.synthesize(sentences[0], { seed: DEFAULT_SEED });
-    expect(res.sampleRate).toBe(SAMPLE_RATE);
+    expect(res.sampleRate).toBe(TTS_SAMPLE_RATE);
     expect(res.pcm.length).toBe(expected[0].samples);
     expect(res.pcm16.length).toBe(expected[0].samples);
-    expect(res.audioSec).toBeCloseTo(expected[0].samples / SAMPLE_RATE, 4);
+    expect(res.audioSec).toBeCloseTo(expected[0].samples / TTS_SAMPLE_RATE, 4);
     expect(res.xRealtime).toBeGreaterThan(10);
 
     let peak = 0;

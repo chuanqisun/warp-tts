@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
-    <title>Warp Minimal Example</title>
+    <title>Warp TTS Minimal Example</title>
     <style>
       body {
         margin: 48px auto;
@@ -52,22 +52,25 @@
 
     <script type="module">
       // Import directly from esm.sh in any browser page (no build step required):
-      import { SpeechEngine, AudioPlayer } from "https://esm.sh/warp-tts@0.1.0";
+      import { Synthesizer, Speaker } from "https://esm.sh/warp-tts";
 
       const text = document.getElementById("text");
       const speakBtn = document.getElementById("speak");
-      const engine = await SpeechEngine.create();
-      const player = new AudioPlayer();
+      const tts = await Synthesizer.create();
+      const speaker = new Speaker();
 
       speakBtn.textContent = "Speak";
       speakBtn.disabled = false;
 
       let abort;
       speakBtn.addEventListener("click", () => {
+        if ("audioSession" in navigator) navigator.audioSession.type = "playback";
         abort?.abort();
         abort = new AbortController();
-        player.stop();
-        void player.play(engine.stream(text.value, { signal: abort.signal }));
+        speaker.stop();
+        void speaker.play(tts.stream(text.value, { signal: abort.signal })).catch((err) => {
+          if (err?.name !== "AbortError") console.error(err);
+        });
       });
     </script>
   </body>

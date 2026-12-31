@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
-// Unit tests for demo live Manual Entry controller built atop SpeechSynthesizer + AudioTimeline
+// Unit tests for demo live Manual Entry controller built atop SpeechSynthesizer + Timeline
 
 import { describe, expect, it } from "vitest";
 import {
-  SAMPLE_RATE,
-  SpeechEngine,
-  SpeechStream,
+  TTS_SAMPLE_RATE,
+  Synthesizer,
+  SynthesisSession,
   type AudioChunk,
-  type SpeechStreamOptions,
+  type SynthesisSessionOptions,
   type SpeechSynthesizer,
+  type SpeechWord,
   type StreamOptions,
   type SynthesizeResult,
   type TextInput,
-  type WordTiming,
 } from "warp-tts/engine";
-import type { AudioTimeline, PlayerState, SeekOptions, SegmentAppendOptions, SegmentWriteOptions, TimelineOptions, TimelinePosition } from "warp-tts/player";
+import type { SpeakerState, SeekOptions, SegmentAppendOptions, SegmentWriteOptions, Timeline, TimelineOptions, TimelinePosition } from "warp-tts/audio";
 import { LiveTypeSpeaker, buildCleanWordTail, computeTextEdit, type LiveTypeHost } from "../demo/src/live-typer.ts";
 import { SPOKEN_PUNCTUATION, segmentLiveTypeDocument } from "../demo/src/punctuation.ts";
 import type { ScrubberVisualState } from "../demo/src/scrubber.ts";
@@ -22,7 +22,7 @@ import type { ScrubberVisualState } from "../demo/src/scrubber.ts";
 class MockSynthesizer implements SpeechSynthesizer {
   readonly backend = "wat-relaxed" as const;
   readonly initMs = 1;
-  readonly sampleRate = SAMPLE_RATE;
+  readonly sampleRate = TTS_SAMPLE_RATE;
   readonly calls: string[] = [];
 
   synthesize(_text: string): SynthesizeResult {
@@ -30,7 +30,7 @@ class MockSynthesizer implements SpeechSynthesizer {
     return {
       pcm,
       pcm16: new Int16Array(2400),
-      sampleRate: SAMPLE_RATE,
+      sampleRate: TTS_SAMPLE_RATE,
       timings: [],
       computeMs: 1,
       audioSec: 0.1,
@@ -50,15 +50,15 @@ class MockSynthesizer implements SpeechSynthesizer {
       const start = w * perWord + 400;
       const end = (w + 1) * perWord - 600;
       for (let s = start; s < end; s++) {
-        pcm[s] = 0.25 * Math.sin((s / SAMPLE_RATE) * 2 * Math.PI * 220);
+        pcm[s] = 0.25 * Math.sin((s / TTS_SAMPLE_RATE) * 2 * Math.PI * 220);
       }
     }
     // Simulated late vocoder artifact near buffer end
     for (let s = total - 720; s < total - 120; s++) {
-      pcm[s] = 0.22 * Math.sin((s / SAMPLE_RATE) * 2 * Math.PI * 660);
+      pcm[s] = 0.22 * Math.sin((s / TTS_SAMPLE_RATE) * 2 * Math.PI * 660);
     }
 
-    const timings: WordTiming[] = words.map((m, idx) => {
+    const timings: SpeechWord[] = words.map((m, idx) => {
       const charStart = m.index ?? 0;
       const charEnd = charStart + m[0].length;
       const startSample = idx * perWord + 240;
@@ -71,15 +71,15 @@ class MockSynthesizer implements SpeechSynthesizer {
         charEnd,
         startSample,
         endSample,
-        startMs: (startSample / SAMPLE_RATE) * 1000,
-        endMs: (endSample / SAMPLE_RATE) * 1000,
+        startMs: (startSample / TTS_SAMPLE_RATE) * 1000,
+        endMs: (endSample / TTS_SAMPLE_RATE) * 1000,
       };
     });
 
     yield {
       pcm,
       pcm16: new Int16Array(total),
-      sampleRate: SAMPLE_RATE,
+      sampleRate: TTS_SAMPLE_RATE,
       chunkIndex: 0,
       utteranceId: this.calls.length,
       text,
@@ -91,8 +91,8 @@ class MockSynthesizer implements SpeechSynthesizer {
     };
   }
 
-  createStream(options?: SpeechStreamOptions): SpeechStream {
-    return new SpeechStream(this, options);
+  createSession(options?: SynthesisSessionOptions): SynthesisSession {
+    return new SynthesisSession(this, options);
   }
 
   cancel(): void {}
@@ -106,17 +106,17 @@ class MockAudioHost implements LiveTypeHost {
   timelinesCreated = 0;
 
   private activeTl: MockTimeline | null = null;
-  private readonly stateListeners = new Set<(state: PlayerState) => void>();
+  private readonly stateListeners = new Set<(state: SpeakerState) => void>();
 
-  createTimeline(options: TimelineOptions = {}): AudioTimeline {
+  createTimeline(options: TimelineOptions = {}): Timeline {
     this.timelinesCreated++;
     if (this.activeTl) this.activeTl._active = false;
     const tl = new MockTimeline(this, options.rate ?? 1.0);
     this.activeTl = tl;
-    return tl as unknown as AudioTimeline;
+    return tl as unknown as Timeline;
   }
 
-  onStateChange(listener: (state: PlayerState) => void): () => void {
+  onStateChange(listener: (state: SpeakerState) => void): () => void {
     this.stateListeners.add(listener);
     return () => this.stateListeners.delete(listener);
   }
@@ -386,8 +386,8 @@ describe("LiveTypeSpeaker", () => {
     typer.dispose();
   });
 
-  it("produces artifact-free silence tails on real WASM SpeechEngine for words and spoken punctuation", async () => {
-    const engine = await SpeechEngine.create({ backend: "wat-relaxed" });
+  it("produces artifact-free silence tails on real WASM Synthesizer for words and spoken punctuation", async () => {
+    const engine = await Synthesizer.create({ backend: "wat-relaxed" });
     const host = new MockAudioHost();
     const typer = new LiveTypeSpeaker(engine, host, { baseRate: 1.5 });
 

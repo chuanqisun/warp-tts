@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-// Tests for Batch (unbounded lazy streaming), Pull-Driven Full-Duplex SpeechStream,
+// Tests for Batch (unbounded lazy streaming), Pull-Driven Full-Duplex SynthesisSession,
 // Upstream v1.0.1 Clean Line Endings & G2P, and Instant Cancellation
 
 import { beforeAll, describe, expect, it } from "vitest";
-import { DEFAULT_SEED, SAMPLE_RATE, SpeechEngine, SpeechStream, type AudioChunk } from "../src/index.js";
-import { findSentenceBreak } from "../src/stream.js";
+import { DEFAULT_SEED, TTS_SAMPLE_RATE, Synthesizer, SynthesisSession, type AudioChunk } from "../src/index.js";
+import { findSentenceBreak } from "../src/session.js";
 
-let engine: SpeechEngine;
+let engine: Synthesizer;
 
 beforeAll(async () => {
-  engine = await SpeechEngine.create({ backend: "auto" });
+  engine = await Synthesizer.create({ backend: "auto" });
 });
 
 function finalRms(pcm: Float32Array, samples = 1200): number {
@@ -23,7 +23,7 @@ describe("Upstream v1.0.1 clean endings & G2P enhancements", () => {
   it("ends unpunctuated utterances cleanly in silence with zero vocoder tail pop", () => {
     for (const phrase of ["quick", "hello world", "The quick brown fox", "The quick brown fox."]) {
       const res = engine.synthesize(phrase, { seed: DEFAULT_SEED });
-      expect(res.pcm.length).toBeGreaterThan(SAMPLE_RATE * 0.4);
+      expect(res.pcm.length).toBeGreaterThan(TTS_SAMPLE_RATE * 0.4);
       expect(finalRms(res.pcm), `tail RMS for "${phrase}"`).toBeLessThan(0.005);
     }
   });
@@ -67,7 +67,7 @@ describe("Unbounded Batch synthesis & lazy streaming", () => {
     const longSentence =
       "WebAssembly SIMD enables real-time neural speech synthesis directly inside modern web browsers with sub-millisecond cancellation latency.";
     const full = engine.synthesize(longSentence, { seed: DEFAULT_SEED });
-    expect(full.pcm.length).toBeGreaterThan(SAMPLE_RATE * 3);
+    expect(full.pcm.length).toBeGreaterThan(TTS_SAMPLE_RATE * 3);
 
     const ac = new AbortController();
     const collected: AudioChunk[] = [];
@@ -112,7 +112,7 @@ describe("Sentence boundary detection", () => {
   });
 });
 
-describe("Pull-driven Full-Duplex SpeechStream", () => {
+describe("Pull-driven Full-Duplex SynthesisSession", () => {
   it("streams directly from an AsyncIterable<string> via engine.stream() across subword tokens", async () => {
     async function* llmTokens(): AsyncGenerator<string> {
       const tokens = ["Web", "Assem", "bly ", "speech ", "streams ", "clean", "ly, ", "token ", "by ", "token."];
@@ -129,16 +129,16 @@ describe("Pull-driven Full-Duplex SpeechStream", () => {
 
     expect(chunks.length).toBeGreaterThan(3);
     expect(chunks.some((c) => c.isFinal)).toBe(true);
-    expect(chunks.every((c) => c.sampleRate === SAMPLE_RATE)).toBe(true);
+    expect(chunks.every((c) => c.sampleRate === TTS_SAMPLE_RATE)).toBe(true);
     const totalSamples = chunks.reduce((s, c) => s + c.pcm.length, 0);
-    expect(totalSamples).toBeGreaterThan(SAMPLE_RATE * 1.5);
+    expect(totalSamples).toBeGreaterThan(TTS_SAMPLE_RATE * 1.5);
   });
 
   it("maintains ~1.0x gold duration and zero pops even when words arrive slower than the old 80 ms debounce", async () => {
     const words = ["The", "quick", "brown", "fox", "jumped", "over", "the", "lazy", "dog's", "back."];
     const gold = engine.synthesize(words.join(" "), { seed: DEFAULT_SEED });
 
-    const stream = engine.createStream({ seed: DEFAULT_SEED, minWords: 2 });
+    const stream = engine.createSession({ seed: DEFAULT_SEED, minWords: 2 });
     const parts: Float32Array[] = [];
     const drain = (async () => {
       for await (const chunk of stream) parts.push(chunk.pcm);
@@ -173,9 +173,9 @@ describe("Pull-driven Full-Duplex SpeechStream", () => {
         calls.push(text);
         return engine._streamUnit(text, opts);
       },
-    }) as SpeechEngine;
+    }) as Synthesizer;
 
-    const stream = new SpeechStream(spy, { minWords: 2 });
+    const stream = new SynthesisSession(spy, { minWords: 2 });
     // Simulate a fast LLM burst pushing 3 full sentences before the consumer pulls sentence 2
     stream.push("The quick brown fox jumped over the lazy dog. ");
     const reader = stream.readable.getReader();
@@ -198,7 +198,7 @@ describe("Pull-driven Full-Duplex SpeechStream", () => {
 
   it("supports cancel() barge-in recovery, Web Streams writable/readable, and external AbortSignal", async () => {
     let cancels = 0;
-    const stream = engine.createStream({ onCancel: () => cancels++ });
+    const stream = engine.createSession({ onCancel: () => cancels++ });
 
     const received: AudioChunk[] = [];
     const consumer = (async () => {
@@ -223,7 +223,7 @@ describe("Pull-driven Full-Duplex SpeechStream", () => {
 
     // External AbortSignal + empty/punctuation-only input closes cleanly with zero chunks
     const ac = new AbortController();
-    const emptyStream = engine.createStream({ signal: ac.signal });
+    const emptyStream = engine.createSession({ signal: ac.signal });
     const emptyChunks: AudioChunk[] = [];
     const emptyDone = (async () => {
       for await (const c of emptyStream) emptyChunks.push(c);

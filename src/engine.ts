@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
-// Pure WebAssembly SIMD Neural Speech Engine (WAT & C23 backends, zero DOM/Web Audio coupling)
+// Pure WebAssembly SIMD Neural Speech Synthesizer (WAT & C23 backends, zero DOM/Web Audio coupling).
 
-import { SpeechStream, makeSynthesizeResult, splitLongText, streamText } from "./stream.js";
+import { SynthesisSession, makeSynthesizeResult, splitLongText, streamText } from "./session.js";
 import {
   DEFAULT_SEED,
-  SAMPLE_RATE,
+  TTS_SAMPLE_RATE,
   type AudioChunk,
-  type EngineOptions,
   type ResolvedBackend,
-  type SpeechStreamOptions,
+  type SpeechWord,
   type StreamOptions,
+  type SynthesisSessionOptions,
   type SynthesizeOptions,
   type SynthesizeResult,
+  type SynthesizerOptions,
   type TextInput,
   type UnitSynthesizer,
-  type WordTiming,
 } from "./types.js";
 import { BACKEND_FILES, INV_I16, WasmCore, nowMs } from "./wasm-core.js";
 
@@ -23,10 +23,10 @@ import { BACKEND_FILES, INV_I16, WasmCore, nowMs } from "./wasm-core.js";
  * Produces raw 24 kHz Float32 and Int16 PCM plus exact per-word timings with zero
  * DOM or Web Audio dependencies. Runs in browsers, Web Workers, Node, Deno, and Bun.
  */
-export class SpeechEngine implements UnitSynthesizer {
+export class Synthesizer implements UnitSynthesizer {
   readonly backend: ResolvedBackend;
   readonly initMs: number;
-  readonly sampleRate = SAMPLE_RATE;
+  readonly sampleRate = TTS_SAMPLE_RATE;
 
   private readonly core: WasmCore;
 
@@ -36,13 +36,13 @@ export class SpeechEngine implements UnitSynthesizer {
     this.initMs = core.initMs;
   }
 
-  /** Instantiate and initialize a WebAssembly neural speech engine. */
-  static async create(options?: EngineOptions): Promise<SpeechEngine> {
-    return new SpeechEngine(await WasmCore.create(options));
+  /** Instantiate and initialize a WebAssembly neural speech synthesizer. */
+  static async create(options?: SynthesizerOptions): Promise<Synthesizer> {
+    return new Synthesizer(await WasmCore.create(options));
   }
 
   /** Return the compiled `.wasm` filenames required for a resolved backend. */
-  static getBackendFiles(backend: ResolvedBackend): { host: string; kernels?: string } {
+  static backendFiles(backend: ResolvedBackend): { host: string; kernels?: string } {
     return BACKEND_FILES[backend];
   }
 
@@ -51,7 +51,7 @@ export class SpeechEngine implements UnitSynthesizer {
     this.core.cancel();
   }
 
-  /** Cancel any active work and release engine resources. */
+  /** Cancel any active work and release synthesizer state. */
   dispose(): void {
     this.cancel();
   }
@@ -66,7 +66,7 @@ export class SpeechEngine implements UnitSynthesizer {
     const baseSeed = (options.seed ?? DEFAULT_SEED) >>> 0;
     const t0 = nowMs();
     const chunks: Int16Array[] = [];
-    const timings: WordTiming[] = [];
+    const timings: SpeechWord[] = [];
     let totalSamples = 0;
     let seq = 0;
 
@@ -81,8 +81,8 @@ export class SpeechEngine implements UnitSynthesizer {
 
     const pcm16 = new Int16Array(totalSamples);
     const pcm = new Float32Array(totalSamples);
-    let offset = 0;
-    for (const part of chunks) {
+    for (let c = 0, offset = 0; c < chunks.length; c++) {
+      const part = chunks[c];
       pcm16.set(part, offset);
       for (let i = 0; i < part.length; i++) pcm[offset + i] = part[i] * INV_I16;
       offset += part.length;
@@ -99,9 +99,9 @@ export class SpeechEngine implements UnitSynthesizer {
     return streamText(this, input, options);
   }
 
-  /** Create an imperative pull-driven Full-Duplex text-to-audio streaming session. */
-  createStream(options?: SpeechStreamOptions): SpeechStream {
-    return new SpeechStream(this, options);
+  /** Create an imperative pull-driven Full-Duplex text-to-audio session (`push` / `flush` / `end` / `cancel` / `dispose`). */
+  createSession(options?: SynthesisSessionOptions): SynthesisSession {
+    return new SynthesisSession(this, options);
   }
 
   /** @internal Single-utterance WASM tile pull generator. */

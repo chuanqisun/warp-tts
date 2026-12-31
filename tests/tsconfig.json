@@ -9,7 +9,7 @@
     "paths": {
       "warp-tts": ["../src/index.ts"],
       "warp-tts/engine": ["../src/engine-entry.ts"],
-      "warp-tts/player": ["../src/audio-player.ts"],
+      "warp-tts/audio": ["../src/audio.ts"],
       "warp-tts/worker": ["../src/worker-client.ts"]
     }
   },

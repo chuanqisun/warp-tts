@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-// Pull-Driven Text-to-Audio Streaming Engine & Shared Linguistic Segmentation
+// Pull-Driven Text-to-Audio Streaming Session & Linguistic Segmentation (`warp-tts/engine`).
 
 import {
   DEFAULT_SEED,
-  SAMPLE_RATE,
+  TTS_SAMPLE_RATE,
   type AudioChunk,
-  type SpeechStreamOptions,
   type SpeechSynthesizer,
+  type SpeechWord,
   type StreamOptions,
+  type SynthesisSessionOptions,
   type SynthesizeResult,
   type TextInput,
   type UnitSynthesizer,
-  type WordTiming,
 } from "./types.js";
 
 const ABBREV = new Set(["dr", "mr", "mrs", "ms", "prof", "sr", "jr", "st", "vs", "etc", "inc", "ltd", "co", "eg", "ie", "fig", "no", "vol"]);
@@ -19,16 +19,16 @@ const WORD_RE = /[\p{L}\p{N}]/u;
 const TERM_RE = /[.!?]\s*$/;
 const PUNCT_RE = /[.!?,;:]\s*$/;
 
-const PRE_ROLL = Math.round(SAMPLE_RATE * 0.008); // 8 ms
-const XFADE = Math.round(SAMPLE_RATE * 0.007); // 7 ms equal-power crossfade
+const PRE_ROLL = Math.round(TTS_SAMPLE_RATE * 0.008); // 8 ms
+const XFADE = Math.round(TTS_SAMPLE_RATE * 0.007); // 7 ms equal-power crossfade
 const TILE = 1536; // 64 ms output tile
 
-export function makeSynthesizeResult(pcm: Float32Array, pcm16: Int16Array, timings: WordTiming[], computeMs: number): SynthesizeResult {
-  const audioSec = pcm.length / SAMPLE_RATE;
+export function makeSynthesizeResult(pcm: Float32Array, pcm16: Int16Array, timings: SpeechWord[], computeMs: number): SynthesizeResult {
+  const audioSec = pcm.length / TTS_SAMPLE_RATE;
   return {
     pcm,
     pcm16,
-    sampleRate: SAMPLE_RATE,
+    sampleRate: TTS_SAMPLE_RATE,
     timings,
     computeMs,
     audioSec,
@@ -137,11 +137,11 @@ function streamUnit(synth: SpeechSynthesizer, text: string, opts: { seed: number
 }
 
 /**
- * Pull-driven Full-Duplex text-to-audio session.
- * Pulls text Just-In-Time on downstream demand so LLM streams coalesce into full sentences
- * while audio plays, and bridges mid-sentence seams via sliding prosodic context + valley crossfades.
+ * Pull-driven Full-Duplex text-to-audio session (`Synthesizer.createSession()` / `WorkerSynthesizer.createSession()`).
+ * Pulls text Just-In-Time on downstream demand so LLM streams coalesce into full sentences while audio plays,
+ * bridging mid-sentence seams via sliding prosodic context and valley crossfades.
  */
-export class SpeechStream implements AsyncIterable<AudioChunk> {
+export class SynthesisSession implements AsyncIterable<AudioChunk> {
   readonly readable: ReadableStream<AudioChunk>;
   readonly writable: WritableStream<string>;
 
@@ -159,13 +159,13 @@ export class SpeechStream implements AsyncIterable<AudioChunk> {
   private currentAbort: AbortController | null = null;
   private flushRequested = false;
   private ended = false;
-  private closed = false;
+  private disposed = false;
   private wakeResolve: (() => void) | null = null;
   private sentenceCtxWords: string[] = [];
   private tailOverlap: Float32Array | null = null;
   private pullIter: AsyncGenerator<AudioChunk, void, void> | null = null;
 
-  constructor(synth: SpeechSynthesizer, options: SpeechStreamOptions = {}) {
+  constructor(synth: SpeechSynthesizer, options: SynthesisSessionOptions = {}) {
     this.synth = synth;
     this.baseSeed = (options.seed ?? DEFAULT_SEED) >>> 0;
     this.minWords = Math.max(1, options.minWords ?? 2);
@@ -189,11 +189,11 @@ export class SpeechStream implements AsyncIterable<AudioChunk> {
               controller.enqueue(value);
             }
           } catch (err) {
-            this.close();
+            this.dispose();
             controller.error(err);
           }
         },
-        cancel: () => this.close(),
+        cancel: () => this.dispose(),
       },
       { highWaterMark: 0 },
     );
@@ -201,30 +201,30 @@ export class SpeechStream implements AsyncIterable<AudioChunk> {
     this.writable = new WritableStream<string>({
       write: (chunk) => this.push(chunk),
       close: () => this.end(),
-      abort: () => this.close(),
+      abort: () => this.dispose(),
     });
 
-    this.onExternalAbort = () => this.close();
+    this.onExternalAbort = () => this.dispose();
     if (this.externalSignal) {
-      if (this.externalSignal.aborted) this.close();
+      if (this.externalSignal.aborted) this.dispose();
       else this.externalSignal.addEventListener("abort", this.onExternalAbort, { once: true });
     }
   }
 
   push(textChunk: string): void {
-    if (this.closed || this.ended || !textChunk) return;
+    if (this.disposed || this.ended || !textChunk) return;
     this.textBuffer += textChunk;
     this.wake();
   }
 
   flush(): void {
-    if (this.closed) return;
+    if (this.disposed) return;
     this.flushRequested = true;
     this.wake();
   }
 
   end(): void {
-    if (this.closed || this.ended) return;
+    if (this.disposed || this.ended) return;
     this.ended = true;
     this.wake();
   }
@@ -242,9 +242,9 @@ export class SpeechStream implements AsyncIterable<AudioChunk> {
     this.wake();
   }
 
-  close(): void {
-    if (this.closed) return;
-    this.closed = true;
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     this.ended = true;
     this.cancel();
     this.externalSignal?.removeEventListener("abort", this.onExternalAbort);
@@ -257,7 +257,7 @@ export class SpeechStream implements AsyncIterable<AudioChunk> {
     if (typeof (source as ReadableStream<string>).getReader === "function") {
       const reader = (source as ReadableStream<string>).getReader();
       try {
-        while (!this.closed) {
+        while (!this.disposed) {
           const { value, done } = await reader.read();
           if (done) break;
           if (value) this.push(value);
@@ -267,17 +267,17 @@ export class SpeechStream implements AsyncIterable<AudioChunk> {
       }
     } else {
       for await (const chunk of source as AsyncIterable<string>) {
-        if (this.closed) break;
+        if (this.disposed) break;
         if (chunk) this.push(chunk);
       }
     }
-    if (!this.closed) this.end();
+    if (!this.disposed) this.end();
   }
 
   async *[Symbol.asyncIterator](): AsyncGenerator<AudioChunk, void, void> {
     const reader = this.readable.getReader();
     try {
-      while (true) {
+      for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
         yield value;
@@ -309,11 +309,7 @@ export class SpeechStream implements AsyncIterable<AudioChunk> {
       this.textBuffer = "";
       this.flushRequested = false;
       if (!text || !WORD_RE.test(text)) return null;
-      return {
-        text,
-        endsSentence: TERM_RE.test(text) || this.ended,
-        endsClause: PUNCT_RE.test(text) || this.ended,
-      };
+      return { text, endsSentence: TERM_RE.test(text) || this.ended, endsClause: PUNCT_RE.test(text) || this.ended };
     }
 
     let clauseCut = -1;
@@ -345,7 +341,7 @@ export class SpeechStream implements AsyncIterable<AudioChunk> {
   }
 
   private async *generate(): AsyncGenerator<AudioChunk, void, void> {
-    while (!this.closed) {
+    while (!this.disposed) {
       const unit = this.popNextUnit();
       if (!unit) {
         if (this.ended) break;
@@ -365,7 +361,7 @@ export class SpeechStream implements AsyncIterable<AudioChunk> {
         if (!hasLeft && !needsAnchor) {
           this.tailOverlap = null;
           for await (const chunk of streamUnit(this.synth, unit.text, { seed, signal: abort.signal })) {
-            if (this.closed || myGen !== this.generation || abort.signal.aborted) break;
+            if (this.disposed || myGen !== this.generation || abort.signal.aborted) break;
             yield chunk;
           }
         } else {
@@ -376,14 +372,14 @@ export class SpeechStream implements AsyncIterable<AudioChunk> {
 
           const parts: Float32Array[] = [];
           let total = 0;
-          let timings: WordTiming[] = [];
+          let timings: SpeechWord[] = [];
           let fi = -1;
           let li = -1;
           let ai = -1;
           let utteranceId = 0;
 
           for await (const chunk of streamUnit(this.synth, synthText, { seed, signal: abort.signal })) {
-            if (this.closed || myGen !== this.generation || abort.signal.aborted) break;
+            if (this.disposed || myGen !== this.generation || abort.signal.aborted) break;
             utteranceId = chunk.utteranceId;
             if (chunk.timings?.length) {
               timings = chunk.timings;
@@ -405,15 +401,11 @@ export class SpeechStream implements AsyncIterable<AudioChunk> {
             }
           }
 
-          if (this.closed || myGen !== this.generation || total === 0 || fi < 0) continue;
+          if (this.disposed || myGen !== this.generation || total === 0 || fi < 0) continue;
 
           const full = parts.length === 1 ? parts[0] : new Float32Array(total);
           if (parts.length > 1) {
-            let off = 0;
-            for (const p of parts) {
-              full.set(p, off);
-              off += p.length;
-            }
+            for (let i = 0, off = 0; i < parts.length; off += parts[i++].length) full.set(parts[i], off);
           }
 
           const s0 = hasLeft
@@ -443,7 +435,7 @@ export class SpeechStream implements AsyncIterable<AudioChunk> {
               }
             }
             for (let off = 0, idx = 0; off < slice.length; off += TILE, idx++) {
-              if (this.closed || myGen !== this.generation) break;
+              if (this.disposed || myGen !== this.generation) break;
               const end = Math.min(slice.length, off + TILE);
               const pcm = slice.subarray(off, end);
               const pcm16 = new Int16Array(pcm.length);
@@ -451,16 +443,7 @@ export class SpeechStream implements AsyncIterable<AudioChunk> {
                 const c = Math.round(pcm[i] * 32768);
                 pcm16[i] = c > 32767 ? 32767 : c < -32768 ? -32768 : c;
               }
-              yield {
-                pcm,
-                pcm16,
-                sampleRate: SAMPLE_RATE,
-                chunkIndex: idx,
-                utteranceId,
-                text: unit.text,
-                isFinal: end === slice.length,
-                computeMs: 0,
-              };
+              yield { pcm, pcm16, sampleRate: TTS_SAMPLE_RATE, chunkIndex: idx, utteranceId, text: unit.text, isFinal: end === slice.length, computeMs: 0 };
             }
           }
           this.tailOverlap = needsAnchor ? nextOverlap : null;
@@ -481,7 +464,7 @@ export class SpeechStream implements AsyncIterable<AudioChunk> {
   }
 }
 
-/** Unified streaming helper shared by `SpeechEngine.stream()` and `WorkerClient.stream()`. */
+/** Unified streaming helper shared by `Synthesizer.stream()` and `WorkerSynthesizer.stream()`. */
 export async function* streamText(synth: UnitSynthesizer, input: TextInput, options: StreamOptions = {}): AsyncGenerator<AudioChunk, void, void> {
   if (typeof input === "string") {
     const signal = options.signal;
@@ -498,12 +481,12 @@ export async function* streamText(synth: UnitSynthesizer, input: TextInput, opti
     return;
   }
 
-  const session = new SpeechStream(synth, options);
-  const pipe = session.pipeFrom(input).catch(() => session.close());
+  const session = new SynthesisSession(synth, options);
+  const pipe = session.pipeFrom(input).catch(() => session.dispose());
   try {
     for await (const chunk of session) yield chunk;
   } finally {
-    session.close();
+    session.dispose();
     await pipe;
   }
 }

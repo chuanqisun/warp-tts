@@ -4,10 +4,17 @@
   "version": "0.1.2",
   "description": "Faster-than-light speech synthesis for the web",
   "license": "Apache-2.0",
+  "author": "Chuanqi Sun",
   "homepage": "https://github.com/chuanqisun/warp-tts",
   "repository": {
     "type": "git",
-    "url": "https://github.com/chuanqisun/warp-tts.git"
+    "url": "git+https://github.com/chuanqisun/warp-tts.git"
+  },
+  "bugs": {
+    "url": "https://github.com/chuanqisun/warp-tts/issues"
+  },
+  "engines": {
+    "node": ">=20"
   },
   "keywords": [
     "tts",
@@ -39,29 +46,35 @@
     },
     "./engine": {
       "types": "./dist/engine-entry.d.ts",
-      "import": "./dist/engine.js"
+      "import": "./dist/engine-entry.js"
     },
-    "./player": {
-      "types": "./dist/audio-player.d.ts",
-      "import": "./dist/player.js"
+    "./audio": {
+      "types": "./dist/audio.d.ts",
+      "import": "./dist/audio.js"
     },
     "./worker": {
       "types": "./dist/worker-client.d.ts",
       "import": "./dist/worker-client.js"
-    }
+    },
+    "./worker-host": {
+      "types": "./dist/worker.d.ts",
+      "import": "./dist/worker.js"
+    },
+    "./wasm/*": "./dist-wasm/*"
   },
   "scripts": {
     "setup:tools": "bash scripts/setup-toolchain.sh",
     "build:wasm": "bash scripts/build-wasm.sh",
-    "build:lib": "vite build && tsc --emitDeclarationOnly",
+    "build:lib": "rm -rf dist && tsc && node scripts/minify-worklet.mjs",
     "build": "npm run build:wasm && npm run build:lib",
+    "typecheck": "tsc --noEmit && tsc -p tests/tsconfig.json --noEmit",
     "format": "prettier --write .",
     "test": "vitest run",
     "test:watch": "vitest",
     "bench": "node benchmarks/bench.mjs",
     "dev:demo": "npm --prefix demo run dev",
     "build:demo": "npm --prefix demo run build",
-    "prepublishOnly": "npm run format && npm run build && npm test"
+    "prepublishOnly": "npm run format && npm run build && npm run typecheck && npm test"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

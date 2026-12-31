@@ -3,7 +3,7 @@
 //   1. `VintageLcdMeter`: 16x6 audio level & vocal formant bar meter tapped natively off `player.output`
 //   2. `VintageTelemetryLcd`: 7-segment RATE + LATENCY precision LCD + 5x7 dot-matrix standby prompt
 
-import type { AudioPlayer } from "warp-tts/player";
+import type { Speaker } from "warp-tts/audio";
 
 export const SPECTRUM_COLS = 16;
 
@@ -103,8 +103,8 @@ export class VintageLcdMeter {
     this.resize();
   }
 
-  /** Tap `player.output` natively via a Web Audio `AnalyserNode` (idempotent; call after `player.unlock()`). */
-  attach(player: AudioPlayer): void {
+  /** Tap `speaker.output` natively via a Web Audio `AnalyserNode` (idempotent; call after `speaker.unlock()`). */
+  attach(player: Speaker): void {
     const audioCtx = player.context;
     const output = player.output;
     if (!audioCtx || !output || output === this.attachedOutput) return;

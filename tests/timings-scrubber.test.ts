@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Tests for subpath modularity, WASM host timings, unified AudioWorklet WSOLA/Hyper-Warp DSP,
-// scoped AudioTimeline handles, and demo SpeechScrubber
+// scoped Timeline handles, and demo SpeechScrubber
 
 import { describe, expect, it } from "vitest";
-import { SAMPLE_RATE, SpeechEngine, type ResolvedBackend, type SpeechSynthesizer, type StreamOptions, type TextInput } from "warp-tts/engine";
-import { AudioPlayer, AudioTimeline, type TimelineOptions, type TimelinePosition } from "warp-tts/player";
-import { WorkerClient } from "warp-tts/worker";
+import { TTS_SAMPLE_RATE, Synthesizer, type ResolvedBackend, type SpeechSynthesizer, type StreamOptions, type TextInput } from "warp-tts/engine";
+import { Speaker, Timeline, type TimelineOptions, type TimelinePosition } from "warp-tts/audio";
+import { WorkerSynthesizer } from "warp-tts/worker";
 import { PCM_WORKLET_CODE, PCM_WORKLET_NAME } from "../src/worklet-processor.js";
+import { normalizeCdnWasmUrl } from "../src/wasm-core.js";
 import { mapTimingsToWords, refineSeekOnsets } from "../demo/src/alignment.ts";
 import { SpeechScrubber, type ScrubberVisualState, type TimelineHost } from "../demo/src/scrubber.ts";
 import { segmentDocument } from "../demo/src/segmenter.ts";
@@ -21,7 +22,7 @@ interface WorkletInstance {
   process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean;
 }
 
-function createWorkletHarness(outputSampleRate = SAMPLE_RATE): {
+function createWorkletHarness(outputSampleRate = TTS_SAMPLE_RATE): {
   proc: WorkletInstance;
   send: (msg: unknown) => void;
   renderQuanta: (count: number) => Float32Array;
@@ -51,7 +52,7 @@ function createWorkletHarness(outputSampleRate = SAMPLE_RATE): {
   }
 
   const proc = new (registeredCtor as new (opts: unknown) => WorkletInstance)({
-    processorOptions: { sourceSampleRate: SAMPLE_RATE },
+    processorOptions: { sourceSampleRate: TTS_SAMPLE_RATE },
   });
 
   const send = (msg: unknown) => proc.port.onmessage?.({ data: msg });
@@ -94,7 +95,7 @@ function estimatePitchHz(signal: Float32Array, sr: number, minHz = 100, maxHz = 
   return bestF;
 }
 
-function makeHarmonicVoice(freqHz: number, durationSec: number, sr = SAMPLE_RATE): Float32Array {
+function makeHarmonicVoice(freqHz: number, durationSec: number, sr = TTS_SAMPLE_RATE): Float32Array {
   const n = Math.round(durationSec * sr);
   const out = new Float32Array(n);
   for (let i = 0; i < n; i++) {
@@ -105,14 +106,14 @@ function makeHarmonicVoice(freqHz: number, durationSec: number, sr = SAMPLE_RATE
   return out;
 }
 
-describe("Decoupled eigen subpaths & AudioTimeline scoping", () => {
+describe("Decoupled eigen subpaths & Timeline scoping", () => {
   it("exposes clean engine, player, and worker subpaths independently", () => {
-    expect(typeof SpeechEngine.create).toBe("function");
-    expect(typeof AudioPlayer).toBe("function");
-    expect(typeof AudioTimeline).toBe("function");
-    expect(typeof WorkerClient.create).toBe("function");
+    expect(typeof Synthesizer.create).toBe("function");
+    expect(typeof Speaker).toBe("function");
+    expect(typeof Timeline).toBe("function");
+    expect(typeof WorkerSynthesizer.create).toBe("function");
 
-    const player = new AudioPlayer({ sourceSampleRate: 24000, volume: 0.75 });
+    const player = new Speaker({ sourceSampleRate: 24000, volume: 0.75 });
     expect(player.volume).toBe(0.75);
     expect(player.sourceSampleRate).toBe(24000);
     expect(player.context).toBeNull();
@@ -129,7 +130,7 @@ describe("Decoupled eigen subpaths & AudioTimeline scoping", () => {
     expect(tl2.active).toBe(false);
   });
 
-  it("routes AudioPlayer output to a custom destination node and streams PCM via play()", async () => {
+  it("routes Speaker output to a custom destination node and streams PCM via play()", async () => {
     const connections: Array<{ from: string; to: unknown }> = [];
     const createdBuffers: Float32Array[] = [];
     const customDest = { label: "custom-fx-bus" } as unknown as AudioNode;
@@ -143,7 +144,7 @@ describe("Decoupled eigen subpaths & AudioTimeline scoping", () => {
     };
 
     const mockCtx = {
-      sampleRate: SAMPLE_RATE,
+      sampleRate: TTS_SAMPLE_RATE,
       state: "running",
       currentTime: 0,
       destination: { label: "default-dest" },
@@ -153,7 +154,7 @@ describe("Decoupled eigen subpaths & AudioTimeline scoping", () => {
       createBuffer: (_ch: number, len: number) => {
         const data = new Float32Array(len);
         createdBuffers.push(data);
-        return { duration: len / SAMPLE_RATE, getChannelData: () => data };
+        return { duration: len / TTS_SAMPLE_RATE, getChannelData: () => data };
       },
       createBufferSource: () => ({
         buffer: null as unknown,
@@ -166,7 +167,7 @@ describe("Decoupled eigen subpaths & AudioTimeline scoping", () => {
       }),
     } as unknown as AudioContext;
 
-    const player = new AudioPlayer({ audioContext: mockCtx, destination: customDest, volume: 0.5 });
+    const player = new Speaker({ audioContext: mockCtx, destination: customDest, volume: 0.5 });
     await player.play(Float32Array.from([0.1, -0.2, 0.3, -0.4]));
 
     expect(player.context).toBe(mockCtx);
@@ -183,10 +184,10 @@ describe("WASM host word timings", () => {
   it("emits exact monotonic word timings on chunk 0 across all 4 WASM backends", async () => {
     const sentence = "At 7:45 on Tuesday morning, don\u2019t touch Wi-Fi or $12.50!";
     const backends: ResolvedBackend[] = ["wat-relaxed", "wat-simd128", "c-relaxed", "c-simd128"];
-    let baseline: ReturnType<SpeechEngine["synthesize"]> | null = null;
+    let baseline: ReturnType<Synthesizer["synthesize"]> | null = null;
 
     for (const backend of backends) {
-      const engine = await SpeechEngine.create({ backend });
+      const engine = await Synthesizer.create({ backend });
       const syncRes = engine.synthesize(sentence);
 
       expect(syncRes.timings.length).toBe(10);
@@ -221,7 +222,7 @@ describe("WASM host word timings", () => {
   });
 
   it("snaps word seek onsets to low-energy phonetic valleys before plosives", async () => {
-    const engine = await SpeechEngine.create({ backend: "wat-relaxed" });
+    const engine = await Synthesizer.create({ backend: "wat-relaxed" });
     const text = "stop pop top cop.";
     const res = engine.synthesize(text);
     const doc = segmentDocument(text, "en");
@@ -236,7 +237,7 @@ describe("WASM host word timings", () => {
       expect(mapped[i].seekSample).toBeLessThan(res.pcm.length);
       if (i > 0) expect(mapped[i].seekSample).toBeGreaterThan(mapped[i - 1].seekSample);
       const a = mapped[i].seekSample;
-      const b = Math.min(res.pcm.length, a + Math.round(SAMPLE_RATE * 0.22));
+      const b = Math.min(res.pcm.length, a + Math.round(TTS_SAMPLE_RATE * 0.22));
       let e = 0;
       for (let s = a; s < b; s++) e += res.pcm[s] * res.pcm[s];
       expect(Math.sqrt(e / Math.max(1, b - a))).toBeGreaterThan(0.05);
@@ -246,8 +247,8 @@ describe("WASM host word timings", () => {
 
 describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () => {
   it("passes through bit-transparent audio at 1.0x COLA identity on a 1-segment timeline", () => {
-    const { send, renderQuanta } = createWorkletHarness(SAMPLE_RATE);
-    const src = makeHarmonicVoice(180, 0.3, SAMPLE_RATE);
+    const { send, renderQuanta } = createWorkletHarness(TTS_SAMPLE_RATE);
+    const src = makeHarmonicVoice(180, 0.3, TTS_SAMPLE_RATE);
 
     send({ type: "timelineReset", timelineId: 1, segments: 1, rate: 1.0 });
     send({ type: "timelineSegment", timelineId: 1, segmentIndex: 0, samples: src, final: true });
@@ -264,10 +265,10 @@ describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () =
 
   it("preserves fundamental pitch during WSOLA acceleration (1.5x) and slowdown (0.8x)", () => {
     const baseHz = 180;
-    const src = makeHarmonicVoice(baseHz, 0.8, SAMPLE_RATE);
+    const src = makeHarmonicVoice(baseHz, 0.8, TTS_SAMPLE_RATE);
 
     for (const rate of [1.5, 0.8]) {
-      const { send, renderQuanta, outbound } = createWorkletHarness(SAMPLE_RATE);
+      const { send, renderQuanta, outbound } = createWorkletHarness(TTS_SAMPLE_RATE);
       send({ type: "timelineReset", timelineId: 1, segments: 1, rate });
       send({ type: "timelineSegment", timelineId: 1, segmentIndex: 0, samples: src, final: true });
       send({ type: "timelineTarget", timelineId: 1, segmentIndex: 0, sample: 0, mode: "snap", rate });
@@ -281,13 +282,13 @@ describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () =
       expect(Math.abs(lastNonZero - expectedSamples) / expectedSamples).toBeLessThan(0.08);
 
       const active = rendered.subarray(0, Math.min(rendered.length, Math.floor(expectedSamples * 0.85)));
-      const measuredHz = estimatePitchHz(active, SAMPLE_RATE);
+      const measuredHz = estimatePitchHz(active, TTS_SAMPLE_RATE);
       expect(Math.abs(measuredHz - baseHz) / baseHz).toBeLessThan(0.06);
     }
   });
 
   it("executes a click-free equal-power crossfade on mid-playback seek", () => {
-    const { send, renderQuanta } = createWorkletHarness(SAMPLE_RATE);
+    const { send, renderQuanta } = createWorkletHarness(TTS_SAMPLE_RATE);
     const src = new Float32Array(24000);
     src.fill(0.5, 0, 12000);
     src.fill(-0.5, 12000, 24000);
@@ -321,14 +322,14 @@ describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () =
   });
 
   it("interpolates an extreme 30-second first-to-last-segment jump in <=300 ms and lands cleanly", () => {
-    const { send, renderQuanta, outbound } = createWorkletHarness(SAMPLE_RATE);
+    const { send, renderQuanta, outbound } = createWorkletHarness(TTS_SAMPLE_RATE);
     send({ type: "timelineReset", timelineId: 1, segments: 10, rate: 1.0 });
     for (let s = 0; s < 10; s++) {
       send({
         type: "timelineSegment",
         timelineId: 1,
         segmentIndex: s,
-        samples: makeHarmonicVoice(170 + s * 5, 3.0, SAMPLE_RATE),
+        samples: makeHarmonicVoice(170 + s * 5, 3.0, TTS_SAMPLE_RATE),
         final: true,
       });
     }
@@ -392,7 +393,7 @@ describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () =
   });
 
   it("skims a 1-line (~4 s) forward jump at intelligible <=6.25x WSOLA without lossy warp", () => {
-    const { send, renderQuanta, outbound } = createWorkletHarness(SAMPLE_RATE);
+    const { send, renderQuanta, outbound } = createWorkletHarness(TTS_SAMPLE_RATE);
     send({ type: "timelineReset", timelineId: 3, segments: 2, rate: 1.0 });
     send({ type: "timelineSegment", timelineId: 3, segmentIndex: 0, samples: makeHarmonicVoice(180, 4.0), final: true });
     send({ type: "timelineSegment", timelineId: 3, segmentIndex: 1, samples: makeHarmonicVoice(195, 4.0), final: true });
@@ -416,7 +417,7 @@ describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () =
   });
 
   it("keeps active playhead anchored cleanly when earlier segments arrive out of order", () => {
-    const { send, renderQuanta, outbound } = createWorkletHarness(SAMPLE_RATE);
+    const { send, renderQuanta, outbound } = createWorkletHarness(TTS_SAMPLE_RATE);
     send({ type: "timelineReset", timelineId: 2, segments: 3, rate: 1.0 });
     send({ type: "timelineSegment", timelineId: 2, segmentIndex: 2, samples: makeHarmonicVoice(200, 1.0), final: true });
     send({ type: "timelineTarget", timelineId: 2, segmentIndex: 2, sample: 4800, mode: "snap" });
@@ -437,11 +438,11 @@ describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () =
     }
   });
   it("streams >10 seconds through the lossless FIFO queue without dropping samples and signals low-water backpressure", () => {
-    const { send, renderQuanta, outbound } = createWorkletHarness(SAMPLE_RATE);
+    const { send, renderQuanta, outbound } = createWorkletHarness(TTS_SAMPLE_RATE);
     send({ type: "setLowWater", lowWaterMs: 250 });
 
     // Push 10 seconds of audio at once (exceeds old 8-second ring buffer limit!)
-    const totalSamples = SAMPLE_RATE * 10;
+    const totalSamples = TTS_SAMPLE_RATE * 10;
     const chunkLen = 2400; // 100 ms chunks
     let seq = 0;
     for (let off = 0; off < totalSamples; off += chunkLen) {
@@ -468,7 +469,7 @@ describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () =
     expect(bufEvents[0].bufferedMs).toBeLessThanOrEqual(250);
   });
 
-  it("AudioPlayer.play() applies pull backpressure at targetBufferMs and ignores stale seq notifications", async () => {
+  it("Speaker.play() applies pull backpressure at targetBufferMs and ignores stale seq notifications", async () => {
     const portMessages: Array<Record<string, unknown>> = [];
     const worklet: { onmessage: ((ev: MessageEvent) => void) | null } = { onmessage: null };
     const origNode = (globalThis as Record<string, unknown>).AudioWorkletNode;
@@ -497,7 +498,7 @@ describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () =
 
     try {
       const mockCtx = {
-        sampleRate: SAMPLE_RATE,
+        sampleRate: TTS_SAMPLE_RATE,
         state: "running",
         currentTime: 0,
         destination: {},
@@ -507,7 +508,7 @@ describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () =
         audioWorklet: { addModule: async () => {} },
       } as unknown as AudioContext;
 
-      const player = new AudioPlayer({ audioContext: mockCtx, sourceSampleRate: SAMPLE_RATE });
+      const player = new Speaker({ audioContext: mockCtx, sourceSampleRate: TTS_SAMPLE_RATE });
 
       let pulled = 0;
       async function* chunks() {
@@ -546,7 +547,7 @@ describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () =
     }
   });
 
-  it("AudioPlayer.unlock() never deadlocks when initial resume() hangs (iOS touchstart) and retries synchronously on next gesture", async () => {
+  it("Speaker.unlock() never deadlocks when initial resume() hangs (iOS touchstart) and retries synchronously on next gesture", async () => {
     const origNode = (globalThis as Record<string, unknown>).AudioWorkletNode;
     const origCreateUrl = URL.createObjectURL;
     const origRevokeUrl = URL.revokeObjectURL;
@@ -567,7 +568,7 @@ describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () =
       const addModuleUrls: string[] = [];
 
       const mockCtx = {
-        sampleRate: SAMPLE_RATE,
+        sampleRate: TTS_SAMPLE_RATE,
         get state() {
           return state;
         },
@@ -592,12 +593,12 @@ describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () =
         },
       } as unknown as AudioContext;
 
-      const player = new AudioPlayer({ audioContext: mockCtx, sourceSampleRate: SAMPLE_RATE });
+      const player = new Speaker({ audioContext: mockCtx, sourceSampleRate: TTS_SAMPLE_RATE });
 
       // 1. First unlock() (simulating touchstart) must NOT hang even though resume() never resolves.
       await player.unlock();
       expect(resumeCalls).toBe(1);
-      expect(player.isReady).toBe(false);
+      expect(player.ready).toBe(false);
       // Should also have fallen back cleanly from blob: URL to data: URI.
       expect(addModuleUrls.length).toBe(2);
       expect(addModuleUrls[0].startsWith("blob:")).toBe(true);
@@ -608,7 +609,7 @@ describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () =
       const secondUnlock = player.unlock();
       expect(resumeCalls).toBe(2);
       await secondUnlock;
-      expect(player.isReady).toBe(true);
+      expect(player.ready).toBe(true);
 
       // 3. unlock() must never mutate the page-global navigator.audioSession.type (preserves getUserMedia / full-duplex on iOS Safari).
       const nav = globalThis.navigator as Navigator & { audioSession?: { type: string } };
@@ -635,12 +636,148 @@ describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () =
     }
   });
 
-  it("AudioTimeline.appendSegment() merges streamed chunks and plays full segment in fallback mode (no AudioWorklet)", async () => {
+  it("caches worklet module registration per shared AudioContext across dispose/recreate and resumes suspended context on enqueue()", async () => {
+    const origNode = (globalThis as Record<string, unknown>).AudioWorkletNode;
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+
+    class MockWorkletNode {
+      port = { onmessage: null, postMessage() {} };
+      connect() {}
+      disconnect() {}
+    }
+
+    (globalThis as Record<string, unknown>).AudioWorkletNode = MockWorkletNode;
+    URL.createObjectURL = () => "blob:mock-worklet-shared";
+    URL.revokeObjectURL = () => {};
+
+    try {
+      let state: AudioContextState = "running";
+      let addModuleCalls = 0;
+      let resumeCalls = 0;
+      let closeCalls = 0;
+
+      const sharedCtx = {
+        sampleRate: TTS_SAMPLE_RATE,
+        get state() {
+          return state;
+        },
+        currentTime: 0,
+        destination: {},
+        resume: async () => {
+          resumeCalls++;
+          state = "running";
+        },
+        close: async () => {
+          closeCalls++;
+          state = "closed";
+        },
+        createGain: () => ({ gain: { value: 1, setTargetAtTime() {} }, connect() {}, disconnect() {} }),
+        audioWorklet: {
+          addModule: async () => {
+            addModuleCalls++;
+            if (addModuleCalls > 1) {
+              throw new DOMException("Duplicate AudioWorkletProcessor registration", "NotSupportedError");
+            }
+          },
+        },
+      } as unknown as AudioContext;
+
+      const player1 = new Speaker({ audioContext: sharedCtx, sourceSampleRate: TTS_SAMPLE_RATE });
+      await player1.unlock();
+      expect(player1.hasWorklet).toBe(true);
+      expect(addModuleCalls).toBe(1);
+
+      await player1.dispose();
+      expect(closeCalls).toBe(0);
+
+      // Recreating Speaker on the same shared AudioContext must not call addModule() again
+      const player2 = new Speaker({ audioContext: sharedCtx, sourceSampleRate: TTS_SAMPLE_RATE });
+      await player2.unlock();
+      expect(player2.hasWorklet).toBe(true);
+      expect(addModuleCalls).toBe(1);
+
+      // If getUserMedia() or an iOS interruption suspended the context mid-stream, enqueue() triggers resume()
+      state = "suspended";
+      player2.enqueue(new Float32Array(256).fill(0.1));
+      expect(resumeCalls).toBe(1);
+      expect(sharedCtx.state).toBe("running");
+
+      // Property setter symmetry (`muted` & `volume`) matches `Microphone.muted`
+      player2.muted = true;
+      expect(player2.muted).toBe(true);
+      player2.volume = 0.4;
+      expect(player2.volume).toBe(0.4);
+
+      await player2.dispose();
+      expect(closeCalls).toBe(0);
+    } finally {
+      (globalThis as Record<string, unknown>).AudioWorkletNode = origNode;
+      URL.createObjectURL = origCreateUrl;
+      URL.revokeObjectURL = origRevokeUrl;
+    }
+  });
+
+  it("WorkerSynthesizer cleans up worker on init failure, fails active streams on worker crash, and normalizes esm.sh WASM URLs", async () => {
+    expect(normalizeCdnWasmUrl(new URL("https://esm.sh/warp-tts@0.2.0/es2022/dist-wasm/tts_wat_host_relaxed.wasm")).href).toBe(
+      "https://esm.sh/warp-tts@0.2.0/dist-wasm/tts_wat_host_relaxed.wasm",
+    );
+    expect(normalizeCdnWasmUrl(new URL("file:///repo/dist-wasm/tts_c_simd128.wasm")).href).toBe("file:///repo/dist-wasm/tts_c_simd128.wasm");
+
+    const makeMockWorker = (failInit: boolean) => {
+      const listeners = new Map<string, Set<(ev: unknown) => void>>();
+      let terminated = false;
+      const emit = (type: string, ev: unknown) => {
+        for (const fn of [...(listeners.get(type) ?? [])]) fn(ev);
+      };
+      const worker = {
+        addEventListener: (type: string, fn: (ev: unknown) => void) => {
+          let set = listeners.get(type);
+          if (!set) listeners.set(type, (set = new Set()));
+          set.add(fn);
+        },
+        removeEventListener: (type: string, fn: (ev: unknown) => void) => {
+          listeners.get(type)?.delete(fn);
+        },
+        postMessage: (msg: { type: string; id?: number }) => {
+          queueMicrotask(() => {
+            if (msg.type === "init") {
+              if (failInit) emit("message", { data: { type: "error", id: msg.id, message: "worker init boom" } });
+              else emit("message", { data: { type: "ready", id: msg.id, backend: "wat-relaxed", initMs: 1 } });
+            }
+          });
+        },
+        terminate: () => {
+          terminated = true;
+        },
+      } as unknown as Worker;
+      return { worker, emit, isTerminated: () => terminated };
+    };
+
+    const failing = makeMockWorker(true);
+    await expect(WorkerSynthesizer.create({ worker: () => failing.worker })).rejects.toThrow("worker init boom");
+    expect(failing.isTerminated()).toBe(true);
+
+    const live = makeMockWorker(false);
+    const client = await WorkerSynthesizer.create({ worker: () => live.worker });
+    const streamPromise = (async () => {
+      for await (const _chunk of client.stream("Hello crash test.")) {
+        // wait
+      }
+    })();
+    await new Promise((r) => setTimeout(r, 10));
+    live.emit("error", { message: "worker OOM" });
+    await expect(streamPromise).rejects.toThrow("worker OOM");
+    client.dispose();
+    expect(live.isTerminated()).toBe(true);
+  });
+
+  it("Timeline.appendSegment() merges streamed chunks and plays full segment in fallback mode (no AudioWorklet)", async () => {
     const playedBuffers: Float32Array[] = [];
     const startedOffsets: number[] = [];
 
     const mockCtx = {
-      sampleRate: SAMPLE_RATE,
+      sampleRate: TTS_SAMPLE_RATE,
       state: "running",
       currentTime: 0,
       destination: {},
@@ -651,7 +788,7 @@ describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () =
         const data = new Float32Array(len);
         return {
           length: len,
-          duration: len / SAMPLE_RATE,
+          duration: len / TTS_SAMPLE_RATE,
           getChannelData: () => data,
         };
       },
@@ -673,7 +810,7 @@ describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () =
       },
     } as unknown as AudioContext;
 
-    const player = new AudioPlayer({ audioContext: mockCtx, sourceSampleRate: SAMPLE_RATE });
+    const player = new Speaker({ audioContext: mockCtx, sourceSampleRate: TTS_SAMPLE_RATE });
     await player.unlock();
     expect(player.hasWorklet).toBe(false);
 
@@ -691,15 +828,15 @@ describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () =
     expect(playedBuffers[0].length).toBe(3600);
     expect(playedBuffers[0][0]).toBeCloseTo(0.25, 5);
     expect(playedBuffers[0][1200]).toBeCloseTo(0.5, 5);
-    expect(startedOffsets[0]).toBeCloseTo(600 / SAMPLE_RATE, 5);
+    expect(startedOffsets[0]).toBeCloseTo(600 / TTS_SAMPLE_RATE, 5);
 
     await player.dispose();
   });
 });
 
-describe("Demo SpeechScrubber (live sentence synthesis atop AudioTimeline)", () => {
+describe("Demo SpeechScrubber (live sentence synthesis atop Timeline)", () => {
   it("synthesizes one sentence on demand, glides within the active sentence, and chains cleanly", async () => {
-    const engine = await SpeechEngine.create({ backend: "wat-relaxed" });
+    const engine = await Synthesizer.create({ backend: "wat-relaxed" });
     let synthCalls = 0;
     const countingSynth: SpeechSynthesizer = {
       backend: engine.backend,
@@ -710,7 +847,7 @@ describe("Demo SpeechScrubber (live sentence synthesis atop AudioTimeline)", () 
         synthCalls++;
         return engine.stream(input, opts);
       },
-      createStream: (opts) => engine.createStream(opts),
+      createSession: (opts) => engine.createSession(opts),
       cancel: () => engine.cancel(),
       dispose: () => engine.dispose(),
     };
@@ -722,7 +859,7 @@ describe("Demo SpeechScrubber (live sentence synthesis atop AudioTimeline)", () 
     };
 
     const mockHost: TimelineHost = {
-      createTimeline(_opts?: TimelineOptions): AudioTimeline {
+      createTimeline(_opts?: TimelineOptions): Timeline {
         actions.push({ type: "createTimeline" });
         const tl = {
           active: true,
@@ -749,7 +886,7 @@ describe("Demo SpeechScrubber (live sentence synthesis atop AudioTimeline)", () 
             tl.active = false;
           },
         };
-        return tl as unknown as AudioTimeline;
+        return tl as unknown as Timeline;
       },
     };
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Demo App: Shared PCM word-timing alignment, phonetic valley refinement, and clean tail trimming
 
-import { SAMPLE_RATE, type WordTiming } from "warp-tts/engine";
+import { TTS_SAMPLE_RATE, type SpeechWord } from "warp-tts/engine";
 import type { SentenceSegment } from "./segmenter.ts";
 
 export interface MappedWordTiming {
@@ -15,15 +15,15 @@ export interface MappedWordTiming {
   seekSample: number;
 }
 
-const PRE_ROLL_SAMPLES = Math.round(SAMPLE_RATE * 0.008); // 8 ms consonant pre-roll
-const FADE_IN_SAMPLES = Math.round(SAMPLE_RATE * 0.004); // 4 ms click-free onset
-const FADE_OUT_SAMPLES = Math.round(SAMPLE_RATE * 0.014); // 14 ms smooth tail decay
+const PRE_ROLL_SAMPLES = Math.round(TTS_SAMPLE_RATE * 0.008); // 8 ms consonant pre-roll
+const FADE_IN_SAMPLES = Math.round(TTS_SAMPLE_RATE * 0.004); // 4 ms click-free onset
+const FADE_OUT_SAMPLES = Math.round(TTS_SAMPLE_RATE * 0.014); // 14 ms smooth tail decay
 // Exceeds WSOLA winSize (640 samples) so olaPrevTail drains to exact 0.000 before silence.
 export const ZERO_DRAIN_PAD_SAMPLES = 768; // 32 ms at 24 kHz
 const SILENCE_RMS = 0.008;
 const VALLEY_SILENCE_RMS = 0.012;
 const SCAN_STEP = 96; // 4 ms stride at 24 kHz
-const MAX_FORWARD_RELEASE_SAMPLES = Math.round(SAMPLE_RATE * 0.12);
+const MAX_FORWARD_RELEASE_SAMPLES = Math.round(TTS_SAMPLE_RATE * 0.12);
 
 export function nowMs(): number {
   return typeof performance !== "undefined" ? performance.now() : Date.now();
@@ -55,10 +55,10 @@ export function concatFloat32(parts: readonly Float32Array[], totalLength: numbe
 }
 
 /**
- * Align engine `WordTiming[]` (sentence-local UTF-16 spans) onto every `Intl.Segmenter` word
+ * Align engine `SpeechWord[]` (sentence-local UTF-16 spans) onto every `Intl.Segmenter` word
  * in `sentence`, preserving strict monotonicity across compounds, numbers, and contractions.
  */
-export function mapTimingsToWords(sentence: SentenceSegment, hostTimings: readonly WordTiming[], totalSamples: number): MappedWordTiming[] {
+export function mapTimingsToWords(sentence: SentenceSegment, hostTimings: readonly SpeechWord[], totalSamples: number): MappedWordTiming[] {
   const words = sentence.words;
   const n = words.length;
   if (n === 0) return [];
@@ -225,7 +225,7 @@ export function buildCleanWordTail(fullPcm: Float32Array, startSample: number, w
   const voicedLen = voicedEnd - s0;
   if (voicedLen < 160) return new Float32Array(0);
 
-  const punctPad = /[.!?]/.test(prosodyPunct) ? Math.round(SAMPLE_RATE * 0.06) : 0;
+  const punctPad = /[.!?]/.test(prosodyPunct) ? Math.round(TTS_SAMPLE_RATE * 0.06) : 0;
   const tailZeros = Math.max(ZERO_DRAIN_PAD_SAMPLES, punctPad + ZERO_DRAIN_PAD_SAMPLES);
 
   const out = new Float32Array(voicedLen + tailZeros);

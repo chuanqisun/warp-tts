@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Demo App: Live Manual-Entry Controller built cleanly atop SpeechSynthesizer + AudioPlayer
+// Demo App: Live Manual-Entry Controller built cleanly atop SpeechSynthesizer + Speaker
 
-import { DEFAULT_SEED, SAMPLE_RATE, type SpeechSynthesizer, type WordTiming } from "warp-tts/engine";
-import type { AudioPlayer, AudioTimeline, TimelinePosition } from "warp-tts/player";
+import { DEFAULT_SEED, TTS_SAMPLE_RATE, type SpeechSynthesizer, type SpeechWord } from "warp-tts/engine";
+import type { Speaker, Timeline, TimelinePosition } from "warp-tts/audio";
 import { ZERO_DRAIN_PAD_SAMPLES, buildCleanWordTail, concatFloat32, frameRms, mapTimingsToWords, nowMs, refineSeekOnsets } from "./alignment.ts";
 import {
   getSpokenSymbol,
@@ -54,10 +54,10 @@ interface QueuedSymbolBatch {
 
 type QueuedLiveBatch = QueuedWordBatch | QueuedSymbolBatch;
 
-export type LiveTypeHost = Pick<AudioPlayer, "createTimeline" | "onStateChange">;
+export type LiveTypeHost = Pick<Speaker, "createTimeline" | "onStateChange">;
 
 const MAX_LIVE_SLOTS = 512;
-const FADE_IN_SAMPLES = Math.round(SAMPLE_RATE * 0.004);
+const FADE_IN_SAMPLES = Math.round(TTS_SAMPLE_RATE * 0.004);
 const SILENCE_RMS = 0.008;
 const SCAN_STEP = 96;
 const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
@@ -99,7 +99,7 @@ export function computeTextEdit(prevText: string, nextText: string, caretPos?: n
 }
 
 /**
- * Caret-local live typing orchestrator built atop `SpeechSynthesizer` and `AudioTimeline`.
+ * Caret-local live typing orchestrator built atop `SpeechSynthesizer` and `Timeline`.
  * Speaks newly committed words on Space/Enter and speaks punctuation/symbols immediately
  * without Space, keeping contractions intact and ending every slice with clean zero padding.
  */
@@ -119,7 +119,7 @@ export class LiveTypeSpeaker {
   private dirtyWord = false;
   private readonly pendingBatches: QueuedLiveBatch[] = [];
 
-  private timeline: AudioTimeline | null = null;
+  private timeline: Timeline | null = null;
   private nextSlot = 0;
   private readonly slotWords: Array<{ wordIndex: number; sentenceIndex: number }> = [];
   private readonly slotLengths: number[] = [];
@@ -428,7 +428,7 @@ export class LiveTypeSpeaker {
     }
   }
 
-  private ensureTimelineReady(): AudioTimeline {
+  private ensureTimelineReady(): Timeline {
     if (this.timeline && this.timeline.active && this.nextSlot < MAX_LIVE_SLOTS - 32) {
       return this.timeline;
     }
@@ -465,7 +465,7 @@ export class LiveTypeSpeaker {
 
         const pcmParts: Float32Array[] = [];
         let totalSamples = 0;
-        let hostTimings: WordTiming[] = [];
+        let hostTimings: SpeechWord[] = [];
 
         try {
           for await (const chunk of this.synth.stream(synthText, {
@@ -494,10 +494,10 @@ export class LiveTypeSpeaker {
         if (batch.kind === "symbol") {
           const firstStart = hostTimings[0]?.startSample ?? 0;
           const lastEnd = hostTimings[hostTimings.length - 1]?.endSample ?? totalSamples;
-          let s0 = Math.max(0, firstStart - Math.round(SAMPLE_RATE * 0.01));
+          let s0 = Math.max(0, firstStart - Math.round(TTS_SAMPLE_RATE * 0.01));
           for (let s = firstStart; s >= 0; s -= SCAN_STEP) {
             if (frameRms(fullPcm, s, 120) >= SILENCE_RMS) {
-              s0 = Math.max(0, s - Math.round(SAMPLE_RATE * 0.008));
+              s0 = Math.max(0, s - Math.round(TTS_SAMPLE_RATE * 0.008));
             } else if (s < firstStart - 384) {
               break;
             }
@@ -582,7 +582,7 @@ export class LiveTypeSpeaker {
     this.emitState();
   }
 
-  private handleTimelinePosition(tl: AudioTimeline, pos: TimelinePosition): void {
+  private handleTimelinePosition(tl: Timeline, pos: TimelinePosition): void {
     if (!this.active || tl !== this.timeline || !pos.playing) return;
     this.clearIdleTimer();
     this.audioPlaying = true;

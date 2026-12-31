@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// Minimal WebAssembly SIMD host core (shared by SpeechEngine and the dedicated Web Worker)
+// Minimal WebAssembly SIMD host core (shared by Synthesizer and the dedicated Web Worker)
 
 import { resolveBackend } from "./capabilities.js";
 import {
   DEFAULT_SEED,
-  SAMPLE_RATE,
+  TTS_SAMPLE_RATE,
   type AudioChunk,
-  type EngineOptions,
   type ResolvedBackend,
+  type SpeechWord,
   type SynthesizeOptions,
-  type WasmBinaryLoader,
-  type WordTiming,
+  type SynthesizerOptions,
+  type WasmLoader,
 } from "./types.js";
 
 interface TtsWasmExports {
@@ -43,17 +43,54 @@ export function nowMs(): number {
   return typeof performance !== "undefined" ? performance.now() : Date.now();
 }
 
+const ESM_SH_WASM_RE = /^(?:\/v\d+)?\/((?:@[^/]+\/)?[^/]+@[^/]+)\/(?:(?:es\d{4}|esnext|denonext|node)\/)?(?:.*\/)?dist-wasm\/(.+)$/;
+
+export function normalizeCdnWasmUrl(url: URL): URL {
+  if (url.hostname !== "esm.sh") return url;
+  const match = url.pathname.match(ESM_SH_WASM_RE);
+  return match ? new URL(`/${match[1]}/dist-wasm/${match[2]}`, url.origin) : url;
+}
+
+function runtimeBaseUrl(): string {
+  return (typeof document !== "undefined" && document.baseURI) || (typeof location !== "undefined" && location.href) || import.meta.url;
+}
+
+export function resolveUrlString(url?: string | URL): string | undefined {
+  if (!url) return undefined;
+  if (url instanceof URL) return url.href;
+  try {
+    return new URL(url, runtimeBaseUrl()).href;
+  } catch {
+    return url;
+  }
+}
+
+function resolveDefaultWasmUrl(filename: string): URL {
+  switch (filename) {
+    case "tts_wat_host_relaxed.wasm":
+      return normalizeCdnWasmUrl(new URL("../dist-wasm/tts_wat_host_relaxed.wasm", import.meta.url));
+    case "wat_kernels_relaxed.wasm":
+      return normalizeCdnWasmUrl(new URL("../dist-wasm/wat_kernels_relaxed.wasm", import.meta.url));
+    case "tts_wat_host_simd128.wasm":
+      return normalizeCdnWasmUrl(new URL("../dist-wasm/tts_wat_host_simd128.wasm", import.meta.url));
+    case "wat_kernels_simd128.wasm":
+      return normalizeCdnWasmUrl(new URL("../dist-wasm/wat_kernels_simd128.wasm", import.meta.url));
+    case "tts_c_relaxed.wasm":
+      return normalizeCdnWasmUrl(new URL("../dist-wasm/tts_c_relaxed.wasm", import.meta.url));
+    case "tts_c_simd128.wasm":
+      return normalizeCdnWasmUrl(new URL("../dist-wasm/tts_c_simd128.wasm", import.meta.url));
+    default:
+      return normalizeCdnWasmUrl(new URL(`../dist-wasm/${filename}`, import.meta.url));
+  }
+}
+
 function resolveAssetUrl(filename: string, baseUrl?: string | URL): URL {
+  if (!baseUrl) return resolveDefaultWasmUrl(filename);
   if (baseUrl instanceof URL) {
     return new URL(filename, baseUrl.href.endsWith("/") ? baseUrl : new URL(`${baseUrl.href}/`));
   }
-  if (typeof baseUrl === "string") {
-    const dir = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
-    if (/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(dir)) return new URL(filename, dir);
-    const base = typeof globalThis.location !== "undefined" && globalThis.location.href ? globalThis.location.href : import.meta.url;
-    return new URL(`${dir}${filename}`, base);
-  }
-  return new URL(filename, new URL(/* @vite-ignore */ "../dist-wasm/", import.meta.url));
+  const dir = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
+  return new URL(filename, new URL(dir, runtimeBaseUrl()));
 }
 
 async function defaultLoadWasm(filename: string, baseUrl?: string | URL): Promise<Uint8Array<ArrayBuffer>> {
@@ -110,11 +147,11 @@ export class WasmCore {
     this.timingsPtr = exports.tts_word_timings_ptr();
   }
 
-  static async create(options: EngineOptions = {}): Promise<WasmCore> {
+  static async create(options: SynthesizerOptions = {}): Promise<WasmCore> {
     const t0 = nowMs();
     const backend = resolveBackend(options.backend ?? "auto");
     const files = BACKEND_FILES[backend];
-    const loader: WasmBinaryLoader = options.loadWasm ?? ((file) => defaultLoadWasm(file, options.wasmBaseUrl));
+    const loader: WasmLoader = options.loadWasm ?? ((file) => defaultLoadWasm(file, options.wasmBaseUrl));
 
     let exports: TtsWasmExports;
     if (files.kernels) {
@@ -142,13 +179,13 @@ export class WasmCore {
     return len;
   }
 
-  readWordTimings(text: string, utf8Len: number, sampleOffset = 0, charOffset = 0, byteOffset = 0): WordTiming[] {
+  readWordTimings(text: string, utf8Len: number, sampleOffset = 0, charOffset = 0, byteOffset = 0): SpeechWord[] {
     const count = this.exports.tts_word_count();
     if (count <= 0) return [];
     const raw = new Int32Array(this.exports.memory.buffer, this.timingsPtr, count * 4);
     const map = utf8Len === text.length ? null : buildUtf8ByteToCharMap(text, utf8Len);
-    const timings: WordTiming[] = new Array(count);
-    const invMs = 1000 / SAMPLE_RATE;
+    const timings: SpeechWord[] = new Array(count);
+    const invMs = 1000 / TTS_SAMPLE_RATE;
 
     for (let i = 0; i < count; i++) {
       const b = i * 4;
@@ -185,7 +222,7 @@ export class WasmCore {
     charOffset: number,
     byteOffset: number,
     outChunks: Int16Array[],
-    outTimings: WordTiming[],
+    outTimings: SpeechWord[],
   ): number {
     const len = this.writeText(text);
     if (this.exports.tts_begin(len, seed) < 0) return 0;
@@ -227,7 +264,7 @@ export class WasmCore {
       for (let i = 0; i < n; i++) pcm[i] = pcm16[i] * INV_I16;
 
       const pieceIdx = this.exports.tts_piece_index();
-      let timings: WordTiming[] | undefined;
+      let timings: SpeechWord[] | undefined;
       let expectedTotalSamples: number | undefined;
       if (pieceIdx !== lastPieceIdx) {
         lastPieceIdx = pieceIdx;
@@ -251,7 +288,7 @@ export class WasmCore {
         yield {
           pcm: current.pcm,
           pcm16: current.pcm16,
-          sampleRate: SAMPLE_RATE,
+          sampleRate: TTS_SAMPLE_RATE,
           chunkIndex,
           utteranceId,
           text: trimmed,

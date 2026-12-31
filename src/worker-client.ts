@@ -1,31 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
-// Subpath entry `warp-tts/worker`: Off-Main-Thread Dedicated Web Worker Synthesis Client
+// Subpath entry `warp-tts/worker`: Off-Main-Thread Dedicated Web Worker Synthesizer.
+// Implements `SpeechSynthesizer` symmetrically with `Synthesizer`.
 
-import { SpeechStream, makeSynthesizeResult, splitLongText, streamText } from "./stream.js";
+import { SynthesisSession, makeSynthesizeResult, splitLongText, streamText } from "./session.js";
 import {
   DEFAULT_SEED,
-  SAMPLE_RATE,
+  TTS_SAMPLE_RATE,
   type AudioChunk,
   type BackendKind,
   type ResolvedBackend,
-  type SpeechStreamOptions,
+  type SpeechWord,
   type StreamOptions,
+  type SynthesisSessionOptions,
   type SynthesizeOptions,
   type SynthesizeResult,
   type TextInput,
   type UnitSynthesizer,
-  type WordTiming,
 } from "./types.js";
-import { nowMs } from "./wasm-core.js";
+import { nowMs, resolveUrlString } from "./wasm-core.js";
 import type { WorkerRequest, WorkerResponse } from "./worker.js";
 
-export interface WorkerClientOptions {
+export interface WorkerSynthesizerOptions {
   /** Which WASM backend to load in the worker. Defaults to `'auto'`. */
   backend?: BackendKind;
-  /** Base URL containing the compiled `dist-wasm/*.wasm` binaries. */
-  wasmBaseUrl?: string;
-  /** Optional custom factory for bundler-created module Workers. */
-  createWorker?: () => Worker;
+  /** Optional base directory URL containing the compiled `dist-wasm/*.wasm` binaries. */
+  wasmBaseUrl?: string | URL;
+  /** Pre-created `Worker` or factory (e.g. `() => new TtsWorker()` from `warp-tts/worker-host?worker`). */
+  worker?: Worker | (() => Worker);
 }
 
 interface PendingJob {
@@ -35,27 +36,30 @@ interface PendingJob {
   notify: (() => void) | null;
 }
 
-function createModuleWorker(): { worker: Worker; blobUrl: string | null } {
+function wakeJob(job: PendingJob, error?: Error): void {
+  if (error) job.error = error;
+  const notify = job.notify;
+  job.notify = null;
+  notify?.();
+}
+
+function resolveWorker(opt?: Worker | (() => Worker)): { worker: Worker; blobUrl: string | null } {
+  if (opt) return { worker: typeof opt === "function" ? opt() : opt, blobUrl: null };
+  const raw = new URL(/* @vite-ignore */ "./worker.js", import.meta.url);
+  const url = raw.hostname === "esm.sh" ? new URL(/* @vite-ignore */ "./worker-host.mjs", import.meta.url) : raw;
   try {
-    return {
-      worker: new Worker(new URL("./worker.ts", import.meta.url), { type: "module" }),
-      blobUrl: null,
-    };
+    return { worker: new Worker(url, { type: "module" }), blobUrl: null };
   } catch {
-    const url = new URL("./worker.ts", import.meta.url);
     const blobUrl = URL.createObjectURL(new Blob([`import ${JSON.stringify(url.href)};`], { type: "application/javascript" }));
     return { worker: new Worker(blobUrl, { type: "module" }), blobUrl };
   }
 }
 
-/**
- * Off-main-thread synthesis client communicating with `worker.ts` over zero-copy
- * transferable buffers. Implements `SpeechSynthesizer` symmetrically with `SpeechEngine`.
- */
-export class WorkerClient implements UnitSynthesizer {
+/** Off-main-thread speech synthesizer communicating with `warp-tts/worker-host` over zero-copy transfers. */
+export class WorkerSynthesizer implements UnitSynthesizer {
   readonly backend: ResolvedBackend;
   readonly initMs: number;
-  readonly sampleRate = SAMPLE_RATE;
+  readonly sampleRate = TTS_SAMPLE_RATE;
 
   private readonly worker: Worker;
   private readonly blobUrl: string | null;
@@ -70,42 +74,45 @@ export class WorkerClient implements UnitSynthesizer {
     this.backend = backend;
     this.initMs = initMs;
     this.worker.addEventListener("message", this.handleMessage);
+    this.worker.addEventListener("error", this.handleError);
   }
 
   /** Spawn a dedicated module Worker and initialize the selected WASM backend inside it. */
-  static async create(options: WorkerClientOptions = {}): Promise<WorkerClient> {
-    const { worker, blobUrl } = options.createWorker ? { worker: options.createWorker(), blobUrl: null } : createModuleWorker();
+  static async create(options: WorkerSynthesizerOptions = {}): Promise<WorkerSynthesizer> {
+    const { worker, blobUrl } = resolveWorker(options.worker);
+    const wasmBaseUrl = resolveUrlString(options.wasmBaseUrl);
 
-    const ready = await new Promise<{ backend: ResolvedBackend; initMs: number }>((resolve, reject) => {
-      const cleanup = () => {
-        worker.removeEventListener("message", onMsg);
-        worker.removeEventListener("error", onErr);
-      };
-      const onMsg = (ev: MessageEvent<WorkerResponse>) => {
-        const d = ev.data;
-        if (d.type === "ready" && d.id === 1) {
+    try {
+      const ready = await new Promise<{ backend: ResolvedBackend; initMs: number }>((resolve, reject) => {
+        const cleanup = () => {
+          worker.removeEventListener("message", onMsg);
+          worker.removeEventListener("error", onErr);
+        };
+        const onMsg = (ev: MessageEvent<WorkerResponse>) => {
+          const d = ev.data;
+          if (d.type === "ready" && d.id === 1) {
+            cleanup();
+            resolve({ backend: d.backend, initMs: d.initMs });
+          } else if (d.type === "error" && d.id === 1) {
+            cleanup();
+            reject(new Error(d.message));
+          }
+        };
+        const onErr = (err: ErrorEvent) => {
           cleanup();
-          resolve({ backend: d.backend, initMs: d.initMs });
-        } else if (d.type === "error" && d.id === 1) {
-          cleanup();
-          reject(new Error(d.message));
-        }
-      };
-      const onErr = (err: ErrorEvent) => {
-        cleanup();
-        reject(new Error(err.message || "Web Worker failed to initialize"));
-      };
-      worker.addEventListener("message", onMsg);
-      worker.addEventListener("error", onErr);
-      worker.postMessage({
-        type: "init",
-        id: 1,
-        backend: options.backend,
-        wasmBaseUrl: options.wasmBaseUrl,
-      } satisfies WorkerRequest);
-    });
+          reject(new Error(err.message || "warp-tts worker failed to initialize"));
+        };
+        worker.addEventListener("message", onMsg);
+        worker.addEventListener("error", onErr);
+        worker.postMessage({ type: "init", id: 1, backend: options.backend, wasmBaseUrl } satisfies WorkerRequest);
+      });
 
-    return new WorkerClient(worker, blobUrl, ready.backend, ready.initMs);
+      return new WorkerSynthesizer(worker, blobUrl, ready.backend, ready.initMs);
+    } catch (err) {
+      worker.terminate();
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+      throw err;
+    }
   }
 
   private readonly handleMessage = (event: MessageEvent<WorkerResponse>): void => {
@@ -116,12 +123,19 @@ export class WorkerClient implements UnitSynthesizer {
     if (msg.type === "chunk") job.chunks.push(msg.chunk);
     else if (msg.type === "done") job.done = true;
     else if (msg.type === "error") {
-      job.error = new Error(msg.message);
       job.done = true;
+      return wakeJob(job, new Error(msg.message));
     }
-    const notify = job.notify;
-    job.notify = null;
-    notify?.();
+    wakeJob(job);
+  };
+
+  private readonly handleError = (err: ErrorEvent): void => {
+    const error = new Error(err.message || "warp-tts worker crashed");
+    for (const job of this.jobs.values()) {
+      job.done = true;
+      wakeJob(job, error);
+    }
+    this.jobs.clear();
   };
 
   cancel(): void {
@@ -129,8 +143,7 @@ export class WorkerClient implements UnitSynthesizer {
     this.worker.postMessage({ type: "cancel" } satisfies WorkerRequest);
     for (const job of this.jobs.values()) {
       job.done = true;
-      job.notify?.();
-      job.notify = null;
+      wakeJob(job);
     }
     this.jobs.clear();
   }
@@ -140,21 +153,18 @@ export class WorkerClient implements UnitSynthesizer {
     const t0 = nowMs();
     const f32Parts: Float32Array[] = [];
     const i16Parts: Int16Array[] = [];
-    const timings: WordTiming[] = [];
+    const timings: SpeechWord[] = [];
     let totalSamples = 0;
 
     if (trimmed && !options.signal?.aborted) {
       const baseSeed = (options.seed ?? DEFAULT_SEED) >>> 0;
-      const invMs = 1000 / SAMPLE_RATE;
+      const invMs = 1000 / TTS_SAMPLE_RATE;
       let seq = 0;
       for (const seg of splitLongText(trimmed)) {
         if (options.signal?.aborted) break;
         const sampleBase = totalSamples;
-        let segTimings: WordTiming[] = [];
-        for await (const chunk of this._streamUnit(seg.text, {
-          seed: (baseSeed + seq++) >>> 0,
-          signal: options.signal,
-        })) {
+        let segTimings: SpeechWord[] = [];
+        for await (const chunk of this._streamUnit(seg.text, { seed: (baseSeed + seq++) >>> 0, signal: options.signal })) {
           if (chunk.pcm.length > 0) {
             f32Parts.push(chunk.pcm);
             i16Parts.push(chunk.pcm16);
@@ -185,10 +195,9 @@ export class WorkerClient implements UnitSynthesizer {
 
     const pcm = new Float32Array(totalSamples);
     const pcm16 = new Int16Array(totalSamples);
-    for (let i = 0, off = 0; i < f32Parts.length; i++) {
+    for (let i = 0, off = 0; i < f32Parts.length; off += f32Parts[i++].length) {
       pcm.set(f32Parts[i], off);
       pcm16.set(i16Parts[i], off);
-      off += f32Parts[i].length;
     }
     return makeSynthesizeResult(pcm, pcm16, timings, nowMs() - t0);
   }
@@ -197,8 +206,8 @@ export class WorkerClient implements UnitSynthesizer {
     return streamText(this, input, options);
   }
 
-  createStream(options?: SpeechStreamOptions): SpeechStream {
-    return new SpeechStream(this, options);
+  createSession(options?: SynthesisSessionOptions): SynthesisSession {
+    return new SynthesisSession(this, options);
   }
 
   /** @internal Single-utterance tile stream over Worker IPC. */
@@ -214,14 +223,13 @@ export class WorkerClient implements UnitSynthesizer {
     const onAbort = () => {
       this.worker.postMessage({ type: "cancel", jobId } satisfies WorkerRequest);
       job.done = true;
-      job.notify?.();
-      job.notify = null;
+      wakeJob(job);
     };
     signal?.addEventListener("abort", onAbort, { once: true });
     this.worker.postMessage({ type: "synthesize", jobId, text: trimmed, seed: options.seed } satisfies WorkerRequest);
 
     try {
-      while (true) {
+      for (;;) {
         while (job.chunks.length > 0) {
           if (signal?.aborted) return;
           yield job.chunks.shift()!;
@@ -243,6 +251,7 @@ export class WorkerClient implements UnitSynthesizer {
     this.disposed = true;
     this.cancel();
     this.worker.removeEventListener("message", this.handleMessage);
+    this.worker.removeEventListener("error", this.handleError);
     this.worker.terminate();
     if (this.blobUrl) URL.revokeObjectURL(this.blobUrl);
   }
