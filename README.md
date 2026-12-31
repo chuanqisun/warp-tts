@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/hero-pipeline.jpg" alt="warp: Faster-than-light speech synthesis for the web" width="100%" />
+  <img src="assets/hero-pipeline.jpg" alt="warp-tts: Faster-than-light speech synthesis for the web" width="100%" />
 </p>
 
 Warp is a local WebAssembly neural speech engine built for the browser. It synthesizes 24 kHz English voice at **300× real time** with **sub-millisecond time to first audio**, fits in **262 KB gzipped**, and streams audio progressively with zero server round trips.
