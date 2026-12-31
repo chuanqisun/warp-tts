@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.0.5
+## v0.1.0
 
 - Chore: dependency updates
 
