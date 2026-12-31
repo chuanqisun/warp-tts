@@ -176,7 +176,7 @@ Its pronunciation tables derive from the **CMU Pronouncing Dictionary** (Copyrig
 
 ## See Also
 
-- **[warp-stt](https://github.com/chuanqisun/warp-tts)**: Faster-than-light local WebAssembly neural speech-to-text for the web. Pair it with Warp TTS to build complete, offline, full-duplex voice loops directly in the browser.
+- **[warp-stt](https://github.com/chuanqisun/warp-stt)**: Faster-than-light local WebAssembly neural speech-to-text for the web. Pair it with Warp TTS to build complete, offline, full-duplex voice loops directly in the browser.
 
 <p align="center">
   <img src="assets/footer-vfx.gif" alt="warp: Relativistic Doppler lensing ripple animation" width="100%" />
