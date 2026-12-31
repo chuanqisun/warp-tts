@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.0.5
+
+- Chore: dependency updates
+
 ## v0.0.4
 
 - Changed: ported kanti tiny `v1.0.1`
