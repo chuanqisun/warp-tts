@@ -12,7 +12,9 @@
         padding: 0 20px;
         background: #000;
         color: #ebebea;
-        font: 16px/1.6 system-ui, sans-serif;
+        font:
+          16px/1.6 system-ui,
+          sans-serif;
       }
       textarea {
         width: 100%;
@@ -32,7 +34,9 @@
         border-radius: 6px;
         background: #ff2e93;
         color: #fff;
-        font: 600 14px system-ui, sans-serif;
+        font:
+          600 14px system-ui,
+          sans-serif;
         cursor: pointer;
       }
       button:disabled {
@@ -48,18 +52,18 @@
 
     <script type="module">
       // Import directly from esm.sh in any browser page (no build step required):
-      import { SpeechEngine, AudioPlayer } from 'https://esm.sh/warp-tts';
+      import { SpeechEngine, AudioPlayer } from "https://esm.sh/warp-tts@0.0.4";
 
-      const text = document.getElementById('text');
-      const speakBtn = document.getElementById('speak');
+      const text = document.getElementById("text");
+      const speakBtn = document.getElementById("speak");
       const engine = await SpeechEngine.create();
       const player = new AudioPlayer();
 
-      speakBtn.textContent = 'Speak';
+      speakBtn.textContent = "Speak";
       speakBtn.disabled = false;
 
       let abort;
-      speakBtn.addEventListener('click', () => {
+      speakBtn.addEventListener("click", () => {
         abort?.abort();
         abort = new AbortController();
         player.stop();
