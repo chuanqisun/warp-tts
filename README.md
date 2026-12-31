@@ -174,7 +174,7 @@ Warp reuses the Apache-2.0 voice weights (`native/common/kt_weights.h`) and Engl
 
 Its pronunciation tables derive from the **CMU Pronouncing Dictionary** (Copyright © 1993 to 2015 Carnegie Mellon University). Full redistribution notices appear in [`NOTICE`](NOTICE) and [`CMUDICT-LICENSE`](CMUDICT-LICENSE).
 
-## See Also
+## Warp Ecosystem
 
 - **[warp-stt](https://github.com/chuanqisun/warp-stt)**: Faster-than-light local WebAssembly neural speech-to-text for the web. Pair it with Warp TTS to build complete, offline, full-duplex voice loops directly in the browser.
 
