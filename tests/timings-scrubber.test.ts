@@ -652,7 +652,7 @@ describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () =
     URL.revokeObjectURL = () => {};
 
     try {
-      let state: AudioContextState = "running";
+      let state: AudioContextState | "interrupted" = "running";
       let addModuleCalls = 0;
       let resumeCalls = 0;
       let closeCalls = 0;
@@ -697,10 +697,15 @@ describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () =
       expect(player2.hasWorklet).toBe(true);
       expect(addModuleCalls).toBe(1);
 
-      // If getUserMedia() or an iOS interruption suspended the context mid-stream, enqueue() triggers resume()
+      // If getUserMedia() or an iOS interruption suspended/interrupted the context mid-stream, enqueue() triggers resume()
       state = "suspended";
       player2.enqueue(new Float32Array(256).fill(0.1));
       expect(resumeCalls).toBe(1);
+      expect(sharedCtx.state).toBe("running");
+
+      state = "interrupted";
+      player2.enqueue(new Float32Array(256).fill(0.1));
+      expect(resumeCalls).toBe(2);
       expect(sharedCtx.state).toBe("running");
 
       // Property setter symmetry (`muted` & `volume`) matches `Microphone.muted`

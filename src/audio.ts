@@ -101,6 +101,7 @@ function waitWithTimeout(promise: Promise<unknown>, ms: number): Promise<void> {
 }
 
 const clampRate = (rate: number): number => Math.max(0.45, Math.min(4.5, rate));
+const needsResume = (ctx: AudioContext): boolean => ctx.state !== "running" && ctx.state !== "closed";
 
 const registeredWorkletContexts = new WeakSet<AudioContext>();
 const pendingWorkletLoads = new WeakMap<AudioContext, Promise<void>>();
@@ -305,12 +306,12 @@ export class Speaker {
         throw err;
       });
       resumePromise = this.initialResumePromise;
-    } else if (this.ctx && this.ctx.state !== "running") {
+    } else if (this.ctx && needsResume(this.ctx)) {
       resumePromise = this.resumeSync(this.ctx);
     }
 
     await this.initPromise;
-    if (this.ctx && this.ctx.state !== "running") {
+    if (this.ctx && needsResume(this.ctx)) {
       await waitWithTimeout(resumePromise ?? this.resumeSync(this.ctx), 120);
     }
   }
@@ -362,7 +363,7 @@ export class Speaker {
   /** Push a mono Float32 PCM buffer into the lossless FIFO streaming queue. */
   enqueue(pcm: Float32Array, options: { sampleRate?: number; transfer?: boolean } = {}): void {
     if (!this.initialized || !this.ctx || !this.gainNode || pcm.length === 0) return;
-    if (this.ctx.state === "suspended") void this.ctx.resume().catch(() => {});
+    if (needsResume(this.ctx)) void this.ctx.resume().catch(() => {});
 
     const rate = options.sampleRate ?? this.sourceSampleRate;
     if (this.workletNode) {
@@ -510,7 +511,7 @@ export class Speaker {
   /** @internal */
   _target(id: number, segmentIndex: number, sample: number, mode: "glide" | "snap", crossfadeMs: number, rate?: number): void {
     if (!this.initialized || !this.ctx) return;
-    if (this.ctx.state === "suspended") void this.ctx.resume().catch(() => {});
+    if (needsResume(this.ctx)) void this.ctx.resume().catch(() => {});
     if (this.workletNode) {
       this.post({
         type: "timelineTarget",
@@ -550,7 +551,7 @@ export class Speaker {
   // ---- Audio Graph Initialization & Fallback ----
 
   private resumeSync(ctx: AudioContext): Promise<void> {
-    if (ctx.state === "running") return Promise.resolve();
+    if (!needsResume(ctx)) return Promise.resolve();
     if (!this.iosWarmedUp && typeof ctx.createBuffer === "function" && typeof ctx.createBufferSource === "function") {
       this.iosWarmedUp = true;
       try {

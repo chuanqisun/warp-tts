@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: Auto-resume iOS Safari `"interrupted"` `AudioContext` states in `Speaker.unlock()`, `enqueue()`, and `Timeline` seeks while guarding against `"closed"` contexts
+
 ## v0.2.0
 
 - Changed: Unified the public API and subpaths (`./engine`, `./audio`, `./worker`, `./worker-host`) with `warp-stt` using conflict-free naming (`Synthesizer`, `WorkerSynthesizer`, `SynthesisSession`, `Speaker`, `Timeline`, `getTtsCapabilities`, `TTS_SAMPLE_RATE`, `SpeechWord`)
