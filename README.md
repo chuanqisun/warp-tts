@@ -174,6 +174,10 @@ Warp reuses the Apache-2.0 voice weights (`native/common/kt_weights.h`) and Engl
 
 Its pronunciation tables derive from the **CMU Pronouncing Dictionary** (Copyright © 1993 to 2015 Carnegie Mellon University). Full redistribution notices appear in [`NOTICE`](NOTICE) and [`CMUDICT-LICENSE`](CMUDICT-LICENSE).
 
+## See Also
+
+- **[warp-stt](https://github.com/chuanqisun/warp-tts)**: Faster-than-light local WebAssembly neural speech-to-text for the web. Pair it with Warp TTS to build complete, offline, full-duplex voice loops directly in the browser.
+
 <p align="center">
   <img src="assets/footer-vfx.gif" alt="warp: Relativistic Doppler lensing ripple animation" width="100%" />
 </p>
