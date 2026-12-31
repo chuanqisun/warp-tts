@@ -2,14 +2,14 @@
 
 ## v0.1.0
 
-- Chore: dependency updates
+- Chore: Dependency updates
 
 ## v0.0.4
 
-- Changed: ported kanti tiny `v1.0.1`
-- Changed: simp
-- Fixed: ring buffer overflow for long synthesis
-- Fixed: handling varying input rates
+- Changed: Ported kanti tiny `v1.0.1`
+- Changed: Simp
+- Fixed: Ring buffer overflow for long synthesis
+- Fixed: Handling varying input rates
 
 ## v0.0.3
 
