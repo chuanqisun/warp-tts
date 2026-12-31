@@ -610,6 +610,23 @@ describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () =
       await secondUnlock;
       expect(player.isReady).toBe(true);
 
+      // 3. unlock() must never mutate the page-global navigator.audioSession.type (preserves getUserMedia / full-duplex on iOS Safari).
+      const nav = globalThis.navigator as Navigator & { audioSession?: { type: string } };
+      const hadSession = "audioSession" in nav;
+      const prevSession = nav.audioSession;
+      const mockSession = { type: "auto" };
+      Object.defineProperty(nav, "audioSession", { value: mockSession, configurable: true, writable: true });
+      try {
+        await player.unlock();
+        expect(mockSession.type).toBe("auto");
+        mockSession.type = "play-and-record";
+        await player.unlock();
+        expect(mockSession.type).toBe("play-and-record");
+      } finally {
+        if (hadSession) Object.defineProperty(nav, "audioSession", { value: prevSession, configurable: true, writable: true });
+        else delete (nav as { audioSession?: unknown }).audioSession;
+      }
+
       await player.dispose();
     } finally {
       (globalThis as Record<string, unknown>).AudioWorkletNode = origNode;

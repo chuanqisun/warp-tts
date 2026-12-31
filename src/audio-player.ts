@@ -274,14 +274,6 @@ export class AudioPlayer {
 
   /** Initialize the Web Audio graph and resume the `AudioContext` (call inside a user gesture). */
   async unlock(): Promise<void> {
-    // Opt out of iOS 17+ "ambient" audio session so speech plays even when the hardware silent switch is on.
-    try {
-      const session = (globalThis.navigator as { audioSession?: { type: string } } | undefined)?.audioSession;
-      if (session && session.type !== "playback") session.type = "playback";
-    } catch {
-      // Ignore unsupported or restricted audioSession
-    }
-
     let resumePromise: Promise<void> | null = null;
     if (!this.initPromise) {
       this.initPromise = this.initAudio().catch((err) => {

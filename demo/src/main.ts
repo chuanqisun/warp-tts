@@ -728,6 +728,13 @@ function exitTypeMode(playSwitchSound = true, restorePassage = true): void {
 // ---- Audio Unlock & Engine Initialization ----
 
 async function ensureAudioUnlocked(): Promise<boolean> {
+  // This demo is playback-only (no mic), so opt into iOS 17+ playback session to bypass the hardware mute switch.
+  try {
+    const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+    if (session && session.type === "auto") session.type = "playback";
+  } catch {
+    // Ignore unsupported audioSession
+  }
   haptics.unlockSync();
   if (player.isReady && meterAttached) {
     audioUnlocked = true;
