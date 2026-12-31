@@ -1,0 +1,17 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "noEmit": true,
+    "declaration": false,
+    "allowImportingTsExtensions": true,
+    "types": ["node"],
+    "paths": {
+      "warp-tts": ["../src/index.ts"],
+      "warp-tts/engine": ["../src/engine-entry.ts"],
+      "warp-tts/player": ["../src/audio-player.ts"],
+      "warp-tts/worker": ["../src/worker-client.ts"]
+    }
+  },
+  "include": ["**/*.ts"]
+}

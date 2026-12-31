@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.1
+
+- Chore: Dependency updates
+
 ## v0.1.0
 
 - Chore: Dependency updates

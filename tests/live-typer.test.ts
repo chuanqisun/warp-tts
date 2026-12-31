@@ -25,7 +25,7 @@ class MockSynthesizer implements SpeechSynthesizer {
   readonly sampleRate = SAMPLE_RATE;
   readonly calls: string[] = [];
 
-  synthesize(text: string): SynthesizeResult {
+  synthesize(_text: string): SynthesizeResult {
     const pcm = new Float32Array(2400);
     return {
       pcm,

@@ -470,7 +470,7 @@ describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () =
 
   it("AudioPlayer.play() applies pull backpressure at targetBufferMs and ignores stale seq notifications", async () => {
     const portMessages: Array<Record<string, unknown>> = [];
-    let onWorkletMsg: ((ev: MessageEvent) => void) | null = null;
+    const worklet: { onmessage: ((ev: MessageEvent) => void) | null } = { onmessage: null };
     const origNode = (globalThis as Record<string, unknown>).AudioWorkletNode;
     const origCreateUrl = URL.createObjectURL;
     const origRevokeUrl = URL.revokeObjectURL;
@@ -478,10 +478,10 @@ describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () =
     class MockWorkletNode {
       port = {
         set onmessage(fn: ((ev: MessageEvent) => void) | null) {
-          onWorkletMsg = fn;
+          worklet.onmessage = fn;
         },
         get onmessage() {
-          return onWorkletMsg;
+          return worklet.onmessage;
         },
         postMessage: (msg: Record<string, unknown>) => {
           portMessages.push(msg);
@@ -524,17 +524,17 @@ describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () =
       expect(pulled).toBe(3);
 
       // Stale seq=1 notification must be ignored
-      onWorkletMsg?.({ data: { type: "buffer", bufferedMs: 50, seq: 1 } } as MessageEvent);
+      worklet.onmessage?.({ data: { type: "buffer", bufferedMs: 50, seq: 1 } } as MessageEvent);
       await new Promise((r) => setTimeout(r, 10));
       expect(pulled).toBe(3);
 
       // Matching seq=3 notification wakes play() to pull chunk 4 (now bufferedMs = 150 + 100 = 250 >= 250)
-      onWorkletMsg?.({ data: { type: "buffer", bufferedMs: 150, seq: 3 } } as MessageEvent);
+      worklet.onmessage?.({ data: { type: "buffer", bufferedMs: 150, seq: 3 } } as MessageEvent);
       await new Promise((r) => setTimeout(r, 10));
       expect(pulled).toBe(4);
 
       // Matching seq=4 notification wakes play() to pull final chunk 5 and complete
-      onWorkletMsg?.({ data: { type: "buffer", bufferedMs: 100, seq: 4 } } as MessageEvent);
+      worklet.onmessage?.({ data: { type: "buffer", bufferedMs: 100, seq: 4 } } as MessageEvent);
       await playDone;
       expect(pulled).toBe(5);
 
@@ -699,8 +699,10 @@ describe("Demo SpeechScrubber (live sentence synthesis atop AudioTimeline)", () 
     };
 
     const actions: Array<{ type: string; sample?: number; rate?: number }> = [];
-    let endCb: (() => void) | null = null;
-    let posCb: ((pos: TimelinePosition) => void) | null = null;
+    const hooks: { endCb: (() => void) | null; posCb: ((pos: TimelinePosition) => void) | null } = {
+      endCb: null,
+      posCb: null,
+    };
 
     const mockHost: TimelineHost = {
       createTimeline(_opts?: TimelineOptions): AudioTimeline {
@@ -714,15 +716,15 @@ describe("Demo SpeechScrubber (live sentence synthesis atop AudioTimeline)", () 
           setRate: (rate: number) => actions.push({ type: "setRate", rate }),
           stop: () => actions.push({ type: "stop" }),
           onPosition: (cb: (pos: TimelinePosition) => void) => {
-            posCb = cb;
+            hooks.posCb = cb;
             return () => {
-              posCb = null;
+              hooks.posCb = null;
             };
           },
           onEnded: (cb: () => void) => {
-            endCb = cb;
+            hooks.endCb = cb;
             return () => {
-              endCb = null;
+              hooks.endCb = null;
             };
           },
           onNeedSegment: () => () => {},
@@ -759,11 +761,11 @@ describe("Demo SpeechScrubber (live sentence synthesis atop AudioTimeline)", () 
     expect(actions[actions.length - 1].type).toBe("glideTo");
 
     // 3. Emit position inside sentence 0 -> tracks word highlight cleanly
-    posCb?.({ segmentIndex: 0, sample: 6000, rate: 1.5, warping: false, chasing: false, playing: true });
+    hooks.posCb?.({ segmentIndex: 0, sample: 6000, rate: 1.5, warping: false, chasing: false, playing: true });
     expect(states[states.length - 1].mode).toBe("reading");
 
     // 4. Natural sentence end -> automatically chains to sentence 1
-    endCb?.();
+    hooks.endCb?.();
     await new Promise((r) => setTimeout(r, 60));
     expect(synthCalls).toBe(2);
     expect(states.some((s) => s.synthSeq === 2 && s.sentenceIndex === 1)).toBe(true);
