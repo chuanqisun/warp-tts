@@ -498,7 +498,7 @@ export class LiveTypeSpeaker {
         let hostTimings: WordTiming[] = [];
 
         try {
-          for await (const chunk of this.synth.synthesizeStream(synthText, {
+          for await (const chunk of this.synth.stream(synthText, {
             seed: this.seed,
             signal: abort.signal,
           })) {

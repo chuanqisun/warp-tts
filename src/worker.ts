@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Dedicated Web Worker for Off-Main-Thread WASM Synthesis with Instant Cancellation
 
-import { SpeechEngine } from './engine.js';
 import type { AudioChunk, BackendKind, ResolvedBackend } from './types.js';
+import { WasmCore } from './wasm-core.js';
 
 export type WorkerRequest =
   | { type: 'init'; id: number; backend?: BackendKind; wasmBaseUrl?: string }
@@ -15,28 +15,23 @@ export type WorkerResponse =
   | { type: 'done'; jobId: number; cancelled: boolean }
   | { type: 'error'; id?: number; jobId?: number; message: string };
 
-let engine: SpeechEngine | null = null;
+let core: WasmCore | null = null;
 let activeJobId = 0;
 let activeAbort: AbortController | null = null;
 
-// Fast ~0.03 ms macrotask yield via MessageChannel so incoming `cancel` messages
-// preempt synthesis between every 64 ms tile without setTimeout(0)'s 4 ms clamp.
+// Fast ~0.03 ms macrotask yield so incoming `cancel` messages preempt synthesis between 64 ms tiles.
 const yieldChannel = typeof MessageChannel !== 'undefined' ? new MessageChannel() : null;
+const yieldMacrotask = (): Promise<void> =>
+  yieldChannel
+    ? new Promise((resolve) => {
+        yieldChannel.port1.onmessage = () => resolve();
+        yieldChannel.port2.postMessage(null);
+      })
+    : Promise.resolve();
 
-function yieldMacrotask(): Promise<void> {
-  if (!yieldChannel) return Promise.resolve();
-  return new Promise((resolve) => {
-    yieldChannel.port1.onmessage = () => resolve();
-    yieldChannel.port2.postMessage(null);
-  });
-}
-
-function post(msg: WorkerResponse, transfer: Transferable[] = []): void {
-  (self as unknown as { postMessage(m: unknown, t?: Transferable[]): void }).postMessage(
-    msg,
-    transfer,
-  );
-}
+const post = (msg: WorkerResponse, transfer: Transferable[] = []): void => {
+  (self as unknown as { postMessage(m: unknown, t?: Transferable[]): void }).postMessage(msg, transfer);
+};
 
 self.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
   const req = event.data;
@@ -47,18 +42,11 @@ self.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
       try {
         activeAbort?.abort();
         activeAbort = null;
-        engine?.cancel();
-        engine = await SpeechEngine.create({
-          backend: req.backend,
-          wasmBaseUrl: req.wasmBaseUrl,
-        });
-        post({ type: 'ready', id: req.id, backend: engine.backend, initMs: engine.initMs });
+        core?.cancel();
+        core = await WasmCore.create({ backend: req.backend, wasmBaseUrl: req.wasmBaseUrl });
+        post({ type: 'ready', id: req.id, backend: core.backend, initMs: core.initMs });
       } catch (err) {
-        post({
-          type: 'error',
-          id: req.id,
-          message: err instanceof Error ? err.message : String(err),
-        });
+        post({ type: 'error', id: req.id, message: err instanceof Error ? err.message : String(err) });
       }
     })();
     return;
@@ -68,31 +56,25 @@ self.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
     if (req.jobId === undefined || req.jobId === activeJobId) {
       activeAbort?.abort();
       activeAbort = null;
-      engine?.cancel();
+      core?.cancel();
     }
     return;
   }
 
   if (req.type === 'synthesize') {
-    if (!engine) {
+    if (!core) {
       post({ type: 'error', jobId: req.jobId, message: 'Worker engine not initialized.' });
       return;
     }
 
     activeAbort?.abort();
-    engine.cancel();
-
-    const jobId = req.jobId;
-    activeJobId = jobId;
-    const abort = new AbortController();
-    activeAbort = abort;
+    core.cancel();
+    const jobId = (activeJobId = req.jobId);
+    const abort = (activeAbort = new AbortController());
 
     void (async () => {
       try {
-        for await (const chunk of engine!.synthesizeStream(req.text, {
-          seed: req.seed,
-          signal: abort.signal,
-        })) {
+        for await (const chunk of core!.streamUnit(req.text, { seed: req.seed, signal: abort.signal })) {
           if (abort.signal.aborted || activeJobId !== jobId) break;
           post({ type: 'chunk', jobId, chunk }, [chunk.pcm.buffer, chunk.pcm16.buffer]);
           await yieldMacrotask();
@@ -101,11 +83,7 @@ self.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
         post({ type: 'done', jobId, cancelled: abort.signal.aborted || activeJobId !== jobId });
       } catch (err) {
         if (!abort.signal.aborted) {
-          post({
-            type: 'error',
-            jobId,
-            message: err instanceof Error ? err.message : String(err),
-          });
+          post({ type: 'error', jobId, message: err instanceof Error ? err.message : String(err) });
         } else {
           post({ type: 'done', jobId, cancelled: true });
         }

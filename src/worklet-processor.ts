@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Self-contained AudioWorkletProcessor with two focused modes:
-//   1. `ring`: Lock-free FIFO streaming resampler (`push` / `clear`)
+//   1. `queue`: Lossless FIFO streaming resampler with low-water backpressure (`push` / `clear`)
 //   2. `timeline`: Unified addressable multi-segment WSOLA, bounded-horizon warp,
 //      silence compression, and equal-power crossfade seeking (a single clip is 1 segment).
 
@@ -14,13 +14,15 @@ class WarpPcmProcessor extends AudioWorkletProcessor {
     this.srcRate = opts.sourceSampleRate || 24000;
     this.step = this.srcRate / sampleRate;
 
-    // Mode 1: Lock-free streaming ring buffer
-    this.mode = 'ring';
-    this.cap = this.srcRate * 8;
-    this.ring = new Float32Array(this.cap);
-    this.readPos = 0;
-    this.writePos = 0;
-    this.count = 0;
+    // Mode 1: Lossless FIFO chunk queue with low-water backpressure signaling
+    this.mode = 'queue';
+    this.q = [];
+    this.qIdx = 0;
+    this.qOff = 0;
+    this.qSamples = 0;
+    this.qLowWater = 0;
+    this.qPushSeq = 0;
+    this.qLowArmed = false;
     this.frac = 0;
     this.lastSample = 0;
     this.fadeRemaining = 0;
@@ -92,9 +94,13 @@ class WarpPcmProcessor extends AudioWorkletProcessor {
       if (!msg || typeof msg !== 'object') return;
       switch (msg.type) {
         case 'push':
-          this.mode = 'ring';
+          this.mode = 'queue';
           this.tlPlaying = false;
-          if (msg.samples && msg.samples.length > 0) this._enqueue(msg.samples);
+          if (msg.samples && msg.samples.length > 0) this._enqueue(msg.samples, msg.seq);
+          break;
+        case 'setLowWater':
+          this.qLowWater = Math.max(0, Math.round((this.srcRate * (Number(msg.lowWaterMs) || 0)) / 1000));
+          if (this.qLowWater > 0) this.qLowArmed = true;
           break;
         case 'clear':
           this._onClear(msg);
@@ -151,30 +157,13 @@ class WarpPcmProcessor extends AudioWorkletProcessor {
     return dot / Math.sqrt(energy);
   }
 
-  // ---- Mode 1: Ring Buffer ----
+  // ---- Mode 1: Lossless FIFO Chunk Queue ----
 
-  _enqueue(samples) {
-    const n = samples.length;
-    if (n >= this.cap) {
-      const tail = samples.subarray(n - (this.cap - 1));
-      this.ring.set(tail, 0);
-      this.readPos = 0;
-      this.writePos = tail.length;
-      this.count = tail.length;
-      this.frac = 0;
-      return;
-    }
-    const free = this.cap - 1 - this.count;
-    if (n > free) {
-      const drop = n - free;
-      this.readPos = (this.readPos + drop) % this.cap;
-      this.count -= drop;
-    }
-    const first = Math.min(n, this.cap - this.writePos);
-    this.ring.set(samples.subarray(0, first), this.writePos);
-    if (first < n) this.ring.set(samples.subarray(first), 0);
-    this.writePos = (this.writePos + n) % this.cap;
-    this.count += n;
+  _enqueue(samples, seq) {
+    this.q.push(samples);
+    this.qSamples += samples.length;
+    if (typeof seq === 'number') this.qPushSeq = seq;
+    this.qLowArmed = true;
   }
 
   _onClear(msg) {
@@ -186,16 +175,18 @@ class WarpPcmProcessor extends AudioWorkletProcessor {
       this.tlPendingTarget = null;
       return;
     }
-    this.mode = 'ring';
+    this.mode = 'queue';
     this.tlPlaying = false;
     this.xfadeActive = false;
     if (this.isPlaying || Math.abs(this.lastSample) > 1e-4) {
       this.fadeStartVal = this.lastSample;
       this.fadeRemaining = this.fadeTotal;
     }
-    this.readPos = 0;
-    this.writePos = 0;
-    this.count = 0;
+    this.q.length = 0;
+    this.qIdx = 0;
+    this.qOff = 0;
+    this.qSamples = 0;
+    this.qLowArmed = false;
     this.frac = 0;
   }
 
@@ -797,32 +788,42 @@ class WarpPcmProcessor extends AudioWorkletProcessor {
     return anyAudio;
   }
 
-  _processRing(ch0) {
-    const frames = ch0.length;
+  _processQueue(ch0) {
     let anyAudio = false;
-    for (let i = 0; i < frames; i++) {
+    for (let i = 0; i < ch0.length; i++) {
       let sample = 0;
       if (this.fadeRemaining > 0) {
-        this.fadeRemaining--;
-        sample = this.fadeStartVal * (this.fadeRemaining / this.fadeTotal);
+        sample = this.fadeStartVal * (--this.fadeRemaining / this.fadeTotal);
         anyAudio = true;
-      } else if (this.count > 0) {
-        const s0 = this.ring[this.readPos];
-        const s1 = this.count > 1 ? this.ring[(this.readPos + 1) % this.cap] : s0;
+      } else if (this.qSamples > 0) {
+        let cur = this.q[this.qIdx];
+        const s0 = cur[this.qOff];
+        const s1 = this.qOff + 1 < cur.length ? cur[this.qOff + 1] : this.qIdx + 1 < this.q.length ? this.q[this.qIdx + 1][0] : s0;
         sample = s0 + (s1 - s0) * this.frac;
         this.frac += this.step;
-        const adv = this.frac | 0;
+        let adv = this.frac | 0;
         if (adv > 0) {
-          const take = adv < this.count ? adv : this.count;
-          this.readPos = (this.readPos + take) % this.cap;
-          this.count -= take;
           this.frac -= adv;
-          if (this.count === 0) this.frac = 0;
+          if (adv >= this.qSamples) {
+            this.q.length = this.qIdx = this.qOff = this.qSamples = this.frac = 0;
+          } else {
+            this.qSamples -= adv;
+            while (adv >= cur.length - this.qOff) {
+              adv -= cur.length - this.qOff;
+              this.q[this.qIdx++] = null;
+              this.qOff = 0;
+              cur = this.q[this.qIdx];
+            }
+            this.qOff += adv;
+            if (this.qIdx >= 32) {
+              this.q = this.q.slice(this.qIdx);
+              this.qIdx = 0;
+            }
+          }
         }
         anyAudio = true;
       }
-      ch0[i] = sample;
-      this.lastSample = sample;
+      ch0[i] = this.lastSample = sample;
     }
     return anyAudio;
   }
@@ -832,17 +833,27 @@ class WarpPcmProcessor extends AudioWorkletProcessor {
     if (!output || output.length === 0) return true;
     const ch0 = output[0];
 
-    const anyAudio = this.mode === 'ring' ? this._processRing(ch0) : this._processTimeline(ch0);
+    const anyAudio = this.mode === 'queue' ? this._processQueue(ch0) : this._processTimeline(ch0);
     for (let c = 1; c < output.length; c++) output[c].set(ch0);
+
+    if (this.mode === 'queue' && this.qLowArmed && this.qLowWater > 0 && this.qSamples <= this.qLowWater) {
+      this.qLowArmed = false;
+      this.port.postMessage({
+        type: 'buffer',
+        bufferedMs: (this.qSamples / this.srcRate) * 1000,
+        seq: this.qPushSeq,
+      });
+    }
 
     if (anyAudio !== this.isPlaying) {
       this.isPlaying = anyAudio;
       const bufferedSamples =
-        this.mode === 'timeline' ? Math.max(0, this.tlTotal - (this.grainSrcStart + this.olaRead)) : this.count;
+        this.mode === 'timeline' ? Math.max(0, this.tlTotal - (this.grainSrcStart + this.olaRead)) : this.qSamples;
       this.port.postMessage({
         type: 'state',
         playing: anyAudio,
         bufferedMs: (bufferedSamples / this.srcRate) * 1000,
+        ...(this.mode === 'queue' ? { seq: this.qPushSeq } : {}),
       });
     }
     return true;

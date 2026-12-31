@@ -713,9 +713,12 @@ static float g_S[4][NB_PAD] __attribute__((aligned(16)));
 
 typedef struct {
     uint32_t ph, rs;
-    int src, T, n, done, K;
+    int src, T, n, done, K, rest;
     float rK;
 } tts_syn;
+
+#define KT_REST 7 /* 56 ms trailing silence after punctuation mark (upstream v1.0.1) */
+static inline int is_mark(int v) { return v >= ESP_PH_EXCL && v <= ESP_PH_QUEST; }
 
 static tts_syn Q;
 static float hz[256];
@@ -995,7 +998,7 @@ static void join2_single(const float *Ar, const float *Ai, const float *Br, cons
 static void emit_frame(int j) {
     int16_t pcm[HOP] __attribute__((aligned(16)));
     const int s0 = j * HOP - WIN / 2;
-    if (j >= 4 && j <= Q.T && s0 >= 0 && s0 + HOP <= Q.n) {
+    if (j >= 4 && j <= Q.T && s0 >= 0 && s0 + HOP <= Q.n - Q.rest) {
         /* Interior fast path (>97% of frames): vectorized 8-samples/step OLA -> int16! */
         const v128_t vr = wasm_f32x4_splat(1.0f / 1.5f);
         const v128_t vg = wasm_f32x4_splat(KT_GAIN * 32768.0f);
@@ -1024,7 +1027,7 @@ static void emit_frame(int j) {
                 }
                 r = ws > 1e-11f ? f_recip(ws) : 0.0f;
             }
-            const int c = f_round(g_ola[i] * r * (KT_GAIN * 32768.0f));
+            const int c = s >= Q.n - Q.rest ? 0 : f_round(g_ola[i] * r * (KT_GAIN * 32768.0f));
             pcm[k++] = (int16_t)(c > 32767 ? 32767 : c < -32768 ? -32768 : c);
         }
         if (k) { sink_write(pcm, k); Q.done += k; }
@@ -1522,7 +1525,8 @@ static void questions(uint8_t *p, int n) {
 static uint8_t  g_text_in[16384] __attribute__((aligned(16)));
 static int16_t  g_pcm_out[8192]  __attribute__((aligned(16)));
 
-#define TTS_MAX_WORDS 512
+#define TTS_MAX_IDS   4096
+#define TTS_MAX_WORDS 1024
 
 typedef struct {
     int32_t byte_start;
@@ -1534,10 +1538,10 @@ typedef struct {
 typedef struct {
     int active;
     uint32_t seed;
-    /* Piece-level state (text -> ids[1024] -> <=256 token pieces) */
-    uint8_t ids[1024];
-    uint16_t id_byte_start[1024];
-    uint16_t id_byte_end[1024];
+    /* Piece-level state (text -> ids[TTS_MAX_IDS] -> <=256 token pieces) */
+    uint8_t ids[TTS_MAX_IDS];
+    uint16_t id_byte_start[TTS_MAX_IDS];
+    uint16_t id_byte_end[TTS_MAX_IDS];
     tts_word_timing word_timings[TTS_MAX_WORDS];
     int word_count;
     int piece_sample_offset;
@@ -1641,6 +1645,7 @@ static int start_next_piece(void) {
     Q.rs = pseed ? pseed : 1u;
     Q.T = S.T;
     Q.n = S.T * HOP;
+    Q.rest = is_mark(pc[L - 2]) ? KT_REST * HOP : 0;
     S.tok = S.r = S.in2 = S.a_in = S.a_out = S.qn = S.d_in = S.d_out = 0;
     S.job_j = 0; S.job_n = 0;
     S.piece_active = 1;
@@ -1797,6 +1802,11 @@ int tts_begin(int text_len, uint32_t seed) {
                                            S.id_byte_start, S.id_byte_end);
     if (n < 3) { S.active = 0; S.word_count = 0; S.piece_total_samples = 0; return -1; }
     n--;
+    if (n < TTS_MAX_IDS - 1 && !is_mark(S.ids[n - 1])) {
+        S.id_byte_start[n] = 0xFFFFu;
+        S.id_byte_end[n] = 0xFFFFu;
+        S.ids[n++] = ESP_PH_DOT;
+    }
     questions(S.ids, n);
     S.total_ids = n;
     S.piece_a = 1;

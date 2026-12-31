@@ -111,7 +111,7 @@ async function benchEngine(backend, label, files) {
   const ttfas = [];
   for (let rep = 0; rep < 3; rep++) {
     for (const phrase of SCRUB_PHRASES) {
-      for await (const chunk of engine.synthesizeStream(phrase, { seed: DEFAULT_SEED })) {
+      for await (const chunk of engine.stream(phrase, { seed: DEFAULT_SEED })) {
         if (chunk.chunkIndex === 0 && chunk.ttfaMs !== undefined) {
           ttfas.push(chunk.ttfaMs);
         }

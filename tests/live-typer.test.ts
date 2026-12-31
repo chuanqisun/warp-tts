@@ -3,14 +3,15 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  DuplexSession,
   SAMPLE_RATE,
   SpeechEngine,
+  SpeechStream,
   type AudioChunk,
-  type DuplexOptions,
+  type SpeechStreamOptions,
   type SpeechSynthesizer,
-  type SynthesizeOptions,
+  type StreamOptions,
   type SynthesizeResult,
+  type TextInput,
   type WordTiming,
 } from 'warp-tts/engine';
 import type {
@@ -51,10 +52,11 @@ class MockSynthesizer implements SpeechSynthesizer {
     };
   }
 
-  async *synthesizeStream(
-    text: string,
-    _options?: SynthesizeOptions,
+  async *stream(
+    input: TextInput,
+    _options?: StreamOptions,
   ): AsyncGenerator<AudioChunk, void, void> {
+    const text = typeof input === 'string' ? input : '';
     this.calls.push(text);
     const words = [...text.matchAll(/[A-Za-z0-9'’]+/g)];
     const perWord = 4800;
@@ -105,8 +107,8 @@ class MockSynthesizer implements SpeechSynthesizer {
     };
   }
 
-  createDuplexStream(options?: DuplexOptions): DuplexSession {
-    return new DuplexSession(this, options);
+  createStream(options?: SpeechStreamOptions): SpeechStream {
+    return new SpeechStream(this, options);
   }
 
   cancel(): void {}

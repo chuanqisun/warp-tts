@@ -8,7 +8,8 @@ import {
   SpeechEngine,
   type ResolvedBackend,
   type SpeechSynthesizer,
-  type SynthesizeOptions,
+  type StreamOptions,
+  type TextInput,
 } from 'warp-tts/engine';
 import {
   AudioPlayer,
@@ -238,7 +239,7 @@ describe('WASM host word timings', () => {
       let firstTimings = undefined;
       let firstExpectedTotal = 0;
       let streamedSamples = 0;
-      for await (const chunk of engine.synthesizeStream(sentence)) {
+      for await (const chunk of engine.stream(sentence)) {
         if (chunk.chunkIndex === 0) {
           firstTimings = chunk.timings;
           firstExpectedTotal = chunk.expectedTotalSamples ?? 0;
@@ -470,6 +471,115 @@ describe('Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP', () =
       expect(p.sample).toBeGreaterThanOrEqual(4800);
     }
   });
+  it('streams >10 seconds through the lossless FIFO queue without dropping samples and signals low-water backpressure', () => {
+    const { send, renderQuanta, outbound } = createWorkletHarness(SAMPLE_RATE);
+    send({ type: 'setLowWater', lowWaterMs: 250 });
+
+    // Push 10 seconds of audio at once (exceeds old 8-second ring buffer limit!)
+    const totalSamples = SAMPLE_RATE * 10;
+    const chunkLen = 2400; // 100 ms chunks
+    let seq = 0;
+    for (let off = 0; off < totalSamples; off += chunkLen) {
+      const chunk = new Float32Array(chunkLen);
+      for (let i = 0; i < chunkLen; i++) chunk[i] = ((off + i) % 100) * 0.005;
+      send({ type: 'push', samples: chunk, seq: ++seq });
+    }
+
+    // Render all 10 seconds + margin in 128-sample quanta
+    const rendered = renderQuanta(Math.ceil(totalSamples / 128) + 10);
+
+    // Every sample from start through end must survive verbatim (zero overflow drops!)
+    for (const idx of [0, 123, 24000, 192000, totalSamples - 1]) {
+      expect(rendered[idx]).toBeCloseTo((idx % 100) * 0.005, 5);
+    }
+
+    // Low-water backpressure event must fire with the latest push sequence once bufferedMs <= 250
+    const bufEvents = outbound.filter((m) => m.type === 'buffer') as Array<{
+      bufferedMs: number;
+      seq: number;
+    }>;
+    expect(bufEvents.length).toBeGreaterThanOrEqual(1);
+    expect(bufEvents[0].seq).toBe(seq);
+    expect(bufEvents[0].bufferedMs).toBeLessThanOrEqual(250);
+  });
+
+  it('AudioPlayer.play() applies pull backpressure at targetBufferMs and ignores stale seq notifications', async () => {
+    const portMessages: Array<Record<string, unknown>> = [];
+    let onWorkletMsg: ((ev: MessageEvent) => void) | null = null;
+    const origNode = (globalThis as Record<string, unknown>).AudioWorkletNode;
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+
+    class MockWorkletNode {
+      port = {
+        set onmessage(fn: ((ev: MessageEvent) => void) | null) {
+          onWorkletMsg = fn;
+        },
+        get onmessage() {
+          return onWorkletMsg;
+        },
+        postMessage: (msg: Record<string, unknown>) => {
+          portMessages.push(msg);
+        },
+      };
+      connect() {}
+      disconnect() {}
+    }
+
+    (globalThis as Record<string, unknown>).AudioWorkletNode = MockWorkletNode;
+    URL.createObjectURL = () => 'blob:mock-worklet';
+    URL.revokeObjectURL = () => {};
+
+    try {
+      const mockCtx = {
+        sampleRate: SAMPLE_RATE,
+        state: 'running',
+        currentTime: 0,
+        destination: {},
+        resume: async () => {},
+        close: async () => {},
+        createGain: () => ({ gain: { value: 1, setTargetAtTime() {} }, connect() {}, disconnect() {} }),
+        audioWorklet: { addModule: async () => {} },
+      } as unknown as AudioContext;
+
+      const player = new AudioPlayer({ audioContext: mockCtx, sourceSampleRate: SAMPLE_RATE });
+
+      let pulled = 0;
+      async function* chunks() {
+        for (let i = 0; i < 5; i++) {
+          pulled++;
+          yield new Float32Array(2400); // 100 ms per chunk
+        }
+      }
+
+      const playDone = player.play(chunks(), { targetBufferMs: 250 });
+      await new Promise((r) => setTimeout(r, 15));
+
+      // Must stop pulling once bufferedMs reaches 300 ms (>= 250 ms targetBufferMs)
+      expect(pulled).toBe(3);
+
+      // Stale seq=1 notification must be ignored
+      onWorkletMsg?.({ data: { type: 'buffer', bufferedMs: 50, seq: 1 } } as MessageEvent);
+      await new Promise((r) => setTimeout(r, 10));
+      expect(pulled).toBe(3);
+
+      // Matching seq=3 notification wakes play() to pull chunk 4 (now bufferedMs = 150 + 100 = 250 >= 250)
+      onWorkletMsg?.({ data: { type: 'buffer', bufferedMs: 150, seq: 3 } } as MessageEvent);
+      await new Promise((r) => setTimeout(r, 10));
+      expect(pulled).toBe(4);
+
+      // Matching seq=4 notification wakes play() to pull final chunk 5 and complete
+      onWorkletMsg?.({ data: { type: 'buffer', bufferedMs: 100, seq: 4 } } as MessageEvent);
+      await playDone;
+      expect(pulled).toBe(5);
+
+      await player.dispose();
+    } finally {
+      (globalThis as Record<string, unknown>).AudioWorkletNode = origNode;
+      URL.createObjectURL = origCreateUrl;
+      URL.revokeObjectURL = origRevokeUrl;
+    }
+  });
 });
 
 describe('Demo SpeechScrubber (live sentence synthesis atop AudioTimeline)', () => {
@@ -481,11 +591,11 @@ describe('Demo SpeechScrubber (live sentence synthesis atop AudioTimeline)', () 
       initMs: engine.initMs,
       sampleRate: engine.sampleRate,
       synthesize: (text, opts) => engine.synthesize(text, opts),
-      synthesizeStream: (text: string, opts?: SynthesizeOptions) => {
+      stream: (input: TextInput, opts?: StreamOptions) => {
         synthCalls++;
-        return engine.synthesizeStream(text, opts);
+        return engine.stream(input, opts);
       },
-      createDuplexStream: (opts) => engine.createDuplexStream(opts),
+      createStream: (opts) => engine.createStream(opts),
       cancel: () => engine.cancel(),
       dispose: () => engine.dispose(),
     };

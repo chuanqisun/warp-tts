@@ -203,7 +203,7 @@ export class SpeechScrubber {
     let activeTl: AudioTimeline | null = null;
 
     try {
-      for await (const chunk of this.synth.synthesizeStream(sentence.text, {
+      for await (const chunk of this.synth.stream(sentence.text, {
         seed: this.seed,
         signal: abort.signal,
       })) {

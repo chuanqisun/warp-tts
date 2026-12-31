@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Core synthesis types and constants for warp-tts/engine (zero DOM or Web Audio dependencies)
 
-import type { DuplexSession } from './duplex.js';
+import type { SpeechStream } from './stream.js';
 
 export const SAMPLE_RATE = 24000 as const;
 export const DEFAULT_SEED = 0x5eed1234;
@@ -103,6 +103,27 @@ export interface AudioChunk {
   expectedTotalSamples?: number;
 }
 
+/** Complete string (Batch mode) or incremental text stream (Full-Duplex mode). */
+export type TextInput = string | AsyncIterable<string> | ReadableStream<string>;
+
+export interface SpeechStreamOptions {
+  /** Base PRNG seed. Defaults to `0x5EED1234`. */
+  seed?: number;
+  /**
+   * Minimum complete words before launching a cold-start mid-sentence phrase without punctuation.
+   * Defaults to `2` (subsequent mid-sentence continuations launch at `1` word when pulled).
+   */
+  minWords?: number;
+  /** Number of preceding in-sentence words carried as prosodic context across mid-sentence seams. Defaults to `5`. */
+  contextWords?: number;
+  /** External AbortSignal that permanently closes the stream when aborted. */
+  signal?: AbortSignal;
+  /** Synchronous callback fired immediately whenever `cancel()` clears active work. */
+  onCancel?: () => void;
+}
+
+export type StreamOptions = SynthesizeOptions & SpeechStreamOptions;
+
 /**
  * Common synthesis interface implemented symmetrically by both `SpeechEngine` (in-process)
  * and `WorkerClient` (dedicated Web Worker).
@@ -111,31 +132,22 @@ export interface SpeechSynthesizer {
   readonly backend: ResolvedBackend;
   readonly initMs: number;
   readonly sampleRate: typeof SAMPLE_RATE;
+  /** Batch synthesis of a complete string to full PCM buffers and exact per-word timings. */
   synthesize(text: string, options?: SynthesizeOptions): SynthesizeResult | Promise<SynthesizeResult>;
-  synthesizeStream(text: string, options?: SynthesizeOptions): AsyncIterable<AudioChunk>;
-  createDuplexStream(options?: DuplexOptions): DuplexSession;
+  /**
+   * Progressive streaming synthesis:
+   * - `string`: Batch mode (lazy sentence segmentation for unbounded text with O(1) TTFA).
+   * - `AsyncIterable<string> | ReadableStream<string>`: Full-Duplex pull-driven streaming.
+   */
+  stream(input: TextInput, options?: StreamOptions): AsyncIterable<AudioChunk>;
+  /** Create an imperative pull-driven Full-Duplex text-to-audio session (`push` / `flush` / `end` / `cancel`). */
+  createStream(options?: SpeechStreamOptions): SpeechStream;
   cancel(): void;
   dispose(): void;
 }
 
-export type DuplexMode = 'stream' | 'scrub';
-
-export interface DuplexOptions {
-  /** Base PRNG seed. Defaults to `0x5EED1234`. */
-  seed?: number;
-  /**
-   * `'stream'` (default): buffers incremental words into natural phrases and queues smoothly.
-   * `'scrub'`: low-latency mode where incoming phrases preempt queued backlog immediately.
-   */
-  mode?: DuplexMode;
-  /** Minimum complete words before flushing without punctuation. Defaults to `4` (`1` in `'scrub'`). */
-  minWords?: number;
-  /** Maximum buffered characters before forcing a word-boundary flush. Defaults to `140`. */
-  maxBufferChars?: number;
-  /** Debounce timeout (ms) to flush trailing words when input pauses. Defaults to `80` (`0` in `'scrub'`). */
-  flushDelayMs?: number;
-  /** External AbortSignal that permanently closes the duplex session when aborted. */
-  signal?: AbortSignal;
-  /** Synchronous callback fired immediately whenever in-flight synthesis is cancelled. */
-  onCancel?: () => void;
+/** @internal Unit-level tile stream contract implemented by `SpeechEngine` and `WorkerClient`. */
+export interface UnitSynthesizer extends SpeechSynthesizer {
+  /** @internal Stream a single utterance unit directly through WASM without batch re-segmentation. */
+  _streamUnit(text: string, options?: SynthesizeOptions): AsyncIterable<AudioChunk>;
 }

@@ -43,29 +43,35 @@ Returns the `.wasm` filenames needed to serve or bundle a specific backend. Usef
 
 #### `engine.synthesize(text: string, options?: SynthesizeOptions): SynthesizeResult`
 
-Synchronously synthesizes an utterance into complete `Float32Array` and `Int16Array` 24 kHz mono PCM buffers alongside exact per-word timestamps.
+Synchronously synthesizes an arbitrarily long utterance into complete `Float32Array` and `Int16Array` 24 kHz mono PCM buffers alongside exact per-word timestamps. Long inputs (> 500 chars) are segmented cleanly at sentence boundaries; normal utterances run in a single pass with bit-exact parity.
 
 ```ts
 const res = engine.synthesize("Hello from WebAssembly.");
 console.log(res.pcm.length, res.timings, `${res.xRealtime.toFixed(0)}x RT`);
 ```
 
-#### `engine.synthesizeStream(text: string, options?: SynthesizeOptions): AsyncGenerator<AudioChunk>`
+#### `engine.stream(input: TextInput, options?: StreamOptions): AsyncGenerator<AudioChunk>`
 
-Streams synthesized audio progressively in ~64 ms tiles (`1536` samples at 24 kHz). Yields microtasks between tiles so an `AbortSignal` or `engine.cancel()` aborts in-flight synthesis within sub-millisecond latency.
+Unified pull-driven streaming entry point emitting ~64 ms audio tiles (`1536` samples at 24 kHz) with sub-millisecond cancellation:
+
+- **`string` (Batch mode):** Lazily segments long text at sentence boundaries so tile 0 emits in O(1) (~1.5 ms TTFA) regardless of document length.
+- **`AsyncIterable<string> | ReadableStream<string>` (Full-Duplex mode):** Pull-driven streaming for LLM token streams with automatic sentence coalescing under playback backpressure and seamless mid-sentence prosodic continuation.
 
 The first tile (`chunkIndex === 0`) includes `ttfaMs`, `timings`, and `expectedTotalSamples`.
 
 ```ts
 const ac = new AbortController();
-for await (const chunk of engine.synthesizeStream("Streaming works tile by tile.", { signal: ac.signal })) {
+for await (const chunk of engine.stream("Streaming works tile by tile.", { signal: ac.signal })) {
   processPcm(chunk.pcm, chunk.sampleRate);
 }
+
+// Or pipe an LLM token stream directly in one line:
+await player.play(engine.stream(llmTokenStream));
 ```
 
-#### `engine.createDuplexStream(options?: DuplexOptions): DuplexSession`
+#### `engine.createStream(options?: SpeechStreamOptions): SpeechStream`
 
-Creates a full-duplex text-to-audio streaming session backed by this engine.
+Creates an imperative pull-driven Full-Duplex text-to-audio streaming session (`push`, `flush`, `end`, `cancel`, `close`) backed by this engine.
 
 #### `engine.cancel(): void`
 
@@ -79,42 +85,41 @@ Computes the deterministic FNV-1a hash over little-endian Int16 PCM directly ins
 
 Cancels any active synthesis and releases engine state. Symmetric with `WorkerClient.dispose()`.
 
-### `DuplexSession`
+### `SpeechStream`
 
-Full-duplex incremental text-to-audio stream accepting partial tokens, words, or clauses while emitting synthesized `AudioChunk` tiles concurrently. Implements `AsyncIterable<AudioChunk>` and exposes standard Web Streams (`readable` and `writable`).
+Pull-driven Full-Duplex text-to-audio session accepting incremental tokens, words, or clauses while emitting synthesized `AudioChunk` tiles strictly on downstream demand. Implements `AsyncIterable<AudioChunk>` and exposes standard Web Streams (`readable` with `highWaterMark: 0` and `writable`).
+
+Because synthesis runs Just-In-Time when the consumer pulls (for example, paced by `AudioPlayer.play()`), fast and bursty LLM token streams naturally coalesce into complete sentences while audio plays. When a mid-sentence launch or continuation is needed, `SpeechStream` carries sliding prosodic context, anchors the right edge, slices at RMS phonetic valleys, and bridges seams with a 7 ms equal-power crossfade.
 
 ```ts
 import { SpeechEngine } from "warp-tts/engine";
 
 const engine = await SpeechEngine.create();
-const duplex = engine.createDuplexStream({
-  mode: "stream",
-  minWords: 4,
-  flushDelayMs: 80,
+const stream = engine.createStream({
+  minWords: 2,
   onCancel: () => console.log("preempted"),
 });
 
-duplex.push("Real-time speech ");
-duplex.push("arriving token by token.");
-duplex.end();
+stream.push("Real-time speech ");
+stream.push("arriving token by token.");
+stream.end();
 
-for await (const chunk of duplex) {
+for await (const chunk of stream) {
   // Forward chunk.pcm or chunk.pcm16 into your audio pipeline
 }
 ```
 
 #### Properties
 
-- `readable: ReadableStream<AudioChunk>`: Standard Web Stream of synthesized audio chunks.
+- `readable: ReadableStream<AudioChunk>`: Pull-driven Web Stream (`highWaterMark: 0`) of synthesized audio chunks.
 - `writable: WritableStream<string>`: Standard Web Stream accepting incremental text chunks.
 
 #### Methods
 
-- `push(textChunk: string): void`: Appends text and flushes ready clauses at sentence breaks, commas, word thresholds, or `flushDelayMs` pauses.
-- `replace(text: string): void`: Atomically cancels in-flight and queued audio, then immediately synthesizes `text`.
-- `flush(): void`: Forces any buffered partial text into the synthesis queue immediately.
-- `cancel(): void`: Aborts active synthesis, clears queued text, and triggers `onCancel()`. Keeps the session open for future `push()` or `replace()` calls.
-- `end(): void`: Flushes remaining text and closes `readable` cleanly once all queued utterances drain.
+- `push(textChunk: string): void`: Appends text into the buffer (synthesized Just-In-Time on consumer pull, never on an eager timer).
+- `flush(): void`: Requests immediate synthesis of any buffered partial text on the next consumer pull.
+- `cancel(): void`: Aborts active synthesis, clears buffered text and sentence continuation context, and triggers `onCancel()`. Keeps the session open for future `push()` calls.
+- `end(): void`: Signals end of input; remaining buffered text drains and closes `readable` cleanly.
 - `close(): void`: Immediately cancels all work and permanently closes both streams.
 - `pipeFrom(source: AsyncIterable<string> | ReadableStream<string>): Promise<void>`: Pipes any text stream into the session and calls `end()` on completion.
 
@@ -144,8 +149,10 @@ Resolves `'auto'` (or a requested Relaxed SIMD backend) to the fastest supported
 - `WordTiming`: `{ text, byteStart, byteEnd, charStart, charEnd, startSample, endSample, startMs, endMs }`.
 - `SynthesizeResult`: `{ pcm, pcm16, sampleRate, timings, computeMs, audioSec, rtf, xRealtime }`.
 - `AudioChunk`: `{ pcm, pcm16, sampleRate, chunkIndex, utteranceId, text, isFinal, computeMs, ttfaMs?, timings?, expectedTotalSamples? }`.
-- `SpeechSynthesizer`: Common interface implemented by both `SpeechEngine` and `WorkerClient` (`backend`, `initMs`, `sampleRate`, `synthesize`, `synthesizeStream`, `createDuplexStream`, `cancel`, `dispose`).
-- `DuplexOptions`: `{ seed?, mode?, minWords?, maxBufferChars?, flushDelayMs?, signal?, onCancel? }`.
+- `TextInput`: `string | AsyncIterable<string> | ReadableStream<string>`.
+- `SpeechSynthesizer`: Common interface implemented by both `SpeechEngine` and `WorkerClient` (`backend`, `initMs`, `sampleRate`, `synthesize`, `stream`, `createStream`, `cancel`, `dispose`).
+- `SpeechStreamOptions`: `{ seed?, minWords?, contextWords?, signal?, onCancel? }`.
+- `StreamOptions`: `SynthesizeOptions & SpeechStreamOptions`.
 
 ## Player API (`warp-tts/player`)
 
@@ -183,8 +190,8 @@ const player = new AudioPlayer({
 #### Methods
 
 - `unlock(): Promise<void>`: Idempotently creates the `AudioContext`, calls `ctx.resume()` synchronously before any `await` (required by iOS Safari / WebKit autoplay policy), and loads the inline `AudioWorklet`. Call inside a click, tap, or keypress handler before synchronous `enqueue()` or timeline methods.
-- `play(source: AudioSource): Promise<void>`: Unlocks audio automatically and plays a single `Float32Array`, an object carrying `{ pcm, sampleRate? }` (such as `SynthesizeResult` or `AudioChunk`), an `AsyncIterable`, or a `ReadableStream`. Calling `stop()` or another `play()` preempts any in-flight stream cleanly.
-- `enqueue(pcm: Float32Array, options?: { sampleRate?: number; transfer?: boolean }): void`: Pushes mono Float32 PCM directly into the lock-free FIFO streaming ring buffer.
+- `play(source: AudioSource, options?: PlayOptions): Promise<void>`: Unlocks audio automatically and plays a single `Float32Array`, an object carrying `{ pcm, sampleRate? }` (such as `SynthesizeResult` or `AudioChunk`), an `AsyncIterable`, or a `ReadableStream`. On async/Web streams, applies audio-clock pull backpressure (`targetBufferMs`, default `250` ms) so upstream producers stay paced to real-time playback. Calling `stop()` or another `play()` preempts any in-flight stream cleanly.
+- `enqueue(pcm: Float32Array, options?: { sampleRate?: number; transfer?: boolean }): void`: Pushes mono Float32 PCM directly into the lossless FIFO streaming queue.
 - `stop(fadeMs?: number): void`: Smoothly fades out active audio (default `12` ms), clears queued buffers, and cancels any in-flight `play()` loop or active timeline playback.
 - `createTimeline(options?: TimelineOptions): AudioTimeline`: Creates a scoped addressable multi-segment timeline, superseding any previous timeline with an equal-power crossfade handoff.
 - `setVolume(gain: number): void`: Smoothly sets linear gain (`0` to `1`).
@@ -242,7 +249,7 @@ const client = await WorkerClient.create({
 });
 
 const result = await client.synthesize("Off the main thread.");
-for await (const chunk of client.synthesizeStream("Streaming from a worker.")) {
+for await (const chunk of client.stream("Streaming from a worker.")) {
   // chunk.pcm is transferred zero-copy
 }
 client.dispose();
@@ -260,8 +267,8 @@ Spawns a module Worker (falling back to a Blob shim on cross-origin CDNs like `e
 
 - `backend: ResolvedBackend`, `initMs: number`, `sampleRate: 24000`
 - `synthesize(text: string, options?: SynthesizeOptions): Promise<SynthesizeResult>`
-- `synthesizeStream(text: string, options?: SynthesizeOptions): AsyncGenerator<AudioChunk>`
-- `createDuplexStream(options?: DuplexOptions): DuplexSession`
+- `stream(input: TextInput, options?: StreamOptions): AsyncGenerator<AudioChunk>`
+- `createStream(options?: SpeechStreamOptions): SpeechStream`
 - `cancel(): void`
 - `dispose(): void`: Cancels active work, terminates the Worker, and revokes any Blob URL.
 
@@ -303,13 +310,13 @@ const player = new AudioPlayer({ audioContext, destination: compressor });
 
 button.onclick = () => {
   player.stop();
-  void player.play(engine.synthesizeStream("Routed through a custom Web Audio graph."));
+  void player.play(engine.stream("Routed through a custom Web Audio graph."));
 };
 ```
 
-### 3. Streaming LLM Tokens Through `DuplexSession`
+### 3. Streaming LLM Tokens Directly Into `AudioPlayer`
 
-Pipe incremental text tokens into `DuplexSession` while feeding audio chunks straight into `AudioPlayer.play()`:
+Pass any LLM `AsyncIterable<string>` or `ReadableStream<string>` straight to `engine.stream()` and `player.play()`. Audio-clock backpressure automatically coalesces incoming tokens into complete sentences while audio plays:
 
 ```ts
 import { SpeechEngine } from "warp-tts/engine";
@@ -320,13 +327,19 @@ const player = new AudioPlayer();
 
 async function speakTokenStream(tokens: AsyncIterable<string>) {
   await player.unlock();
-  const duplex = engine.createDuplexStream({
-    onCancel: () => player.stop(),
-  });
-  const playback = player.play(duplex);
-  await duplex.pipeFrom(tokens);
-  await playback;
+  await player.play(engine.stream(tokens));
 }
+```
+
+Or use `engine.createStream()` when you need imperative `push()` and barge-in `cancel()`:
+
+```ts
+const stream = engine.createStream({ onCancel: () => player.stop() });
+const playback = player.play(stream);
+stream.push("Streaming text ");
+stream.push("arriving incrementally.");
+stream.end();
+await playback;
 ```
 
 ## Bundler Setup and Operational Limits
@@ -334,6 +347,6 @@ async function speakTokenStream(tokens: AsyncIterable<string>) {
 - **Serving `.wasm` assets in bundlers:** `SpeechEngine.create()` defaults to `new URL('../dist-wasm/<file>', import.meta.url)`. When bundlers rewrite asset paths, copy `node_modules/warp-tts/dist-wasm/*.wasm` into your static directory (served as `application/wasm`) and pass `{ wasmBaseUrl: '/wasm/' }`, or supply a custom `loadWasm` loader. Use `SpeechEngine.getBackendFiles(backend)` to inspect required filenames (`wat-relaxed` uses `tts_wat_host_relaxed.wasm` and `wat_kernels_relaxed.wasm`).
 - **Vite with `WorkerClient`:** Add `optimizeDeps: { exclude: ['warp-tts'] }` in `vite.config.ts` so Vite preserves the internal module Worker URL, or pass a custom `createWorker` factory.
 - **Browser autoplay unlock:** Invoke `player.unlock()` or `player.play()` synchronously inside a click, tap, or keydown handler before unrelated `await` calls. Synchronous `enqueue()` and `AudioTimeline` methods no-op until `unlock()` completes.
-- **Text length and concurrency:** Each `synthesize()` or `synthesizeStream()` call accepts up to `16,380` UTF-8 bytes of English text and uses a single WASM utterance state per engine instance. Split long documents into sentences (for example with `Intl.Segmenter`) and cancel an active stream before starting another, or use `DuplexSession` for automatic queueing and preemption.
-- **Ring buffer vs. `AudioTimeline`:** `AudioPlayer`'s FIFO ring buffer (`play` / `enqueue`) holds 8 seconds of 24 kHz PCM (`192,000` samples). Because Warp synthesizes at ~300× real time, feed long continuous passages via `AudioTimeline` (which grows segment buffers dynamically) or pace sentence playback.
+- **Text length and concurrency:** `synthesize()` and `stream()` handle arbitrarily long English documents via lazy sentence segmentation while keeping O(1) time-to-first-audio (~1.5 ms). Each engine instance runs one active synthesis state at a time; cancel an active stream before starting another, or use `SpeechStream.cancel()` for barge-in preemption.
+- **Lossless streaming queue vs. `AudioTimeline`:** `AudioPlayer`'s streaming FIFO queue (`play` / `enqueue`) is lossless (never drops audio at any length) and applies 250 ms playback backpressure on async/Web streams. Use `AudioTimeline` when you need addressable multi-segment WSOLA time-stretching (`0.45×`–`4.5×`) or interactive crossfade scrubbing.
 - **Zero-copy buffer transfer:** Passing `{ transfer: true }` to `enqueue()`, `setSegment()`, or `appendSegment()` detaches the caller's `ArrayBuffer` when `pcm` covers the entire buffer. Leave `transfer` at its default (`false`) if you need to read `pcm` afterward.

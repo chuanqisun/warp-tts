@@ -30,7 +30,7 @@ You can run Warp directly in a plain HTML page with no bundler or build step. Se
 
       document.getElementById("speak").onclick = () => {
         player.stop();
-        void player.play(engine.synthesizeStream(text.value));
+        void player.play(engine.stream(text.value));
       };
     </script>
   </body>
@@ -47,7 +47,7 @@ npm install warp-tts
 
 Warp separates synthesis from playback into three focused subpaths (`warp-tts/engine`, `warp-tts/player`, and `warp-tts/worker`), plus the root `warp-tts` barrel. Import `warp-tts/engine` alone to synthesize raw 24 kHz PCM inside Node.js or your own Web Audio graph with zero browser audio code.
 
-When text arrives incrementally, open a duplex session to stream words in while audio tiles stream out. Calling `replace()` or `cancel()` aborts in-flight synthesis between 64 ms tiles and fades out the player cleanly:
+When text arrives incrementally (such as an LLM token stream), pass the `AsyncIterable<string>` straight to `engine.stream(tokens)`, or open an imperative `SpeechStream` for manual `push()` and barge-in `cancel()`. Audio-clock backpressure in `AudioPlayer.play()` automatically coalesces incoming tokens into complete sentences while audio plays:
 
 ```ts
 import { SpeechEngine } from "warp-tts/engine";
@@ -57,15 +57,15 @@ const engine = await SpeechEngine.create();
 const player = new AudioPlayer();
 await player.unlock();
 
-const duplex = engine.createDuplexStream({
+const stream = engine.createStream({
   onCancel: () => player.stop(),
 });
 
-void player.play(duplex);
+void player.play(stream);
 
-duplex.push("Real-time speech ");
-duplex.push("directly in the browser.");
-duplex.end();
+stream.push("Real-time speech ");
+stream.push("directly in the browser.");
+stream.end();
 ```
 
 In browser apps that synthesize continuously alongside animations, swap `SpeechEngine.create()` for `WorkerClient.create()` from `warp-tts/worker` to keep WebAssembly execution off the main thread.

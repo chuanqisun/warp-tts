@@ -79,7 +79,7 @@ describe('50-sentence bit-exact parity vs upstream reference', () => {
       }
     });
 
-    runner(`${backend}: streaming synthesizeStream() matches reference PCM bit-for-bit`, async () => {
+    runner(`${backend}: streaming stream() matches reference PCM bit-for-bit`, async () => {
       const engine = await SpeechEngine.create({ backend });
 
       // Spot-check short, medium, and long utterances via tile-by-tile streaming
@@ -88,7 +88,7 @@ describe('50-sentence bit-exact parity vs upstream reference', () => {
         let chunks = 0;
         let sawFinal = false;
 
-        for await (const chunk of engine.synthesizeStream(sentences[i], { seed: DEFAULT_SEED })) {
+        for await (const chunk of engine.stream(sentences[i], { seed: DEFAULT_SEED })) {
           expect(chunk.sampleRate).toBe(SAMPLE_RATE);
           expect(chunk.chunkIndex).toBe(chunks);
           expect(chunk.pcm.length).toBe(chunk.pcm16.length);

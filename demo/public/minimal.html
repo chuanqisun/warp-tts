@@ -63,7 +63,7 @@
         abort?.abort();
         abort = new AbortController();
         player.stop();
-        void player.play(engine.synthesizeStream(text.value, { signal: abort.signal }));
+        void player.play(engine.stream(text.value, { signal: abort.signal }));
       });
     </script>
   </body>
