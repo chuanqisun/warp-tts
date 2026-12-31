@@ -545,6 +545,139 @@ describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () =
       URL.revokeObjectURL = origRevokeUrl;
     }
   });
+
+  it("AudioPlayer.unlock() never deadlocks when initial resume() hangs (iOS touchstart) and retries synchronously on next gesture", async () => {
+    const origNode = (globalThis as Record<string, unknown>).AudioWorkletNode;
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+
+    class MockWorkletNode {
+      port = { onmessage: null, postMessage() {} };
+      connect() {}
+      disconnect() {}
+    }
+
+    (globalThis as Record<string, unknown>).AudioWorkletNode = MockWorkletNode;
+    URL.createObjectURL = () => "blob:mock-worklet";
+    URL.revokeObjectURL = () => {};
+
+    try {
+      let state: AudioContextState = "suspended";
+      let resumeCalls = 0;
+      const addModuleUrls: string[] = [];
+
+      const mockCtx = {
+        sampleRate: SAMPLE_RATE,
+        get state() {
+          return state;
+        },
+        currentTime: 0,
+        destination: {},
+        resume: () => {
+          resumeCalls++;
+          if (resumeCalls === 1) {
+            // Simulate iOS Safari touchstart: resume() returns a permanently pending Promise.
+            return new Promise<void>(() => {});
+          }
+          state = "running";
+          return Promise.resolve();
+        },
+        close: async () => {},
+        createGain: () => ({ gain: { value: 1, setTargetAtTime() {} }, connect() {}, disconnect() {} }),
+        audioWorklet: {
+          addModule: async (url: string) => {
+            addModuleUrls.push(url);
+            if (url.startsWith("blob:")) throw new Error("WebKit rejected blob worklet URL");
+          },
+        },
+      } as unknown as AudioContext;
+
+      const player = new AudioPlayer({ audioContext: mockCtx, sourceSampleRate: SAMPLE_RATE });
+
+      // 1. First unlock() (simulating touchstart) must NOT hang even though resume() never resolves.
+      await player.unlock();
+      expect(resumeCalls).toBe(1);
+      expect(player.isReady).toBe(false);
+      // Should also have fallen back cleanly from blob: URL to data: URI.
+      expect(addModuleUrls.length).toBe(2);
+      expect(addModuleUrls[0].startsWith("blob:")).toBe(true);
+      expect(addModuleUrls[1].startsWith("data:text/javascript;charset=utf-8,")).toBe(true);
+      expect(player.hasWorklet).toBe(true);
+
+      // 2. Second unlock() (simulating touchend) must invoke ctx.resume() SYNCHRONOUSLY before awaiting.
+      const secondUnlock = player.unlock();
+      expect(resumeCalls).toBe(2);
+      await secondUnlock;
+      expect(player.isReady).toBe(true);
+
+      await player.dispose();
+    } finally {
+      (globalThis as Record<string, unknown>).AudioWorkletNode = origNode;
+      URL.createObjectURL = origCreateUrl;
+      URL.revokeObjectURL = origRevokeUrl;
+    }
+  });
+
+  it("AudioTimeline.appendSegment() merges streamed chunks and plays full segment in fallback mode (no AudioWorklet)", async () => {
+    const playedBuffers: Float32Array[] = [];
+    const startedOffsets: number[] = [];
+
+    const mockCtx = {
+      sampleRate: SAMPLE_RATE,
+      state: "running",
+      currentTime: 0,
+      destination: {},
+      resume: async () => {},
+      close: async () => {},
+      createGain: () => ({ gain: { value: 1, setTargetAtTime() {} }, connect() {}, disconnect() {} }),
+      createBuffer: (_ch: number, len: number) => {
+        const data = new Float32Array(len);
+        return {
+          length: len,
+          duration: len / SAMPLE_RATE,
+          getChannelData: () => data,
+        };
+      },
+      createBufferSource: () => {
+        const src = {
+          buffer: null as { getChannelData(ch: number): Float32Array } | null,
+          playbackRate: { value: 1, setTargetAtTime() {} },
+          onended: null as (() => void) | null,
+          connect() {},
+          start(_when?: number, offsetSec?: number) {
+            if (src.buffer && src.buffer.getChannelData(0).length > 1) {
+              playedBuffers.push(src.buffer.getChannelData(0).slice());
+              startedOffsets.push(offsetSec ?? 0);
+            }
+          },
+          stop() {},
+        };
+        return src;
+      },
+    } as unknown as AudioContext;
+
+    const player = new AudioPlayer({ audioContext: mockCtx, sourceSampleRate: SAMPLE_RATE });
+    await player.unlock();
+    expect(player.hasWorklet).toBe(false);
+
+    const tl = player.createTimeline({ segments: 1, rate: 1.5 });
+    const c0 = new Float32Array(1200).fill(0.25);
+    const c1 = new Float32Array(2400).fill(0.5);
+
+    tl.setSegment(0, c0, { final: false });
+    tl.seek(0, 600);
+    // Should wait until final chunk arrives instead of playing only the 50 ms prefix tile.
+    expect(playedBuffers.length).toBe(0);
+
+    tl.appendSegment(0, c1, { final: true });
+    expect(playedBuffers.length).toBe(1);
+    expect(playedBuffers[0].length).toBe(3600);
+    expect(playedBuffers[0][0]).toBeCloseTo(0.25, 5);
+    expect(playedBuffers[0][1200]).toBeCloseTo(0.5, 5);
+    expect(startedOffsets[0]).toBeCloseTo(600 / SAMPLE_RATE, 5);
+
+    await player.dispose();
+  });
 });
 
 describe("Demo SpeechScrubber (live sentence synthesis atop AudioTimeline)", () => {

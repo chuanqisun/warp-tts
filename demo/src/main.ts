@@ -79,6 +79,7 @@ let speedIdx = 3; // 1.5x default
 let baseRate: number = SPEED_PRESETS[speedIdx];
 let gainStep = GAIN_STEPS - 1; // 100% default
 let audioUnlocked = false;
+let meterAttached = false;
 let scrubArmed = false;
 let isTypingMode = false;
 
@@ -728,14 +729,21 @@ function exitTypeMode(playSwitchSound = true, restorePassage = true): void {
 
 async function ensureAudioUnlocked(): Promise<boolean> {
   haptics.unlockSync();
-  if (audioUnlocked) return true;
+  if (player.isReady && meterAttached) {
+    audioUnlocked = true;
+    return true;
+  }
   try {
     await player.unlock();
     player.setVolume(gainStep / (GAIN_STEPS - 1));
-    lcdMeter.attach(player);
-    audioUnlocked = true;
-    return true;
+    if (!meterAttached) {
+      lcdMeter.attach(player);
+      meterAttached = true;
+    }
+    audioUnlocked = player.isReady;
+    return player.isReady;
   } catch {
+    audioUnlocked = false;
     return false;
   }
 }
@@ -823,6 +831,7 @@ let touchMode: "none" | "undecided" | "scroll" | "scrub" = "none";
 let touchStartX = 0;
 let touchStartY = 0;
 let touchStartWord = -1;
+let touchScrubWord = -1;
 let holdTimer: ReturnType<typeof setTimeout> | null = null;
 let mouseDragging = false;
 let handledPointerDownTime = 0;
@@ -833,6 +842,7 @@ function clearTouchState(): void {
     holdTimer = null;
   }
   touchMode = "none";
+  touchScrubWord = -1;
   textWall.classList.remove("scrubbing");
 }
 
@@ -930,11 +940,13 @@ textWall.addEventListener(
       clearTouchState();
       return;
     }
-    void ensureAudioUnlocked();
+    // Do NOT unlock AudioContext inside touchstart: iOS Safari only grants Web Audio activation on
+    // completed gestures (touchend / click) and leaves touchstart resume() pending.
     const t = e.touches[0];
     touchStartX = t.clientX;
     touchStartY = t.clientY;
-    touchStartWord = overlay.findWordAtPoint(t.clientX, t.clientY);
+    touchStartWord = wordIndexFromEvent({ target: e.target, clientX: t.clientX, clientY: t.clientY });
+    touchScrubWord = touchStartWord;
     touchMode = "undecided";
 
     if (holdTimer !== null) clearTimeout(holdTimer);
@@ -944,7 +956,10 @@ textWall.addEventListener(
       touchMode = "scrub";
       textWall.classList.add("scrubbing");
       if (typeof navigator.vibrate === "function") navigator.vibrate(10);
-      if (touchStartWord >= 0) void armAndStartAt(touchStartWord, !scrubArmed);
+      if (touchStartWord >= 0) {
+        overlay.moveTarget(touchStartWord);
+        if (player.isReady) void armAndStartAt(touchStartWord, !scrubArmed);
+      }
     }, 180);
   },
   { passive: true },
@@ -981,9 +996,10 @@ textWall.addEventListener(
       e.preventDefault();
       const idx = overlay.findWordAtPoint(t.clientX, t.clientY);
       if (idx >= 0) {
+        touchScrubWord = idx;
         overlay.moveTarget(idx);
-        if (idx !== lastScrubbedWord) {
-          if (scrubArmed && audioUnlocked && scrubber) {
+        if (idx !== lastScrubbedWord && player.isReady) {
+          if (scrubArmed && scrubber) {
             lastScrubbedWord = idx;
             scrubber.scrubToWord(idx);
           } else {
@@ -999,11 +1015,17 @@ textWall.addEventListener(
 textWall.addEventListener("touchend", () => {
   if (isTypingMode) return;
   const wasTap = touchMode === "undecided";
+  const wasScrub = touchMode === "scrub";
   const tapWord = touchStartWord;
+  const scrubWord = touchScrubWord >= 0 ? touchScrubWord : tapWord;
   clearTouchState();
   overlay.hideTarget();
   lastTouchEndTime = performance.now();
-  if (wasTap && tapWord >= 0) void armAndStartAt(tapWord, true);
+  if (wasTap && tapWord >= 0) {
+    void armAndStartAt(tapWord, true);
+  } else if (wasScrub && scrubWord >= 0 && (!player.isReady || !scrubArmed)) {
+    void armAndStartAt(scrubWord, true);
+  }
 });
 textWall.addEventListener("touchcancel", () => {
   clearTouchState();

@@ -163,10 +163,11 @@ export class TactileAudio {
     const onGesture = () => {
       this.unlockSync();
     };
-    // Capture-phase listeners run synchronously before any component handler
+    // Capture-phase listeners run synchronously; include touchend/click for iOS Safari Web Audio unlock
     window.addEventListener("pointerdown", onGesture, { capture: true, passive: true });
+    window.addEventListener("touchend", onGesture, { capture: true, passive: true });
+    window.addEventListener("click", onGesture, { capture: true, passive: true });
     window.addEventListener("keydown", onGesture, { capture: true, passive: true });
-    window.addEventListener("touchstart", onGesture, { capture: true, passive: true });
   }
 
   private prefetchBytes(): void {

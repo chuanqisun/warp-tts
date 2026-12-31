@@ -87,6 +87,20 @@ function unwrapFrame(frame: PcmFrame, fallbackRate: number): { pcm: Float32Array
   return frame instanceof Float32Array ? { pcm: frame, sampleRate: fallbackRate } : { pcm: frame.pcm, sampleRate: frame.sampleRate ?? fallbackRate };
 }
 
+function waitWithTimeout(promise: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    void promise.then(done, done);
+  });
+}
+
 const clampRate = (rate: number): number => Math.max(0.45, Math.min(4.5, rate));
 
 /** Scoped addressable multi-segment playback handle created by `AudioPlayer.createTimeline()`. */
@@ -118,18 +132,7 @@ export class AudioTimeline {
 
   appendSegment(index: number, pcm: Float32Array, options: SegmentAppendOptions = {}): void {
     if (!this.active) return;
-    const [payload, xfer] = transferBuffer(pcm, options.transfer ?? false);
-    this.player._post(
-      {
-        type: "timelineAppend",
-        timelineId: this.id,
-        segmentIndex: index,
-        samples: payload,
-        final: options.final ?? false,
-        expectedSamples: options.expectedSamples,
-      },
-      xfer,
-    );
+    this.player._appendSegment(this.id, index, pcm, options.final ?? false, options.transfer ?? false, options.expectedSamples);
   }
 
   seek(segmentIndex: number, sample: number, options: SeekOptions = {}): void {
@@ -211,6 +214,8 @@ export class AudioPlayer {
   private _muted = false;
   private initialized = false;
   private initPromise: Promise<void> | null = null;
+  private initialResumePromise: Promise<void> | null = null;
+  private iosWarmedUp = false;
   private playGeneration = 0;
 
   private pushSeq = 0;
@@ -225,6 +230,8 @@ export class AudioPlayer {
   private fallbackNextTime = 0;
   private readonly fallbackSources = new Set<AudioBufferSourceNode>();
   private fallbackSegments: Array<Float32Array | null> = [];
+  private fallbackSegmentFinal: boolean[] = [];
+  private fallbackPendingSeek: { segmentIndex: number; sample: number } | null = null;
   private fallbackRate = 1.0;
   private fallbackSegIdx = -1;
   private fallbackSource: AudioBufferSourceNode | null = null;
@@ -267,9 +274,30 @@ export class AudioPlayer {
 
   /** Initialize the Web Audio graph and resume the `AudioContext` (call inside a user gesture). */
   async unlock(): Promise<void> {
-    if (!this.initPromise) this.initPromise = this.initAudio();
+    // Opt out of iOS 17+ "ambient" audio session so speech plays even when the hardware silent switch is on.
+    try {
+      const session = (globalThis.navigator as { audioSession?: { type: string } } | undefined)?.audioSession;
+      if (session && session.type !== "playback") session.type = "playback";
+    } catch {
+      // Ignore unsupported or restricted audioSession
+    }
+
+    let resumePromise: Promise<void> | null = null;
+    if (!this.initPromise) {
+      this.initPromise = this.initAudio().catch((err) => {
+        this.initPromise = null;
+        throw err;
+      });
+      resumePromise = this.initialResumePromise;
+    } else if (this.ctx && this.ctx.state !== "running") {
+      // Invoke resume() synchronously inside this gesture call stack BEFORE awaiting initPromise (iOS/WebKit).
+      resumePromise = this.resumeSync(this.ctx);
+    }
+
     await this.initPromise;
-    if (this.ctx && this.ctx.state !== "running") await this.ctx.resume();
+    if (this.ctx && this.ctx.state !== "running") {
+      await waitWithTimeout(resumePromise ?? this.resumeSync(this.ctx), 120);
+    }
   }
 
   /**
@@ -372,6 +400,8 @@ export class AudioPlayer {
     const timeline = new AudioTimeline(this, id, crossfadeMs);
     this.activeTimeline = timeline;
     this.fallbackSegments = new Array<Float32Array | null>(segments).fill(null);
+    this.fallbackSegmentFinal = new Array<boolean>(segments).fill(false);
+    this.fallbackPendingSeek = null;
     this.fallbackRate = rate;
     this.fallbackSegIdx = -1;
 
@@ -414,6 +444,8 @@ export class AudioPlayer {
     this.ctx = null;
     this.initialized = false;
     this.initPromise = null;
+    this.initialResumePromise = null;
+    this.iosWarmedUp = false;
   }
 
   // ---- Internal bridge for AudioTimeline ----
@@ -432,10 +464,60 @@ export class AudioPlayer {
 
   /** @internal */
   _writeSegment(id: number, index: number, pcm: Float32Array, final: boolean, transfer: boolean): void {
-    if (index >= 0 && index < this.fallbackSegments.length) this.fallbackSegments[index] = pcm;
-    if (!this.workletNode) return;
+    if (index >= 0 && index < this.fallbackSegments.length) {
+      this.fallbackSegments[index] = pcm;
+      this.fallbackSegmentFinal[index] = final;
+    }
+    if (!this.workletNode) {
+      if (final && this.fallbackPendingSeek?.segmentIndex === index && pcm.length > 0) {
+        const { sample } = this.fallbackPendingSeek;
+        this.fallbackPendingSeek = null;
+        this.playFallbackSegment(index, pcm, sample);
+      }
+      return;
+    }
     const [payload, xfer] = transferBuffer(pcm, transfer);
     this._post({ type: "timelineSegment", timelineId: id, segmentIndex: index, samples: payload, final }, xfer);
+  }
+
+  /** @internal */
+  _appendSegment(id: number, index: number, pcm: Float32Array, final: boolean, transfer: boolean, expectedSamples?: number): void {
+    if (!this.workletNode) {
+      if (index < 0 || index >= this.fallbackSegments.length) return;
+      if (pcm.length > 0) {
+        const prev = this.fallbackSegments[index];
+        if (!prev || prev.length === 0) {
+          this.fallbackSegments[index] = pcm.slice();
+        } else {
+          const merged = new Float32Array(prev.length + pcm.length);
+          merged.set(prev, 0);
+          merged.set(pcm, prev.length);
+          this.fallbackSegments[index] = merged;
+        }
+      }
+      if (final) {
+        this.fallbackSegmentFinal[index] = true;
+        const full = this.fallbackSegments[index];
+        if (this.fallbackPendingSeek?.segmentIndex === index && full && full.length > 0) {
+          const { sample } = this.fallbackPendingSeek;
+          this.fallbackPendingSeek = null;
+          this.playFallbackSegment(index, full, sample);
+        }
+      }
+      return;
+    }
+    const [payload, xfer] = transferBuffer(pcm, transfer);
+    this._post(
+      {
+        type: "timelineAppend",
+        timelineId: id,
+        segmentIndex: index,
+        samples: payload,
+        final,
+        expectedSamples,
+      },
+      xfer,
+    );
   }
 
   /** @internal */
@@ -455,7 +537,12 @@ export class AudioPlayer {
     }
     if (rate !== undefined) this.fallbackRate = clampRate(rate);
     const buf = this.fallbackSegments[segmentIndex];
-    if (buf) this.playFallbackSegment(segmentIndex, buf, sample);
+    if (buf && this.fallbackSegmentFinal[segmentIndex]) {
+      this.fallbackPendingSeek = null;
+      this.playFallbackSegment(segmentIndex, buf, sample);
+    } else {
+      this.fallbackPendingSeek = { segmentIndex, sample: Math.max(0, Math.round(sample)) };
+    }
   }
 
   /** @internal */
@@ -469,11 +556,30 @@ export class AudioPlayer {
 
   /** @internal */
   _stopTimeline(id: number, fadeMs: number): void {
+    this.fallbackPendingSeek = null;
     this.stopFallback(false);
     this._post({ type: "timelineStop", timelineId: id, fadeMs });
   }
 
   // ---- Audio Graph Initialization & Fallback ----
+
+  private resumeSync(ctx: AudioContext): Promise<void> {
+    if (ctx.state === "running") return Promise.resolve();
+    // Warm up iOS/WebKit audio hardware synchronously inside the gesture stack once while suspended.
+    if (!this.iosWarmedUp && typeof ctx.createBuffer === "function" && typeof ctx.createBufferSource === "function") {
+      this.iosWarmedUp = true;
+      try {
+        const silent = ctx.createBuffer(1, 1, this.sourceSampleRate);
+        const src = ctx.createBufferSource();
+        src.buffer = silent;
+        src.connect(this.gainNode ?? ctx.destination);
+        src.start(0);
+      } catch {
+        // Ignore if context is closing or mocked
+      }
+    }
+    return ctx.resume().catch(() => {});
+  }
 
   private async initAudio(): Promise<void> {
     let ctx = this.externalCtx;
@@ -484,18 +590,29 @@ export class AudioPlayer {
     }
     this.ctx = ctx;
 
-    // Trigger resume() synchronously inside the gesture call stack before any await (iOS/WebKit).
-    const initialResume = ctx.state !== "running" ? ctx.resume().catch(() => {}) : null;
-
     const gain = ctx.createGain();
     gain.gain.value = this._muted ? 0 : this._volume;
     gain.connect(this.customDestination ?? ctx.destination);
     this.gainNode = gain;
 
+    // Trigger resume() synchronously inside the gesture call stack before any await (iOS/WebKit).
+    // Do NOT await this promise inside initAudio(): on iOS Safari, resume() called during a non-activating
+    // event (such as touchstart) stays pending forever and would deadlock subsequent unlock() calls.
+    this.initialResumePromise = this.resumeSync(ctx);
+
     if (ctx.audioWorklet && typeof AudioWorkletNode === "function") {
       try {
-        this.workletBlobUrl = URL.createObjectURL(new Blob([PCM_WORKLET_CODE], { type: "application/javascript" }));
-        await ctx.audioWorklet.addModule(this.workletBlobUrl);
+        try {
+          this.workletBlobUrl = URL.createObjectURL(new Blob([PCM_WORKLET_CODE], { type: "application/javascript" }));
+          await ctx.audioWorklet.addModule(this.workletBlobUrl);
+        } catch {
+          // WebKit/iOS Safari can reject blob: URLs in AudioWorklet.addModule(); retry with a data: URI.
+          if (this.workletBlobUrl) {
+            URL.revokeObjectURL(this.workletBlobUrl);
+            this.workletBlobUrl = null;
+          }
+          await ctx.audioWorklet.addModule(`data:text/javascript;charset=utf-8,${encodeURIComponent(PCM_WORKLET_CODE)}`);
+        }
         const node = new AudioWorkletNode(ctx, PCM_WORKLET_NAME, {
           numberOfInputs: 0,
           numberOfOutputs: 1,
@@ -528,7 +645,6 @@ export class AudioPlayer {
       }
     }
 
-    if (initialResume) await initialResume;
     this.initialized = true;
   }
 
