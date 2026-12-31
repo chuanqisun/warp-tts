@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.2.1
 
 - Fixed: Auto-resume iOS Safari `"interrupted"` `AudioContext` states in `Speaker.unlock()`, `enqueue()`, and `Timeline` seeks while guarding against `"closed"` contexts
 
