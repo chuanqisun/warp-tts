@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.2
+
+- Fixed: Audio session type issue with iOS
+
 ## v0.1.1
 
 - Chore: Dependency updates
