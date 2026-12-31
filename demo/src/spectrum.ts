@@ -3,32 +3,32 @@
 //   1. `VintageLcdMeter`: 16x6 audio level & vocal formant bar meter tapped natively off `player.output`
 //   2. `VintageTelemetryLcd`: 7-segment RATE + LATENCY precision LCD + 5x7 dot-matrix standby prompt
 
-import type { AudioPlayer } from 'warp-tts/player';
+import type { AudioPlayer } from "warp-tts/player";
 
 export const SPECTRUM_COLS = 16;
 
 const MIN_HZ = 140;
 const MAX_HZ = 6200;
 
-const LCD_INK_ON = 'rgba(18, 28, 18, 0.92)';
-const LCD_INK_DIM = 'rgba(18, 28, 18, 0.64)';
-const LCD_INK_SHADOW = 'rgba(16, 26, 14, 0.23)';
-const LCD_INK_GHOST = 'rgba(20, 30, 18, 0.11)';
+const LCD_INK_ON = "rgba(18, 28, 18, 0.92)";
+const LCD_INK_DIM = "rgba(18, 28, 18, 0.64)";
+const LCD_INK_SHADOW = "rgba(16, 26, 14, 0.23)";
+const LCD_INK_GHOST = "rgba(20, 30, 18, 0.11)";
 
 /** Paint the shared vintage silvery-olive reflective TN LCD glass substrate + specular sheen. */
 function paintLcdSubstrate(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const bg = ctx.createLinearGradient(0, 0, w * 0.35, h);
-  bg.addColorStop(0, '#9fa998');
-  bg.addColorStop(0.55, '#8f9a88');
-  bg.addColorStop(1, '#818c7b');
+  bg.addColorStop(0, "#9fa998");
+  bg.addColorStop(0.55, "#8f9a88");
+  bg.addColorStop(1, "#818c7b");
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
 
   const sheen = ctx.createLinearGradient(0, 0, w, h);
-  sheen.addColorStop(0, 'rgba(255, 255, 245, 0.15)');
-  sheen.addColorStop(0.32, 'rgba(255, 255, 245, 0.02)');
-  sheen.addColorStop(0.68, 'rgba(0, 0, 0, 0)');
-  sheen.addColorStop(1, 'rgba(0, 0, 0, 0.08)');
+  sheen.addColorStop(0, "rgba(255, 255, 245, 0.15)");
+  sheen.addColorStop(0.32, "rgba(255, 255, 245, 0.02)");
+  sheen.addColorStop(0.68, "rgba(0, 0, 0, 0)");
+  sheen.addColorStop(1, "rgba(0, 0, 0, 0.08)");
   ctx.fillStyle = sheen;
   ctx.fillRect(0, 0, w, h);
 }
@@ -36,14 +36,14 @@ function paintLcdSubstrate(ctx: CanvasRenderingContext2D, w: number, h: number):
 /** Paint the top & left inner bezel recess polarizer shadow over the LCD glass. */
 function paintLcdBezelShadow(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const topShadow = ctx.createLinearGradient(0, 0, 0, 5);
-  topShadow.addColorStop(0, 'rgba(0, 0, 0, 0.34)');
-  topShadow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  topShadow.addColorStop(0, "rgba(0, 0, 0, 0.34)");
+  topShadow.addColorStop(1, "rgba(0, 0, 0, 0)");
   ctx.fillStyle = topShadow;
   ctx.fillRect(0, 0, w, 5);
 
   const leftShadow = ctx.createLinearGradient(0, 0, 4, 0);
-  leftShadow.addColorStop(0, 'rgba(0, 0, 0, 0.24)');
-  leftShadow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  leftShadow.addColorStop(0, "rgba(0, 0, 0, 0.24)");
+  leftShadow.addColorStop(1, "rgba(0, 0, 0, 0)");
   ctx.fillStyle = leftShadow;
   ctx.fillRect(0, 0, 4, h);
 }
@@ -52,13 +52,7 @@ function paintLcdBezelShadow(ctx: CanvasRenderingContext2D, w: number, h: number
  * Map Web Audio `AnalyserNode` byte FFT bins (`0..255`) into `cols` perceptually weighted
  * normalized vocal level columns (`0..1`). Pure function for deterministic testing.
  */
-export function mapFftBinsToBands(
-  bins: Uint8Array,
-  sampleRate: number,
-  fftSize: number,
-  cols = SPECTRUM_COLS,
-  out = new Float32Array(cols),
-): Float32Array {
+export function mapFftBinsToBands(bins: Uint8Array, sampleRate: number, fftSize: number, cols = SPECTRUM_COLS, out = new Float32Array(cols)): Float32Array {
   const hzPerBin = sampleRate / fftSize;
   const maxBin = Math.max(1, bins.length - 1);
   const logMin = Math.log(MIN_HZ);
@@ -105,7 +99,7 @@ export class VintageLcdMeter {
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
+    this.ctx = canvas.getContext("2d");
     this.resize();
   }
 
@@ -167,13 +161,7 @@ export class VintageLcdMeter {
 
     if (this.analyser && this.freqBins) {
       this.analyser.getByteFrequencyData(this.freqBins);
-      mapFftBinsToBands(
-        this.freqBins,
-        this.analyser.context.sampleRate,
-        this.analyser.fftSize,
-        this.cols,
-        this.bands,
-      );
+      mapFftBinsToBands(this.freqBins, this.analyser.context.sampleRate, this.analyser.fftSize, this.cols, this.bands);
     } else {
       this.bands.fill(0);
     }
@@ -201,18 +189,17 @@ export class VintageLcdMeter {
     const segH = Math.max(1.8, (h - padTop - padBot - gapY * (this.rows - 1)) / this.rows);
 
     if (leftReserve >= 20) {
-      ctx.font = '700 7px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.textBaseline = 'top';
+      ctx.font = "700 7px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.textBaseline = "top";
       ctx.fillStyle = LCD_INK_DIM;
-      ctx.fillText('LVL', 4, padTop);
+      ctx.fillText("LVL", 4, padTop);
       ctx.fillStyle = maxPeak > 0.78 ? LCD_INK_ON : LCD_INK_GHOST;
-      ctx.fillText('PK', 4, h - padBot - 7.5);
+      ctx.fillText("PK", 4, h - padBot - 7.5);
     }
 
     for (let c = 0; c < this.cols; c++) {
       const litRows = Math.round(this.smoothed[c] * this.rows);
-      const peakRow =
-        this.peaks[c] > 0.16 ? Math.min(this.rows - 1, Math.floor(this.peaks[c] * this.rows)) : -1;
+      const peakRow = this.peaks[c] > 0.16 ? Math.min(this.rows - 1, Math.floor(this.peaks[c] * this.rows)) : -1;
       const sx = leftReserve + c * (segW + gapX);
 
       for (let r = 0; r < this.rows; r++) {
@@ -222,7 +209,7 @@ export class VintageLcdMeter {
         if (isLit || isPeak) {
           ctx.fillStyle = LCD_INK_SHADOW;
           ctx.fillRect(sx + 1.1, sy + 1.2, segW, segH);
-          ctx.fillStyle = isLit ? LCD_INK_ON : 'rgba(18, 28, 18, 0.68)';
+          ctx.fillStyle = isLit ? LCD_INK_ON : "rgba(18, 28, 18, 0.68)";
           ctx.fillRect(sx, sy, segW, segH);
         } else {
           ctx.fillStyle = LCD_INK_GHOST;
@@ -256,49 +243,45 @@ export interface TelemetryLcdState {
 
 // 7-segment bitmask: bit 0=a(top), 1=b(tr), 2=c(br), 3=d(bot), 4=e(bl), 5=f(tl), 6=g(mid)
 const SEG_BITS: Readonly<Record<string, number>> = {
-  '0': 0b0111111,
-  '1': 0b0000110,
-  '2': 0b1011011,
-  '3': 0b1001111,
-  '4': 0b1100110,
-  '5': 0b1101101,
-  '6': 0b1111101,
-  '7': 0b0000111,
-  '8': 0b1111111,
-  '9': 0b1101111,
-  '-': 0b1000000,
-  ' ': 0,
+  "0": 0b0111111,
+  "1": 0b0000110,
+  "2": 0b1011011,
+  "3": 0b1001111,
+  "4": 0b1100110,
+  "5": 0b1101101,
+  "6": 0b1111101,
+  "7": 0b0000111,
+  "8": 0b1111111,
+  "9": 0b1101111,
+  "-": 0b1000000,
+  " ": 0,
 };
 
 // Crisp 5x7 LCD dot-matrix bitmap glyphs for hardware standby/prompt characters
 const DOT_FONT: Readonly<Record<string, readonly string[]>> = {
-  A: ['01110', '10001', '10001', '11111', '10001', '10001', '10001'],
-  C: ['01110', '10001', '10000', '10000', '10000', '10001', '01110'],
-  D: ['11110', '10001', '10001', '10001', '10001', '10001', '11110'],
-  E: ['11111', '10000', '10000', '11110', '10000', '10000', '11111'],
-  G: ['01110', '10001', '10000', '10111', '10001', '10001', '01110'],
-  I: ['01110', '00100', '00100', '00100', '00100', '00100', '01110'],
-  K: ['10001', '10010', '10100', '11000', '10100', '10010', '10001'],
-  L: ['10000', '10000', '10000', '10000', '10000', '10000', '11111'],
-  N: ['10001', '11001', '10101', '10011', '10001', '10001', '10001'],
-  O: ['01110', '10001', '10001', '10001', '10001', '10001', '01110'],
-  P: ['11110', '10001', '10001', '11110', '10000', '10000', '10000'],
-  R: ['11110', '10001', '10001', '11110', '10100', '10010', '10001'],
-  S: ['01111', '10000', '10000', '01110', '00001', '00001', '11110'],
-  T: ['11111', '00100', '00100', '00100', '00100', '00100', '00100'],
-  W: ['10001', '10001', '10001', '10101', '10101', '11011', '10001'],
-  Y: ['10001', '10001', '01010', '00100', '00100', '00100', '00100'],
-  '+': ['00000', '00100', '00100', '11111', '00100', '00100', '00000'],
-  '.': ['00000', '00000', '00000', '00000', '00000', '01100', '01100'],
-  ' ': ['00000', '00000', '00000', '00000', '00000', '00000', '00000'],
+  A: ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
+  C: ["01110", "10001", "10000", "10000", "10000", "10001", "01110"],
+  D: ["11110", "10001", "10001", "10001", "10001", "10001", "11110"],
+  E: ["11111", "10000", "10000", "11110", "10000", "10000", "11111"],
+  G: ["01110", "10001", "10000", "10111", "10001", "10001", "01110"],
+  I: ["01110", "00100", "00100", "00100", "00100", "00100", "01110"],
+  K: ["10001", "10010", "10100", "11000", "10100", "10010", "10001"],
+  L: ["10000", "10000", "10000", "10000", "10000", "10000", "11111"],
+  N: ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
+  O: ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
+  P: ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
+  R: ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
+  S: ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
+  T: ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
+  W: ["10001", "10001", "10001", "10101", "10101", "11011", "10001"],
+  Y: ["10001", "10001", "01010", "00100", "00100", "00100", "00100"],
+  "+": ["00000", "00100", "00100", "11111", "00100", "00100", "00000"],
+  ".": ["00000", "00000", "00000", "00000", "00000", "01100", "01100"],
+  " ": ["00000", "00000", "00000", "00000", "00000", "00000", "00000"],
 };
 
 /** Draw one mitered hexagonal LCD segment polygon with optional offset backplane shadow. */
-function drawHexSegment(
-  ctx: CanvasRenderingContext2D,
-  pts: readonly [number, number][],
-  lit: boolean,
-): void {
+function drawHexSegment(ctx: CanvasRenderingContext2D, pts: readonly [number, number][], lit: boolean): void {
   const trace = (ox: number, oy: number) => {
     ctx.beginPath();
     ctx.moveTo(pts[0][0] + ox, pts[0][1] + oy);
@@ -318,14 +301,7 @@ function drawHexSegment(
 }
 
 /** Draw one slanted 7-segment LCD character (`0`-`9`, `-`, or blank) with ghosted `8` backdrop. */
-function drawSevenSegDigit(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  ch: string,
-): void {
+function drawSevenSegDigit(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, ch: string): void {
   const mask = SEG_BITS[ch] ?? 0;
   const t = Math.max(1.5, Math.min(2.3, w * 0.21));
   const ht = t * 0.5;
@@ -344,60 +320,88 @@ function drawSevenSegDigit(
   const y1 = y + h;
 
   // a (top)
-  drawHexSegment(ctx, [
-    [x0 + g, y0],
-    [x1 - g, y0],
-    [x1 - t - g * 0.3, y0 + t],
-    [x0 + t + g * 0.3, y0 + t],
-  ], Boolean(mask & 1));
+  drawHexSegment(
+    ctx,
+    [
+      [x0 + g, y0],
+      [x1 - g, y0],
+      [x1 - t - g * 0.3, y0 + t],
+      [x0 + t + g * 0.3, y0 + t],
+    ],
+    Boolean(mask & 1),
+  );
   // b (top-right)
-  drawHexSegment(ctx, [
-    [x1, y0 + g],
-    [x1, midY - g * 0.7],
-    [x1 - ht, midY - g * 0.2],
-    [x1 - t, midY - ht - g * 0.3],
-    [x1 - t, y0 + t + g * 0.3],
-  ], Boolean(mask & 2));
+  drawHexSegment(
+    ctx,
+    [
+      [x1, y0 + g],
+      [x1, midY - g * 0.7],
+      [x1 - ht, midY - g * 0.2],
+      [x1 - t, midY - ht - g * 0.3],
+      [x1 - t, y0 + t + g * 0.3],
+    ],
+    Boolean(mask & 2),
+  );
   // c (bottom-right)
-  drawHexSegment(ctx, [
-    [x1 - ht, midY + g * 0.2],
-    [x1, midY + g * 0.7],
-    [x1, y1 - g],
-    [x1 - t, y1 - t - g * 0.3],
-    [x1 - t, midY + ht + g * 0.3],
-  ], Boolean(mask & 4));
+  drawHexSegment(
+    ctx,
+    [
+      [x1 - ht, midY + g * 0.2],
+      [x1, midY + g * 0.7],
+      [x1, y1 - g],
+      [x1 - t, y1 - t - g * 0.3],
+      [x1 - t, midY + ht + g * 0.3],
+    ],
+    Boolean(mask & 4),
+  );
   // d (bottom)
-  drawHexSegment(ctx, [
-    [x0 + t + g * 0.3, y1 - t],
-    [x1 - t - g * 0.3, y1 - t],
-    [x1 - g, y1],
-    [x0 + g, y1],
-  ], Boolean(mask & 8));
+  drawHexSegment(
+    ctx,
+    [
+      [x0 + t + g * 0.3, y1 - t],
+      [x1 - t - g * 0.3, y1 - t],
+      [x1 - g, y1],
+      [x0 + g, y1],
+    ],
+    Boolean(mask & 8),
+  );
   // e (bottom-left)
-  drawHexSegment(ctx, [
-    [x0, midY + g * 0.7],
-    [x0 + ht, midY + g * 0.2],
-    [x0 + t, midY + ht + g * 0.3],
-    [x0 + t, y1 - t - g * 0.3],
-    [x0, y1 - g],
-  ], Boolean(mask & 16));
+  drawHexSegment(
+    ctx,
+    [
+      [x0, midY + g * 0.7],
+      [x0 + ht, midY + g * 0.2],
+      [x0 + t, midY + ht + g * 0.3],
+      [x0 + t, y1 - t - g * 0.3],
+      [x0, y1 - g],
+    ],
+    Boolean(mask & 16),
+  );
   // f (top-left)
-  drawHexSegment(ctx, [
-    [x0, y0 + g],
-    [x0 + t, y0 + t + g * 0.3],
-    [x0 + t, midY - ht - g * 0.3],
-    [x0 + ht, midY - g * 0.2],
-    [x0, midY - g * 0.7],
-  ], Boolean(mask & 32));
+  drawHexSegment(
+    ctx,
+    [
+      [x0, y0 + g],
+      [x0 + t, y0 + t + g * 0.3],
+      [x0 + t, midY - ht - g * 0.3],
+      [x0 + ht, midY - g * 0.2],
+      [x0, midY - g * 0.7],
+    ],
+    Boolean(mask & 32),
+  );
   // g (middle)
-  drawHexSegment(ctx, [
-    [x0 + g, midY],
-    [x0 + t, midY - ht],
-    [x1 - t, midY - ht],
-    [x1 - g, midY],
-    [x1 - t, midY + ht],
-    [x0 + t, midY + ht],
-  ], Boolean(mask & 64));
+  drawHexSegment(
+    ctx,
+    [
+      [x0 + g, midY],
+      [x0 + t, midY - ht],
+      [x1 - t, midY - ht],
+      [x1 - g, midY],
+      [x1 - t, midY + ht],
+      [x0 + t, midY + ht],
+    ],
+    Boolean(mask & 64),
+  );
 
   ctx.restore();
 }
@@ -415,14 +419,7 @@ function drawDecimalDot(ctx: CanvasRenderingContext2D, x: number, y: number, r: 
 }
 
 /** Draw a pair of crisp geometric LCD double-chevrons (`<<` or `>>`) with backplane shadow. */
-function drawLcdDoubleChevron(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  cy: number,
-  dir: -1 | 1,
-  h: number,
-  lit: boolean,
-): void {
+function drawLcdDoubleChevron(ctx: CanvasRenderingContext2D, x: number, cy: number, dir: -1 | 1, h: number, lit: boolean): void {
   const triW = h * 0.64;
   const gap = Math.max(0.9, h * 0.18);
   const halfH = h * 0.5;
@@ -458,15 +455,7 @@ function drawLcdDoubleChevron(
 }
 
 /** Draw a row of miniature segmented LCD gauge bars with ghosted unlit blocks + drop shadows. */
-function drawMicroBar(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  segments: number,
-  fillRatio: number,
-): void {
+function drawMicroBar(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, segments: number, fillRatio: number): void {
   const gap = 1.5;
   const segW = Math.max(2, (w - gap * (segments - 1)) / segments);
   const lit = Math.round(Math.max(0, Math.min(1, fillRatio)) * segments);
@@ -496,14 +485,14 @@ export function formatTelemetryDigits(
   const rateChars: [string, string, string] = [rStr[0], rStr[2], rStr[3]];
 
   if (latencyMs === null || !Number.isFinite(latencyMs)) {
-    return { rateChars, rateDotAfter: 0, latChars: [' ', '-', '-'], latDotAfter: -1 };
+    return { rateChars, rateDotAfter: 0, latChars: [" ", "-", "-"], latDotAfter: -1 };
   }
   if (latencyMs < 9.95) {
     const lStr = Math.max(0, latencyMs).toFixed(1); // "0.0" .. "9.9"
-    return { rateChars, rateDotAfter: 0, latChars: [' ', lStr[0], lStr[2]], latDotAfter: 1 };
+    return { rateChars, rateDotAfter: 0, latChars: [" ", lStr[0], lStr[2]], latDotAfter: 1 };
   }
   const rounded = Math.min(999, Math.round(latencyMs));
-  const padded = String(rounded).padStart(3, ' ');
+  const padded = String(rounded).padStart(3, " ");
   return {
     rateChars,
     rateDotAfter: 0,
@@ -517,10 +506,7 @@ export function formatTelemetryDigits(
  * Coordinates depend solely on canvas dimensions so switching between `X.X ms`, `XX ms`,
  * `XXX ms`, and `-- ms` never shifts any digit, decimal electrode, or unit label.
  */
-export function computeLatencyLcdLayout(
-  w: number,
-  h: number,
-): { digitXs: [number, number, number]; dotX: number; dotSize: number; unitX: number } {
+export function computeLatencyLcdLayout(w: number, h: number): { digitXs: [number, number, number]; dotX: number; dotSize: number; unitX: number } {
   const compact = w < 210;
   const midX = Math.round(w * (compact ? 0.53 : 0.52));
   const lBayX = midX + (compact ? 6 : 8);
@@ -552,7 +538,7 @@ export class VintageTelemetryLcd {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D | null;
   private state: TelemetryLcdState = {
-    prompt: 'LOADING...',
+    prompt: "LOADING...",
     rate: 1.5,
     latencyMs: null,
     playing: false,
@@ -562,7 +548,7 @@ export class VintageTelemetryLcd {
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
+    this.ctx = canvas.getContext("2d");
     this.resize();
     this.draw();
   }
@@ -621,8 +607,8 @@ export class VintageTelemetryLcd {
     const startSlot = Math.max(0, Math.floor((slots - centered.length) * 0.5));
 
     for (let s = 0; s < slots; s++) {
-      const ch = s >= startSlot && s < startSlot + centered.length ? centered[s - startSlot] : ' ';
-      const bitmap = DOT_FONT[ch] ?? DOT_FONT[' '];
+      const ch = s >= startSlot && s < startSlot + centered.length ? centered[s - startSlot] : " ";
+      const bitmap = DOT_FONT[ch] ?? DOT_FONT[" "];
       const gx = padX + s * cellW + (cellW - glyphW) * 0.5;
 
       for (let r = 0; r < 7; r++) {
@@ -630,7 +616,7 @@ export class VintageTelemetryLcd {
         for (let c = 0; c < 5; c++) {
           const dx = gx + c * (dotSize + dotGap);
           const dy = topY + r * (dotSize + dotGap);
-          if (row[c] === '1') {
+          if (row[c] === "1") {
             ctx.fillStyle = LCD_INK_SHADOW;
             ctx.fillRect(dx + 0.85, dy + 0.95, dotSize, dotSize);
             ctx.fillStyle = LCD_INK_ON;
@@ -646,10 +632,7 @@ export class VintageTelemetryLcd {
 
   private drawDualSevenSegGauges(ctx: CanvasRenderingContext2D, w: number, h: number): void {
     const compact = w < 210;
-    const { rateChars, rateDotAfter, latChars, latDotAfter } = formatTelemetryDigits(
-      this.state.rate,
-      this.state.latencyMs,
-    );
+    const { rateChars, rateDotAfter, latChars, latDotAfter } = formatTelemetryDigits(this.state.rate, this.state.latencyMs);
 
     const midX = Math.round(w * (compact ? 0.53 : 0.52));
     const padX = compact ? 5 : 8;
@@ -663,15 +646,15 @@ export class VintageTelemetryLcd {
     const barH = 2.6;
 
     // Hairline etched LCD bay divider
-    ctx.fillStyle = 'rgba(20, 30, 18, 0.20)';
+    ctx.fillStyle = "rgba(20, 30, 18, 0.20)";
     ctx.fillRect(midX, 4, 1, h - 8);
 
     // ---- Left Bay: RATE + symmetric << [X.XX×] >> + Speed Micro-Bar ----
     if (!compact) {
-      ctx.font = '700 6.2px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.textBaseline = 'top';
+      ctx.font = "700 6.2px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.textBaseline = "top";
       ctx.fillStyle = LCD_INK_DIM;
-      ctx.fillText('RATE', padX, 4.2);
+      ctx.fillText("RATE", padX, 4.2);
     }
 
     const chevH = compact ? 5.0 : 6.2;
@@ -701,9 +684,9 @@ export class VintageTelemetryLcd {
     }
     const rUnitX = rStartX + rateDigitsW + unitGap;
     ctx.font = `700 ${compact ? 8 : 9}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-    ctx.textBaseline = 'bottom';
+    ctx.textBaseline = "bottom";
     ctx.fillStyle = LCD_INK_ON;
-    ctx.fillText('×', rUnitX, digitY + digitH + 0.5);
+    ctx.fillText("×", rUnitX, digitY + digitH + 0.5);
 
     // Right chevron (`>>` for accelerating or warping forward)
     const rightChevX = rUnitX + unitW + chevGap;
@@ -719,12 +702,12 @@ export class VintageTelemetryLcd {
     // ---- Right Bay: LATENCY 7-Segment + Latency Micro-Bar ----
     const lBayX = midX + (compact ? 6 : 8);
     if (!compact) {
-      ctx.font = '700 6.2px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.textBaseline = 'top';
+      ctx.font = "700 6.2px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.textBaseline = "top";
       ctx.fillStyle = LCD_INK_DIM;
-      ctx.fillText('LAT', lBayX, 4.2);
+      ctx.fillText("LAT", lBayX, 4.2);
       ctx.fillStyle = this.state.synthPulse ? LCD_INK_ON : LCD_INK_GHOST;
-      ctx.fillText('SYN', lBayX, 14.2);
+      ctx.fillText("SYN", lBayX, 14.2);
     }
 
     const { digitXs, dotX, dotSize: latDotSize, unitX: lUnitX } = computeLatencyLcdLayout(w, h);
@@ -735,15 +718,12 @@ export class VintageTelemetryLcd {
     drawDecimalDot(ctx, dotX, digitY + digitH - latDotSize, latDotSize, latDotAfter === 1);
 
     ctx.font = `700 ${compact ? 7 : 7.5}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-    ctx.textBaseline = 'bottom';
+    ctx.textBaseline = "bottom";
     ctx.fillStyle = this.state.latencyMs !== null ? LCD_INK_ON : LCD_INK_DIM;
-    ctx.fillText('ms', lUnitX, digitY + digitH - 0.5);
+    ctx.fillText("ms", lUnitX, digitY + digitH - 0.5);
 
     if (!compact) {
-      const latRatio =
-        this.state.latencyMs !== null
-          ? Math.min(1, Math.log1p(Math.max(0, this.state.latencyMs)) / Math.log1p(80))
-          : 0;
+      const latRatio = this.state.latencyMs !== null ? Math.min(1, Math.log1p(Math.max(0, this.state.latencyMs)) / Math.log1p(80)) : 0;
       drawMicroBar(ctx, lBayX, barY, w - lBayX - 8, barH, 12, latRatio);
     }
   }

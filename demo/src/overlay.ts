@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Demo App: Zero-reflow word geometry cache, GPU-composited highlight pills, hit-testing, and auto-scroll
 
-import type { SegmentedDocument } from './segmenter.ts';
+import type { SegmentedDocument } from "./segmenter.ts";
 
 interface WordBox {
   x: number;
@@ -39,7 +39,7 @@ export class FocusOverlay {
   constructor(elements: FocusOverlayElements) {
     this.el = elements;
     this.el.displayStage.addEventListener(
-      'wheel',
+      "wheel",
       () => {
         this.lastUserScrollTime = performance.now();
       },
@@ -52,9 +52,8 @@ export class FocusOverlay {
     const frag = document.createDocumentFragment();
     for (const seg of doc.segments) {
       if (seg.isWordLike) {
-        const span = document.createElement('span');
-        span.className =
-          preserveActiveInk && seg.wordIndex === this.curFocusWord ? 'word active-ink' : 'word';
+        const span = document.createElement("span");
+        span.className = preserveActiveInk && seg.wordIndex === this.curFocusWord ? "word active-ink" : "word";
         span.textContent = seg.segment;
         span.dataset.w = String(seg.wordIndex);
         this.wordSpans[seg.wordIndex] = span;
@@ -63,7 +62,7 @@ export class FocusOverlay {
         frag.appendChild(document.createTextNode(seg.segment));
       }
     }
-    if (rawText.endsWith('\n')) frag.appendChild(document.createTextNode('\u200b'));
+    if (rawText.endsWith("\n")) frag.appendChild(document.createTextNode("\u200b"));
     this.el.textWall.replaceChildren(frag);
   }
 
@@ -133,22 +132,19 @@ export class FocusOverlay {
     }
 
     if (this.curFocusWord >= 0 && this.curFocusWord !== wordIdx) {
-      this.wordSpans[this.curFocusWord]?.classList.remove('active-ink');
+      this.wordSpans[this.curFocusWord]?.classList.remove("active-ink");
     }
-    this.wordSpans[wordIdx]?.classList.add('active-ink');
+    this.wordSpans[wordIdx]?.classList.add("active-ink");
 
     const absRate = Math.abs(rate);
     const durMs = isWarp ? 44 : absRate > 2.2 ? 68 : 125;
-    this.el.focusPill.style.setProperty('--pill-dur', `${durMs}ms`);
-    this.el.focusPill.style.setProperty(
-      '--pill-ease',
-      isWarp ? 'linear' : 'cubic-bezier(0.22, 1, 0.36, 1)',
-    );
-    this.el.focusPill.classList.toggle('warping', isWarp);
+    this.el.focusPill.style.setProperty("--pill-dur", `${durMs}ms`);
+    this.el.focusPill.style.setProperty("--pill-ease", isWarp ? "linear" : "cubic-bezier(0.22, 1, 0.36, 1)");
+    this.el.focusPill.classList.toggle("warping", isWarp);
 
     if (!this.focusVisible || !this.curFocusBox) {
       applyBoxStyle(this.el.focusPill, box, true);
-      this.el.focusPill.style.opacity = '1';
+      this.el.focusPill.style.opacity = "1";
       this.focusVisible = true;
       this.curFocusWord = wordIdx;
       this.curFocusBox = box;
@@ -160,26 +156,24 @@ export class FocusOverlay {
 
     const prev = this.curFocusBox;
     const dx = box.x - prev.x;
-    const isWrapJump =
-      box.lineIdx !== prev.lineIdx &&
-      ((box.lineIdx > prev.lineIdx && dx < -110) || (box.lineIdx < prev.lineIdx && dx > 110));
+    const isWrapJump = box.lineIdx !== prev.lineIdx && ((box.lineIdx > prev.lineIdx && dx < -110) || (box.lineIdx < prev.lineIdx && dx > 110));
 
     if (isWrapJump) {
       const dir = box.lineIdx > prev.lineIdx ? 1 : -1;
       applyBoxStyle(this.el.focusGhost, prev, true);
-      this.el.focusGhost.style.opacity = '0.9';
+      this.el.focusGhost.style.opacity = "0.9";
       void this.el.focusGhost.offsetWidth;
       this.el.focusGhost.style.transform = `translate3d(${(prev.x + 14 * dir).toFixed(1)}px, ${prev.y.toFixed(1)}px, 0)`;
-      this.el.focusGhost.style.opacity = '0';
+      this.el.focusGhost.style.opacity = "0";
 
       applyBoxStyle(this.el.focusPill, box, true, -14 * dir);
-      this.el.focusPill.style.opacity = '0.2';
+      this.el.focusPill.style.opacity = "0.2";
       void this.el.focusPill.offsetWidth;
       this.el.focusPill.style.transform = `translate3d(${box.x.toFixed(1)}px, ${box.y.toFixed(1)}px, 0)`;
-      this.el.focusPill.style.opacity = '1';
+      this.el.focusPill.style.opacity = "1";
     } else {
       applyBoxStyle(this.el.focusPill, box, false);
-      this.el.focusPill.style.opacity = '1';
+      this.el.focusPill.style.opacity = "1";
     }
 
     this.curFocusWord = wordIdx;
@@ -188,9 +182,9 @@ export class FocusOverlay {
   }
 
   hideFocus(): void {
-    if (this.curFocusWord >= 0) this.wordSpans[this.curFocusWord]?.classList.remove('active-ink');
-    this.el.focusPill.style.opacity = '0';
-    this.el.focusGhost.style.opacity = '0';
+    if (this.curFocusWord >= 0) this.wordSpans[this.curFocusWord]?.classList.remove("active-ink");
+    this.el.focusPill.style.opacity = "0";
+    this.el.focusGhost.style.opacity = "0";
     this.focusVisible = false;
     this.curFocusWord = -1;
     this.curFocusBox = null;
@@ -207,13 +201,13 @@ export class FocusOverlay {
     el.style.transform = `translate3d(${box.x.toFixed(1)}px, ${box.y.toFixed(1)}px, 0)`;
     el.style.width = `${box.w.toFixed(1)}px`;
     el.style.height = `${box.h.toFixed(1)}px`;
-    el.style.opacity = '1';
+    el.style.opacity = "1";
     this.targetVisible = true;
     this.curTargetWord = wordIdx;
   }
 
   hideTarget(): void {
-    this.el.targetPill.style.opacity = '0';
+    this.el.targetPill.style.opacity = "0";
     this.targetVisible = false;
     this.curTargetWord = -1;
   }
@@ -234,24 +228,24 @@ export class FocusOverlay {
     if (boxTop < pad) {
       this.el.displayStage.scrollTo({
         top: Math.max(0, this.el.displayStage.scrollTop + boxTop - pad),
-        behavior: 'smooth',
+        behavior: "smooth",
       });
     } else if (boxBot > stageRect.height - pad) {
       this.el.displayStage.scrollTo({
         top: this.el.displayStage.scrollTop + (boxBot - (stageRect.height - pad)),
-        behavior: 'smooth',
+        behavior: "smooth",
       });
     }
   }
 }
 
 function applyBoxStyle(el: HTMLElement, box: WordBox, immediate: boolean, dx = 0): void {
-  if (immediate) el.classList.add('no-anim');
+  if (immediate) el.classList.add("no-anim");
   el.style.transform = `translate3d(${(box.x + dx).toFixed(1)}px, ${box.y.toFixed(1)}px, 0)`;
   el.style.width = `${box.w.toFixed(1)}px`;
   el.style.height = `${box.h.toFixed(1)}px`;
   if (immediate) {
     void el.offsetWidth;
-    el.classList.remove('no-anim');
+    el.classList.remove("no-anim");
   }
 }

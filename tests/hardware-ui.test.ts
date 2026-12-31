@@ -1,22 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Unit tests for demo tactile hardware controls, AnalyserNode vocal band mapping, and SFX normalization
 
-import { describe, expect, it } from 'vitest';
-import {
-  computeDragDetentIndex,
-  detentIndexToAngle,
-  pointerAngleToDetentIndex,
-} from '../demo/src/controls.ts';
-import { computePeakNormGain } from '../demo/src/haptics.ts';
-import {
-  SPECTRUM_COLS,
-  computeLatencyLcdLayout,
-  formatTelemetryDigits,
-  mapFftBinsToBands,
-} from '../demo/src/spectrum.ts';
+import { describe, expect, it } from "vitest";
+import { computeDragDetentIndex, detentIndexToAngle, pointerAngleToDetentIndex } from "../demo/src/controls.ts";
+import { computePeakNormGain } from "../demo/src/haptics.ts";
+import { SPECTRUM_COLS, computeLatencyLcdLayout, formatTelemetryDigits, mapFftBinsToBands } from "../demo/src/spectrum.ts";
 
-describe('Rotary dial detent math', () => {
-  it('maps discrete speed stops symmetrically from -135 deg to +135 deg', () => {
+describe("Rotary dial detent math", () => {
+  it("maps discrete speed stops symmetrically from -135 deg to +135 deg", () => {
     expect(detentIndexToAngle(0, 6, -135, 135)).toBe(-135);
     expect(detentIndexToAngle(5, 6, -135, 135)).toBe(135);
     expect(detentIndexToAngle(3, 6, -135, 135)).toBeCloseTo(27, 5);
@@ -24,7 +15,7 @@ describe('Rotary dial detent math', () => {
     expect(detentIndexToAngle(99, 6, -135, 135)).toBe(135);
   });
 
-  it('computes clamped drag detent steps cleanly', () => {
+  it("computes clamped drag detent steps cleanly", () => {
     expect(computeDragDetentIndex(3, 0, 22, 6)).toBe(3);
     expect(computeDragDetentIndex(3, 24, 22, 6)).toBe(4);
     expect(computeDragDetentIndex(3, 200, 22, 6)).toBe(5);
@@ -32,7 +23,7 @@ describe('Rotary dial detent math', () => {
     expect(computeDragDetentIndex(3, -500, 22, 6)).toBe(0);
   });
 
-  it('tracks circular pointer angles around the dial without 6-o-clock wrap jumps', () => {
+  it("tracks circular pointer angles around the dial without 6-o-clock wrap jumps", () => {
     expect(pointerAngleToDetentIndex(-40, 40, 6, 3)).toBe(0);
     expect(pointerAngleToDetentIndex(-40, 0, 6, 3)).toBe(1);
     expect(pointerAngleToDetentIndex(-18, -36, 6, 3)).toBe(2);
@@ -45,8 +36,8 @@ describe('Rotary dial detent math', () => {
   });
 });
 
-describe('AnalyserNode vocal spectrum band mapper', () => {
-  it('returns zero levels for silence and peaks cleanly near a 680 Hz formant bin', () => {
+describe("AnalyserNode vocal spectrum band mapper", () => {
+  it("returns zero levels for silence and peaks cleanly near a 680 Hz formant bin", () => {
     const fftSize = 512;
     const sampleRate = 48000;
     const bins = new Uint8Array(fftSize / 2);
@@ -70,34 +61,34 @@ describe('AnalyserNode vocal spectrum band mapper', () => {
     expect(bands[SPECTRUM_COLS - 1]).toBe(0);
   });
 
-  it('formats 7-segment rate and latency telemetry digits cleanly across ranges', () => {
+  it("formats 7-segment rate and latency telemetry digits cleanly across ranges", () => {
     expect(formatTelemetryDigits(1.5, null)).toEqual({
-      rateChars: ['1', '5', '0'],
+      rateChars: ["1", "5", "0"],
       rateDotAfter: 0,
-      latChars: [' ', '-', '-'],
+      latChars: [" ", "-", "-"],
       latDotAfter: -1,
     });
     expect(formatTelemetryDigits(2.35, 0.64)).toEqual({
-      rateChars: ['2', '3', '5'],
+      rateChars: ["2", "3", "5"],
       rateDotAfter: 0,
-      latChars: [' ', '0', '6'],
+      latChars: [" ", "0", "6"],
       latDotAfter: 1,
     });
     expect(formatTelemetryDigits(4.0, 9.96)).toEqual({
-      rateChars: ['4', '0', '0'],
+      rateChars: ["4", "0", "0"],
       rateDotAfter: 0,
-      latChars: [' ', '1', '0'],
+      latChars: [" ", "1", "0"],
       latDotAfter: -1,
     });
     expect(formatTelemetryDigits(4.0, 19.4)).toEqual({
-      rateChars: ['4', '0', '0'],
+      rateChars: ["4", "0", "0"],
       rateDotAfter: 0,
-      latChars: [' ', '1', '9'],
+      latChars: [" ", "1", "9"],
       latDotAfter: -1,
     });
   });
 
-  it('keeps latency 7-segment digit pitch uniform and layout-stable for decimal and integer values', () => {
+  it("keeps latency 7-segment digit pitch uniform and layout-stable for decimal and integer values", () => {
     for (const [w, h] of [
       [258, 32],
       [164, 26],
@@ -113,8 +104,8 @@ describe('AnalyserNode vocal spectrum band mapper', () => {
   });
 });
 
-describe('Tactile soundpack peak normalization', () => {
-  it('boosts quiet switch recordings cleanly without clipping or over-amplifying silence', () => {
+describe("Tactile soundpack peak normalization", () => {
+  it("boosts quiet switch recordings cleanly without clipping or over-amplifying silence", () => {
     const quiet = Float32Array.from([0, 0.083, -0.04, 0.02]);
     expect(computePeakNormGain(quiet, 0.85, 6.0)).toBe(6.0);
 

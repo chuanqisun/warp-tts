@@ -14,8 +14,8 @@
 //   ;;@if <expr> ... [;;@else ...] ;;@endif
 //   ${expr}  (variable substitution & compile-time integer arithmetic: + - * / %)
 
-import fs from 'node:fs';
-import path from 'node:path';
+import fs from "node:fs";
+import path from "node:path";
 
 /**
  * Evaluate a safe compile-time integer expression (supports + - * / % and parentheses).
@@ -29,15 +29,15 @@ function evalIntExpr(rawExpr, env, loc) {
       i++;
       continue;
     }
-    if ('+-*/%()'.includes(ch)) {
-      tokens.push({ type: 'op', val: ch });
+    if ("+-*/%()".includes(ch)) {
+      tokens.push({ type: "op", val: ch });
       i++;
       continue;
     }
     if (/\d/.test(ch)) {
       let j = i;
       while (j < rawExpr.length && /\d/.test(rawExpr[j])) j++;
-      tokens.push({ type: 'num', val: Number(rawExpr.slice(i, j)) });
+      tokens.push({ type: "num", val: Number(rawExpr.slice(i, j)) });
       i = j;
       continue;
     }
@@ -49,10 +49,10 @@ function evalIntExpr(rawExpr, env, loc) {
         throw new Error(`${loc}: undefined variable '${name}' in expression '${rawExpr}'`);
       }
       const v = env[name];
-      if (typeof v === 'number') {
-        tokens.push({ type: 'num', val: v });
+      if (typeof v === "number") {
+        tokens.push({ type: "num", val: v });
       } else if (/^-?\d+$/.test(String(v).trim())) {
-        tokens.push({ type: 'num', val: Number(v) });
+        tokens.push({ type: "num", val: Number(v) });
       } else {
         throw new Error(`${loc}: variable '${name}' ('${v}') is not an integer in '${rawExpr}'`);
       }
@@ -65,39 +65,39 @@ function evalIntExpr(rawExpr, env, loc) {
   let pos = 0;
   function parseExpr() {
     let left = parseTerm();
-    while (pos < tokens.length && tokens[pos].type === 'op' && (tokens[pos].val === '+' || tokens[pos].val === '-')) {
+    while (pos < tokens.length && tokens[pos].type === "op" && (tokens[pos].val === "+" || tokens[pos].val === "-")) {
       const op = tokens[pos++].val;
       const right = parseTerm();
-      left = op === '+' ? left + right : left - right;
+      left = op === "+" ? left + right : left - right;
     }
     return left;
   }
   function parseTerm() {
     let left = parseUnary();
-    while (pos < tokens.length && tokens[pos].type === 'op' && '*/%'.includes(tokens[pos].val)) {
+    while (pos < tokens.length && tokens[pos].type === "op" && "*/%".includes(tokens[pos].val)) {
       const op = tokens[pos++].val;
       const right = parseUnary();
-      if (op === '*') left *= right;
-      else if (op === '/') left = Math.trunc(left / right);
+      if (op === "*") left *= right;
+      else if (op === "/") left = Math.trunc(left / right);
       else left %= right;
     }
     return left;
   }
   function parseUnary() {
-    if (pos < tokens.length && tokens[pos].type === 'op' && tokens[pos].val === '-') {
+    if (pos < tokens.length && tokens[pos].type === "op" && tokens[pos].val === "-") {
       pos++;
       return -parseUnary();
     }
-    if (pos < tokens.length && tokens[pos].type === 'op' && tokens[pos].val === '(') {
+    if (pos < tokens.length && tokens[pos].type === "op" && tokens[pos].val === "(") {
       pos++;
       const v = parseExpr();
-      if (pos >= tokens.length || tokens[pos].val !== ')') {
+      if (pos >= tokens.length || tokens[pos].val !== ")") {
         throw new Error(`${loc}: missing ')' in expression '${rawExpr}'`);
       }
       pos++;
       return v;
     }
-    if (pos < tokens.length && tokens[pos].type === 'num') {
+    if (pos < tokens.length && tokens[pos].type === "num") {
       return tokens[pos++].val;
     }
     throw new Error(`${loc}: invalid expression '${rawExpr}'`);
@@ -118,13 +118,20 @@ function evalCondition(rawCond, env, loc) {
   const lhs = evalIntExpr(m[1], env, loc);
   const rhs = evalIntExpr(m[3], env, loc);
   switch (m[2]) {
-    case '==': return lhs === rhs;
-    case '!=': return lhs !== rhs;
-    case '<':  return lhs < rhs;
-    case '<=': return lhs <= rhs;
-    case '>':  return lhs > rhs;
-    case '>=': return lhs >= rhs;
-    default:   return false;
+    case "==":
+      return lhs === rhs;
+    case "!=":
+      return lhs !== rhs;
+    case "<":
+      return lhs < rhs;
+    case "<=":
+      return lhs <= rhs;
+    case ">":
+      return lhs > rhs;
+    case ">=":
+      return lhs >= rhs;
+    default:
+      return false;
   }
 }
 
@@ -158,14 +165,14 @@ function findMatchingEnd(lines, startIdx, openRe, closeRe, elseRe, loc) {
 function splitArgs(rawArgs) {
   if (!rawArgs.trim()) return [];
   const args = [];
-  let cur = '';
+  let cur = "";
   let depth = 0;
   for (const ch of rawArgs) {
-    if (ch === '(' || ch === '{') depth++;
-    else if (ch === ')' || ch === '}') depth--;
-    if (ch === ',' && depth === 0) {
+    if (ch === "(" || ch === "{") depth++;
+    else if (ch === ")" || ch === "}") depth--;
+    if (ch === "," && depth === 0) {
       args.push(cur.trim());
-      cur = '';
+      cur = "";
     } else {
       cur += ch;
     }
@@ -178,7 +185,7 @@ export function assembleWat(entryPath) {
   const macros = new Map();
   const activeFiles = new Set();
 
-  function processLines(lines, filePath, env, baseIndent = '') {
+  function processLines(lines, filePath, env, baseIndent = "") {
     const out = [];
     const dir = path.dirname(filePath);
 
@@ -196,7 +203,7 @@ export function assembleWat(entryPath) {
           throw new Error(`${loc}: circular include '${m[1]}'`);
         }
         activeFiles.add(incPath);
-        const incLines = fs.readFileSync(incPath, 'utf8').split(/\r?\n/);
+        const incLines = fs.readFileSync(incPath, "utf8").split(/\r?\n/);
         const expanded = processLines(incLines, incPath, env, baseIndent + lineIndent);
         activeFiles.delete(incPath);
         out.push(...expanded);
@@ -212,11 +219,8 @@ export function assembleWat(entryPath) {
         const body = lines.slice(i + 1, endIdx);
         // Strip common leading whitespace from macro body for clean indentation at expansion sites
         const nonEmpty = body.filter((l) => l.trim().length > 0);
-        const minIndent = nonEmpty.reduce(
-          (min, l) => Math.min(min, l.match(/^(\s*)/)[1].length),
-          Infinity,
-        );
-        const dedented = body.map((l) => (l.trim().length ? l.slice(minIndent) : ''));
+        const minIndent = nonEmpty.reduce((min, l) => Math.min(min, l.match(/^(\s*)/)[1].length), Infinity);
+        const dedented = body.map((l) => (l.trim().length ? l.slice(minIndent) : ""));
         macros.set(name, { params, body: dedented, filePath });
         i = endIdx;
         continue;
@@ -232,9 +236,7 @@ export function assembleWat(entryPath) {
         }
         const rawArgs = splitArgs(m[2]);
         if (rawArgs.length !== macro.params.length) {
-          throw new Error(
-            `${loc}: macro '${name}' expects ${macro.params.length} args, got ${rawArgs.length}`,
-          );
+          throw new Error(`${loc}: macro '${name}' expects ${macro.params.length} args, got ${rawArgs.length}`);
         }
         const childEnv = { ...env };
         for (let a = 0; a < macro.params.length; a++) {
@@ -265,19 +267,8 @@ export function assembleWat(entryPath) {
       m = /^;;@if\s+(.+)$/.exec(trimmed);
       if (m) {
         const cond = evalCondition(m[1], env, loc);
-        const { endIdx, elseIdx } = findMatchingEnd(
-          lines,
-          i,
-          /^;;@if\b/,
-          /^;;@endif\s*$/,
-          /^;;@else\s*$/,
-          loc,
-        );
-        const branch = cond
-          ? lines.slice(i + 1, elseIdx === -1 ? endIdx : elseIdx)
-          : elseIdx === -1
-            ? []
-            : lines.slice(elseIdx + 1, endIdx);
+        const { endIdx, elseIdx } = findMatchingEnd(lines, i, /^;;@if\b/, /^;;@endif\s*$/, /^;;@else\s*$/, loc);
+        const branch = cond ? lines.slice(i + 1, elseIdx === -1 ? endIdx : elseIdx) : elseIdx === -1 ? [] : lines.slice(elseIdx + 1, endIdx);
         if (branch.length > 0) {
           out.push(...processLines(branch, filePath, env, baseIndent));
         }
@@ -290,7 +281,7 @@ export function assembleWat(entryPath) {
       }
 
       const interpolated = interpolate(rawLine, env, loc);
-      out.push(interpolated.trim().length > 0 ? baseIndent + interpolated : '');
+      out.push(interpolated.trim().length > 0 ? baseIndent + interpolated : "");
     }
 
     return out;
@@ -298,10 +289,10 @@ export function assembleWat(entryPath) {
 
   const absEntry = path.resolve(entryPath);
   activeFiles.add(absEntry);
-  const entryLines = fs.readFileSync(absEntry, 'utf8').split(/\r?\n/);
-  const result = processLines(entryLines, absEntry, {}, '');
+  const entryLines = fs.readFileSync(absEntry, "utf8").split(/\r?\n/);
+  const result = processLines(entryLines, absEntry, {}, "");
   activeFiles.delete(absEntry);
-  return result.join('\n') + '\n';
+  return result.join("\n") + "\n";
 }
 
 // CLI entrypoint
@@ -310,20 +301,20 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   let outPath = null;
   let inPath = null;
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '-o' || args[i] === '--out') {
+    if (args[i] === "-o" || args[i] === "--out") {
       outPath = args[++i];
     } else if (!inPath) {
       inPath = args[i];
     }
   }
   if (!inPath) {
-    console.error('Usage: node scripts/wat-assemble.mjs <entry.wat> [-o out.wat]');
+    console.error("Usage: node scripts/wat-assemble.mjs <entry.wat> [-o out.wat]");
     process.exit(1);
   }
   const assembled = assembleWat(inPath);
   if (outPath) {
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
-    fs.writeFileSync(outPath, assembled, 'utf8');
+    fs.writeFileSync(outPath, assembled, "utf8");
   } else {
     process.stdout.write(assembled);
   }

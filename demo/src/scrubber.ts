@@ -1,18 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Demo App: Live Single-Sentence Speech Scrubber built cleanly atop SpeechSynthesizer + AudioPlayer
 
-import { DEFAULT_SEED, type SpeechSynthesizer, type WordTiming } from 'warp-tts/engine';
-import type { AudioPlayer, AudioTimeline, TimelinePosition } from 'warp-tts/player';
-import {
-  concatFloat32,
-  mapTimingsToWords,
-  nowMs,
-  refineSeekOnsets,
-  type MappedWordTiming,
-} from './alignment.ts';
-import { segmentDocument, type SegmentedDocument, type SentenceSegment } from './segmenter.ts';
+import { DEFAULT_SEED, type SpeechSynthesizer, type WordTiming } from "warp-tts/engine";
+import type { AudioPlayer, AudioTimeline, TimelinePosition } from "warp-tts/player";
+import { concatFloat32, mapTimingsToWords, nowMs, refineSeekOnsets, type MappedWordTiming } from "./alignment.ts";
+import { segmentDocument, type SegmentedDocument, type SentenceSegment } from "./segmenter.ts";
 
-export type ScrubberMode = 'idle' | 'reading' | 'catching-up' | 'warping' | 'seeking';
+export type ScrubberMode = "idle" | "reading" | "catching-up" | "warping" | "seeking";
 
 export interface ScrubberVisualState {
   playheadWordIndex: number;
@@ -34,7 +28,7 @@ export interface ScrubberOptions {
 }
 
 /** Minimal slice of `AudioPlayer` needed by demo controllers (also easy to mock in unit tests). */
-export type TimelineHost = Pick<AudioPlayer, 'createTimeline'>;
+export type TimelineHost = Pick<AudioPlayer, "createTimeline">;
 
 /**
  * Live sentence-on-demand speech scrubber.
@@ -70,7 +64,7 @@ export class SpeechScrubber {
   private targetWordIndex = -1;
   private liveRate: number;
   private playing = false;
-  private mode: ScrubberMode = 'idle';
+  private mode: ScrubberMode = "idle";
   private lastLatencyMs = 0;
   private synthSeq = 0;
 
@@ -81,7 +75,7 @@ export class SpeechScrubber {
     this.liveRate = this.baseRate;
     this.crossfadeMs = options.crossfadeMs ?? 16;
     this.seed = options.seed ?? DEFAULT_SEED;
-    this.locale = options.locale ?? 'en';
+    this.locale = options.locale ?? "en";
     this.onState = options.onState;
   }
 
@@ -125,12 +119,12 @@ export class SpeechScrubber {
       if (immediate) {
         this.playheadWordIndex = wordIndex;
         this.targetWordIndex = -1;
-        this.mode = 'reading';
+        this.mode = "reading";
         this.liveRate = this.baseRate;
         this.timeline.seek(0, seekSample, { crossfadeMs: this.crossfadeMs, rate: this.baseRate });
       } else {
         this.targetWordIndex = wordIndex;
-        this.mode = wordIndex === this.playheadWordIndex ? 'reading' : 'catching-up';
+        this.mode = wordIndex === this.playheadWordIndex ? "reading" : "catching-up";
         this.timeline.glideTo(0, seekSample, { crossfadeMs: this.crossfadeMs, rate: this.baseRate });
       }
       this.emitState();
@@ -157,7 +151,7 @@ export class SpeechScrubber {
 
     if (!this.playing) {
       this.playheadWordIndex = wordIndex;
-      this.mode = 'seeking';
+      this.mode = "seeking";
     } else {
       this.targetWordIndex = wordIndex;
     }
@@ -176,7 +170,7 @@ export class SpeechScrubber {
     this.targetWordIndex = -1;
     this.liveRate = this.baseRate;
     this.playing = false;
-    this.mode = 'idle';
+    this.mode = "idle";
     this.emitState();
   }
 
@@ -223,8 +217,7 @@ export class SpeechScrubber {
 
         if (!activeTl) {
           const targetWord =
-            this.inFlightTargetWord >= sentence.firstWordIndex &&
-            this.inFlightTargetWord <= sentence.lastWordIndex
+            this.inFlightTargetWord >= sentence.firstWordIndex && this.inFlightTargetWord <= sentence.lastWordIndex
               ? this.inFlightTargetWord
               : sentence.firstWordIndex;
           const targetTiming = findTiming(mappedTimings, targetWord);
@@ -253,7 +246,7 @@ export class SpeechScrubber {
           this.playheadWordIndex = targetWord;
           this.targetWordIndex = -1;
           this.playing = true;
-          this.mode = 'reading';
+          this.mode = "reading";
           this.liveRate = this.baseRate;
           this.lastLatencyMs = Math.max(0.1, nowMs() - this.inFlightTriggerMs);
           this.synthSeq++;
@@ -289,10 +282,10 @@ export class SpeechScrubber {
     const wordIdx = findWordAtSample(this.liveTimings, pos.sample);
     if (wordIdx >= 0) this.playheadWordIndex = wordIdx;
 
-    if (pos.warping) this.mode = 'warping';
-    else if (pos.chasing) this.mode = 'catching-up';
+    if (pos.warping) this.mode = "warping";
+    else if (pos.chasing) this.mode = "catching-up";
     else {
-      this.mode = 'reading';
+      this.mode = "reading";
       if (this.inFlightSentenceIdx < 0) this.targetWordIndex = -1;
     }
     this.emitState();
@@ -306,7 +299,7 @@ export class SpeechScrubber {
       return;
     }
     this.playing = false;
-    this.mode = 'idle';
+    this.mode = "idle";
     this.targetWordIndex = -1;
     this.liveRate = this.baseRate;
     this.emitState();

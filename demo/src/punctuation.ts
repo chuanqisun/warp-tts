@@ -2,57 +2,57 @@
 // Demo App Only: Common English punctuation and symbol spoken mappings + live-type tokenizer.
 // Kept strictly inside demo/ so the core speech engine library stays pure.
 
-import { segmentWords, type SegmentedDocument, type SentenceSegment, type WordSegment } from './segmenter.ts';
+import { segmentWords, type SegmentedDocument, type SentenceSegment, type WordSegment } from "./segmenter.ts";
 
 /**
  * Spoken names for common English punctuation marks and basic symbols when typed live.
  * Compound words like "back slash" and "back tick" are spaced for crisp G2P pronunciation.
  */
 export const SPOKEN_PUNCTUATION: Readonly<Record<string, string>> = {
-  '.': 'period',
-  '?': 'question mark',
-  '!': 'exclamation mark',
-  ',': 'comma',
-  ';': 'semicolon',
-  ':': 'colon',
-  '"': 'quote',
-  '\u201c': 'quote',
-  '\u201d': 'quote',
-  "'": 'quote',
-  '\u2018': 'quote',
-  '\u2019': 'quote',
-  '(': 'open parenthesis',
-  ')': 'close parenthesis',
-  '[': 'open bracket',
-  ']': 'close bracket',
-  '{': 'open brace',
-  '}': 'close brace',
-  '-': 'dash',
-  '\u2013': 'en dash',
-  '\u2014': 'em dash',
-  '_': 'underscore',
-  '/': 'slash',
-  '\\': 'back slash',
-  '|': 'pipe',
-  '@': 'at',
-  '#': 'hash',
-  '$': 'dollar',
-  '%': 'percent',
-  '&': 'ampersand',
-  '*': 'asterisk',
-  '+': 'plus',
-  '=': 'equals',
-  '<': 'less than',
-  '>': 'greater than',
-  '~': 'tilde',
-  '^': 'caret',
-  '`': 'back tick',
-  '\u2026': 'ellipsis',
-  '\u20ac': 'euro',
-  '\u00a3': 'pound',
-  '\u00a5': 'yen',
-  '\u00a9': 'copyright',
-  '\u00b0': 'degrees',
+  ".": "period",
+  "?": "question mark",
+  "!": "exclamation mark",
+  ",": "comma",
+  ";": "semicolon",
+  ":": "colon",
+  '"': "quote",
+  "\u201c": "quote",
+  "\u201d": "quote",
+  "'": "quote",
+  "\u2018": "quote",
+  "\u2019": "quote",
+  "(": "open parenthesis",
+  ")": "close parenthesis",
+  "[": "open bracket",
+  "]": "close bracket",
+  "{": "open brace",
+  "}": "close brace",
+  "-": "dash",
+  "\u2013": "en dash",
+  "\u2014": "em dash",
+  _: "underscore",
+  "/": "slash",
+  "\\": "back slash",
+  "|": "pipe",
+  "@": "at",
+  "#": "hash",
+  $: "dollar",
+  "%": "percent",
+  "&": "ampersand",
+  "*": "asterisk",
+  "+": "plus",
+  "=": "equals",
+  "<": "less than",
+  ">": "greater than",
+  "~": "tilde",
+  "^": "caret",
+  "`": "back tick",
+  "\u2026": "ellipsis",
+  "\u20ac": "euro",
+  "\u00a3": "pound",
+  "\u00a5": "yen",
+  "\u00a9": "copyright",
+  "\u00b0": "degrees",
 };
 
 const APOSTROPHE_RE = /^['\u2018\u2019]$/;
@@ -71,19 +71,15 @@ export function isApostropheChar(ch: string): boolean {
  * Returns true when an apostrophe at `charIndex` in `text` acts as a word-internal contraction
  * or possessive (e.g. `don't`, `it's`, `Warp's`) rather than a standalone quote trigger.
  */
-export function isContractionApostrophe(
-  text: string,
-  charIndex: number,
-  assumeTrailingContraction = false,
-): boolean {
+export function isContractionApostrophe(text: string, charIndex: number, assumeTrailingContraction = false): boolean {
   const ch = text[charIndex];
   if (!ch || !isApostropheChar(ch)) return false;
-  const prev = charIndex > 0 ? text[charIndex - 1] : '';
-  const next = charIndex + 1 < text.length ? text[charIndex + 1] : '';
+  const prev = charIndex > 0 ? text[charIndex - 1] : "";
+  const next = charIndex + 1 < text.length ? text[charIndex + 1] : "";
   if (!WORD_CHAR_RE.test(prev)) return false;
   if (WORD_CHAR_RE.test(next)) return true;
   // While actively typing right after a letter (`don'|`), hold the apostrophe in case a letter follows
-  return assumeTrailingContraction && (next === '' || !/\s/.test(next));
+  return assumeTrailingContraction && (next === "" || !/\s/.test(next));
 }
 
 export function getSpokenSymbol(ch: string): string | undefined {
@@ -116,7 +112,7 @@ export interface LiveTypeDocument extends SegmentedDocument {
  * - Marks every recognized punctuation mark and basic symbol with `isWordLike: true` and
  *   `isSymbol: true` so the existing floating highlight pill seamlessly tracks spoken symbols too.
  */
-export function segmentLiveTypeDocument(text: string, locale = 'en'): LiveTypeDocument {
+export function segmentLiveTypeDocument(text: string, locale = "en"): LiveTypeDocument {
   const baseSegments = segmentWords(text, locale);
   const outSegments: LiveTypeSegment[] = [];
   const tokens: LiveTypeSegment[] = [];
@@ -145,10 +141,7 @@ export function segmentLiveTypeDocument(text: string, locale = 'en'): LiveTypeDo
           tokens.push(seg);
         } else {
           // Handle trailing standalone apostrophe like `dogs' ` -> keep `dogs` + `'` separate if followed by non-letter
-          const trimmedApostrophe =
-            piece.length > 1 &&
-            isApostropheChar(piece[piece.length - 1]) &&
-            !WORD_CHAR_RE.test(text[cursor + piece.length] ?? '');
+          const trimmedApostrophe = piece.length > 1 && isApostropheChar(piece[piece.length - 1]) && !WORD_CHAR_RE.test(text[cursor + piece.length] ?? "");
           if (trimmedApostrophe) {
             const wordPart = piece.slice(0, -1);
             const apChar = piece[piece.length - 1];
@@ -267,7 +260,7 @@ export function segmentLiveTypeDocument(text: string, locale = 'en'): LiveTypeDo
     for (let i = 0; i < tokens.length; i++) {
       if (i > runStart) {
         const gap = text.slice(tokens[i - 1].end, tokens[i].index);
-        if (gap.includes('\n')) {
+        if (gap.includes("\n")) {
           flushRun(i);
           runStart = i;
         }

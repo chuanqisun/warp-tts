@@ -2,7 +2,7 @@
 // Subpath entry `warp-tts/player`: Pure Web Audio PCM Streaming & WSOLA Timeline Player
 // Zero coupling to SpeechEngine, WASM, or TTS concepts.
 
-import { PCM_WORKLET_CODE, PCM_WORKLET_NAME } from './worklet-processor.js';
+import { PCM_WORKLET_CODE, PCM_WORKLET_NAME } from "./worklet-processor.js";
 
 const DEFAULT_SOURCE_SAMPLE_RATE = 24000;
 const DEFAULT_TARGET_BUFFER_MS = 250;
@@ -72,24 +72,19 @@ export interface SeekOptions {
 }
 
 type WorkletOutboundMessage =
-  | { type: 'state'; playing: boolean; bufferedMs: number; seq?: number }
-  | { type: 'buffer'; bufferedMs: number; seq: number }
-  | ({ type: 'timelinePosition'; timelineId: number } & TimelinePosition)
-  | { type: 'timelineEnded'; timelineId: number }
-  | { type: 'timelineNeedSegment'; timelineId: number; segmentIndex: number };
+  | { type: "state"; playing: boolean; bufferedMs: number; seq?: number }
+  | { type: "buffer"; bufferedMs: number; seq: number }
+  | ({ type: "timelinePosition"; timelineId: number } & TimelinePosition)
+  | { type: "timelineEnded"; timelineId: number }
+  | { type: "timelineNeedSegment"; timelineId: number; segmentIndex: number };
 
 function transferBuffer(samples: Float32Array, transfer: boolean): [Float32Array, Transferable[]] {
-  const payload =
-    transfer && samples.byteOffset === 0 && samples.byteLength === samples.buffer.byteLength
-      ? samples
-      : samples.slice();
+  const payload = transfer && samples.byteOffset === 0 && samples.byteLength === samples.buffer.byteLength ? samples : samples.slice();
   return [payload, [payload.buffer]];
 }
 
 function unwrapFrame(frame: PcmFrame, fallbackRate: number): { pcm: Float32Array; sampleRate: number } {
-  return frame instanceof Float32Array
-    ? { pcm: frame, sampleRate: fallbackRate }
-    : { pcm: frame.pcm, sampleRate: frame.sampleRate ?? fallbackRate };
+  return frame instanceof Float32Array ? { pcm: frame, sampleRate: fallbackRate } : { pcm: frame.pcm, sampleRate: frame.sampleRate ?? fallbackRate };
 }
 
 const clampRate = (rate: number): number => Math.max(0.45, Math.min(4.5, rate));
@@ -126,7 +121,7 @@ export class AudioTimeline {
     const [payload, xfer] = transferBuffer(pcm, options.transfer ?? false);
     this.player._post(
       {
-        type: 'timelineAppend',
+        type: "timelineAppend",
         timelineId: this.id,
         segmentIndex: index,
         samples: payload,
@@ -139,13 +134,13 @@ export class AudioTimeline {
 
   seek(segmentIndex: number, sample: number, options: SeekOptions = {}): void {
     if (this.active) {
-      this.player._target(this.id, segmentIndex, sample, 'snap', options.crossfadeMs ?? this.defaultCrossfadeMs, options.rate);
+      this.player._target(this.id, segmentIndex, sample, "snap", options.crossfadeMs ?? this.defaultCrossfadeMs, options.rate);
     }
   }
 
   glideTo(segmentIndex: number, sample: number, options: SeekOptions = {}): void {
     if (this.active) {
-      this.player._target(this.id, segmentIndex, sample, 'glide', options.crossfadeMs ?? this.defaultCrossfadeMs, options.rate);
+      this.player._target(this.id, segmentIndex, sample, "glide", options.crossfadeMs ?? this.defaultCrossfadeMs, options.rate);
     }
   }
 
@@ -253,7 +248,7 @@ export class AudioPlayer {
     return this.ctx?.sampleRate ?? this.sourceSampleRate;
   }
   get isReady(): boolean {
-    return this.initialized && this.ctx?.state === 'running';
+    return this.initialized && this.ctx?.state === "running";
   }
   get hasWorklet(): boolean {
     return this.workletNode !== null;
@@ -274,7 +269,7 @@ export class AudioPlayer {
   async unlock(): Promise<void> {
     if (!this.initPromise) this.initPromise = this.initAudio();
     await this.initPromise;
-    if (this.ctx && this.ctx.state !== 'running') await this.ctx.resume();
+    if (this.ctx && this.ctx.state !== "running") await this.ctx.resume();
   }
 
   /**
@@ -287,7 +282,7 @@ export class AudioPlayer {
     await this.unlock();
     if (gen !== this.playGeneration) return;
 
-    if (source instanceof Float32Array || ('pcm' in source && source.pcm instanceof Float32Array)) {
+    if (source instanceof Float32Array || ("pcm" in source && source.pcm instanceof Float32Array)) {
       const { pcm, sampleRate } = unwrapFrame(source, this.sourceSampleRate);
       this.enqueue(pcm, { sampleRate });
       return;
@@ -295,7 +290,7 @@ export class AudioPlayer {
 
     const rawTarget = options.targetBufferMs ?? DEFAULT_TARGET_BUFFER_MS;
     const targetMs = rawTarget > 0 && Number.isFinite(rawTarget) ? rawTarget : 0;
-    this.workletNode?.port.postMessage({ type: 'setLowWater', lowWaterMs: targetMs });
+    this.workletNode?.port.postMessage({ type: "setLowWater", lowWaterMs: targetMs });
 
     const feed = async (frame: PcmFrame): Promise<void> => {
       const { pcm, sampleRate } = unwrapFrame(frame, this.sourceSampleRate);
@@ -304,7 +299,7 @@ export class AudioPlayer {
       if (targetMs > 0 && gen === this.playGeneration) await this.waitForBufferRoom(gen, targetMs);
     };
 
-    if (typeof (source as ReadableStream<PcmFrame>).getReader === 'function') {
+    if (typeof (source as ReadableStream<PcmFrame>).getReader === "function") {
       const reader = (source as ReadableStream<PcmFrame>).getReader();
       try {
         while (gen === this.playGeneration) {
@@ -333,7 +328,7 @@ export class AudioPlayer {
       const seq = ++this.pushSeq;
       this.queueBufferedMs += (pcm.length / rate) * 1000;
       const [payload, xfer] = transferBuffer(pcm, options.transfer ?? false);
-      this.workletNode.port.postMessage({ type: 'push', samples: payload, seq }, xfer);
+      this.workletNode.port.postMessage({ type: "push", samples: payload, seq }, xfer);
       return;
     }
 
@@ -361,7 +356,7 @@ export class AudioPlayer {
     this.queueBufferedMs = 0;
     this.wakeBufferWaiter();
     this.stopFallback(true);
-    this.workletNode?.port.postMessage({ type: 'clear', fadeMs });
+    this.workletNode?.port.postMessage({ type: "clear", fadeMs });
   }
 
   /** Create a scoped addressable multi-segment timeline (superseding any previous timeline cleanly). */
@@ -381,7 +376,7 @@ export class AudioPlayer {
     this.fallbackSegIdx = -1;
 
     if (this.workletNode) {
-      this.workletNode.port.postMessage({ type: 'timelineReset', timelineId: id, segments, rate, crossfadeMs });
+      this.workletNode.port.postMessage({ type: "timelineReset", timelineId: id, segments, rate, crossfadeMs });
     } else {
       this.stopFallback(false);
     }
@@ -440,15 +435,15 @@ export class AudioPlayer {
     if (index >= 0 && index < this.fallbackSegments.length) this.fallbackSegments[index] = pcm;
     if (!this.workletNode) return;
     const [payload, xfer] = transferBuffer(pcm, transfer);
-    this._post({ type: 'timelineSegment', timelineId: id, segmentIndex: index, samples: payload, final }, xfer);
+    this._post({ type: "timelineSegment", timelineId: id, segmentIndex: index, samples: payload, final }, xfer);
   }
 
   /** @internal */
-  _target(id: number, segmentIndex: number, sample: number, mode: 'glide' | 'snap', crossfadeMs: number, rate?: number): void {
+  _target(id: number, segmentIndex: number, sample: number, mode: "glide" | "snap", crossfadeMs: number, rate?: number): void {
     if (!this.initialized || !this.ctx) return;
     if (this.workletNode) {
       this._post({
-        type: 'timelineTarget',
+        type: "timelineTarget",
         timelineId: id,
         segmentIndex,
         sample: Math.max(0, Math.round(sample)),
@@ -466,7 +461,7 @@ export class AudioPlayer {
   /** @internal */
   _setTimelineRate(id: number, rate: number): void {
     this.fallbackRate = clampRate(rate);
-    if (this.workletNode) this._post({ type: 'timelineSetRate', timelineId: id, rate });
+    if (this.workletNode) this._post({ type: "timelineSetRate", timelineId: id, rate });
     else if (this.fallbackSource && this.ctx) {
       this.fallbackSource.playbackRate.setTargetAtTime(this.fallbackRate, this.ctx.currentTime, 0.02);
     }
@@ -475,7 +470,7 @@ export class AudioPlayer {
   /** @internal */
   _stopTimeline(id: number, fadeMs: number): void {
     this.stopFallback(false);
-    this._post({ type: 'timelineStop', timelineId: id, fadeMs });
+    this._post({ type: "timelineStop", timelineId: id, fadeMs });
   }
 
   // ---- Audio Graph Initialization & Fallback ----
@@ -483,25 +478,23 @@ export class AudioPlayer {
   private async initAudio(): Promise<void> {
     let ctx = this.externalCtx;
     if (!ctx) {
-      const AudioCtx =
-        globalThis.AudioContext ??
-        (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) throw new Error('Web Audio API (AudioContext) is not available in this environment.');
+      const AudioCtx = globalThis.AudioContext ?? (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) throw new Error("Web Audio API (AudioContext) is not available in this environment.");
       ctx = new AudioCtx();
     }
     this.ctx = ctx;
 
     // Trigger resume() synchronously inside the gesture call stack before any await (iOS/WebKit).
-    const initialResume = ctx.state !== 'running' ? ctx.resume().catch(() => {}) : null;
+    const initialResume = ctx.state !== "running" ? ctx.resume().catch(() => {}) : null;
 
     const gain = ctx.createGain();
     gain.gain.value = this._muted ? 0 : this._volume;
     gain.connect(this.customDestination ?? ctx.destination);
     this.gainNode = gain;
 
-    if (ctx.audioWorklet && typeof AudioWorkletNode === 'function') {
+    if (ctx.audioWorklet && typeof AudioWorkletNode === "function") {
       try {
-        this.workletBlobUrl = URL.createObjectURL(new Blob([PCM_WORKLET_CODE], { type: 'application/javascript' }));
+        this.workletBlobUrl = URL.createObjectURL(new Blob([PCM_WORKLET_CODE], { type: "application/javascript" }));
         await ctx.audioWorklet.addModule(this.workletBlobUrl);
         const node = new AudioWorkletNode(ctx, PCM_WORKLET_NAME, {
           numberOfInputs: 0,
@@ -510,22 +503,22 @@ export class AudioPlayer {
           processorOptions: { sourceSampleRate: this.sourceSampleRate },
         });
         node.port.onmessage = ({ data: msg }: MessageEvent<WorkletOutboundMessage>) => {
-          if (!msg || typeof msg !== 'object') return;
-          if (msg.type === 'buffer') {
+          if (!msg || typeof msg !== "object") return;
+          if (msg.type === "buffer") {
             if (msg.seq === this.pushSeq) {
               this.queueBufferedMs = msg.bufferedMs;
               this.wakeBufferWaiter();
             }
-          } else if (msg.type === 'state') {
+          } else if (msg.type === "state") {
             if (msg.seq === this.pushSeq) {
               this.queueBufferedMs = msg.bufferedMs;
               if (!msg.playing) this.wakeBufferWaiter();
             }
             this.emitState({ playing: msg.playing, bufferedMs: msg.bufferedMs });
           } else if (msg.timelineId === this.activeTimelineId) {
-            if (msg.type === 'timelinePosition') this.activeTimeline?._emitPosition(msg);
-            else if (msg.type === 'timelineEnded') this.activeTimeline?._emitEnded();
-            else if (msg.type === 'timelineNeedSegment') this.activeTimeline?._emitNeedSegment(msg.segmentIndex);
+            if (msg.type === "timelinePosition") this.activeTimeline?._emitPosition(msg);
+            else if (msg.type === "timelineEnded") this.activeTimeline?._emitEnded();
+            else if (msg.type === "timelineNeedSegment") this.activeTimeline?._emitNeedSegment(msg.segmentIndex);
           }
         };
         node.connect(gain);
@@ -624,10 +617,7 @@ export class AudioPlayer {
 
     this.fallbackTimer = setInterval(() => {
       if (!this.ctx || !this.fallbackSource) return;
-      const sample = Math.min(
-        samples.length,
-        Math.round(clamped + (this.ctx.currentTime - startCtxTime) * this.sourceSampleRate * this.fallbackRate),
-      );
+      const sample = Math.min(samples.length, Math.round(clamped + (this.ctx.currentTime - startCtxTime) * this.sourceSampleRate * this.fallbackRate));
       this.activeTimeline?._emitPosition({
         segmentIndex: this.fallbackSegIdx,
         sample,

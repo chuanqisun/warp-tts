@@ -12,11 +12,9 @@ import {
   type TextInput,
   type UnitSynthesizer,
   type WordTiming,
-} from './types.js';
+} from "./types.js";
 
-const ABBREV = new Set([
-  'dr', 'mr', 'mrs', 'ms', 'prof', 'sr', 'jr', 'st', 'vs', 'etc', 'inc', 'ltd', 'co', 'eg', 'ie', 'fig', 'no', 'vol',
-]);
+const ABBREV = new Set(["dr", "mr", "mrs", "ms", "prof", "sr", "jr", "st", "vs", "etc", "inc", "ltd", "co", "eg", "ie", "fig", "no", "vol"]);
 const WORD_RE = /[\p{L}\p{N}]/u;
 const TERM_RE = /[.!?]\s*$/;
 const PUNCT_RE = /[.!?,;:]\s*$/;
@@ -25,12 +23,7 @@ const PRE_ROLL = Math.round(SAMPLE_RATE * 0.008); // 8 ms
 const XFADE = Math.round(SAMPLE_RATE * 0.007); // 7 ms equal-power crossfade
 const TILE = 1536; // 64 ms output tile
 
-export function makeSynthesizeResult(
-  pcm: Float32Array,
-  pcm16: Int16Array,
-  timings: WordTiming[],
-  computeMs: number,
-): SynthesizeResult {
+export function makeSynthesizeResult(pcm: Float32Array, pcm16: Int16Array, timings: WordTiming[], computeMs: number): SynthesizeResult {
   const audioSec = pcm.length / SAMPLE_RATE;
   return {
     pcm,
@@ -49,14 +42,14 @@ export function findSentenceBreak(buf: string, allowEof = false): number {
   const n = buf.length;
   for (let i = 0; i < n; i++) {
     const ch = buf[i];
-    if (ch === '\n') {
+    if (ch === "\n") {
       let end = i + 1;
-      while (end < n && (buf[end] === '\n' || buf[end] === '\r')) end++;
+      while (end < n && (buf[end] === "\n" || buf[end] === "\r")) end++;
       return end;
     }
-    if (ch !== '.' && ch !== '!' && ch !== '?') continue;
+    if (ch !== "." && ch !== "!" && ch !== "?") continue;
     let j = i;
-    while (j + 1 < n && (buf[j + 1] === '.' || buf[j + 1] === '!' || buf[j + 1] === '?')) j++;
+    while (j + 1 < n && (buf[j + 1] === "." || buf[j + 1] === "!" || buf[j + 1] === "?")) j++;
     let after = j + 1;
     while (after < n && `'"\')]`.includes(buf[after])) after++;
     const atEnd = after >= n;
@@ -64,14 +57,14 @@ export function findSentenceBreak(buf: string, allowEof = false): number {
       i = j;
       continue;
     }
-    if (ch === '.' && j === i) {
+    if (ch === "." && j === i) {
       if (i > 0 && /\d/.test(buf[i - 1]) && after < n && /\d/.test(buf[after])) continue;
       let ws = i - 1;
       while (ws >= 0 && /[A-Za-z]/.test(buf[ws])) ws--;
       const word = buf.slice(ws + 1, i).toLowerCase();
       if (word.length === 1 || ABBREV.has(word)) continue;
     }
-    while (after < n && buf[after] === ' ') after++;
+    while (after < n && buf[after] === " ") after++;
     return after;
   }
   return -1;
@@ -86,7 +79,7 @@ export function* splitLongText(text: string, maxChars = 500): Generator<{ text: 
     yield { text: trimmed, charOffset: lead };
     return;
   }
-  for (let pos = 0, n = trimmed.length; pos < n; ) {
+  for (let pos = 0, n = trimmed.length; pos < n;) {
     while (pos < n && /\s/.test(trimmed[pos])) pos++;
     if (pos >= n) break;
     const winEnd = Math.min(n, pos + maxChars + 200);
@@ -98,7 +91,7 @@ export function* splitLongText(text: string, maxChars = 500): Generator<{ text: 
       pos += cut;
       continue;
     }
-    const end = pos + maxChars >= n ? n : Math.max(pos + 1, trimmed.lastIndexOf(' ', pos + maxChars));
+    const end = pos + maxChars >= n ? n : Math.max(pos + 1, trimmed.lastIndexOf(" ", pos + maxChars));
     const seg = trimmed.slice(pos, end > pos ? end : pos + maxChars).trim();
     if (seg) yield { text: seg, charOffset: lead + pos };
     pos = end > pos ? end + 1 : pos + maxChars;
@@ -140,7 +133,7 @@ function findPhoneticValley(pcm: Float32Array, prevEnd: number, nextStart: numbe
 
 function streamUnit(synth: SpeechSynthesizer, text: string, opts: { seed: number; signal: AbortSignal }) {
   const u = synth as Partial<UnitSynthesizer>;
-  return typeof u._streamUnit === 'function' ? u._streamUnit(text, opts) : synth.stream(text, opts);
+  return typeof u._streamUnit === "function" ? u._streamUnit(text, opts) : synth.stream(text, opts);
 }
 
 /**
@@ -160,7 +153,7 @@ export class SpeechStream implements AsyncIterable<AudioChunk> {
   private readonly externalSignal?: AbortSignal;
   private readonly onExternalAbort: () => void;
 
-  private textBuffer = '';
+  private textBuffer = "";
   private generation = 0;
   private utteranceSeq = 0;
   private currentAbort: AbortController | null = null;
@@ -214,7 +207,7 @@ export class SpeechStream implements AsyncIterable<AudioChunk> {
     this.onExternalAbort = () => this.close();
     if (this.externalSignal) {
       if (this.externalSignal.aborted) this.close();
-      else this.externalSignal.addEventListener('abort', this.onExternalAbort, { once: true });
+      else this.externalSignal.addEventListener("abort", this.onExternalAbort, { once: true });
     }
   }
 
@@ -238,7 +231,7 @@ export class SpeechStream implements AsyncIterable<AudioChunk> {
 
   cancel(): void {
     this.generation++;
-    this.textBuffer = '';
+    this.textBuffer = "";
     this.flushRequested = false;
     this.sentenceCtxWords = [];
     this.tailOverlap = null;
@@ -254,14 +247,14 @@ export class SpeechStream implements AsyncIterable<AudioChunk> {
     this.closed = true;
     this.ended = true;
     this.cancel();
-    this.externalSignal?.removeEventListener('abort', this.onExternalAbort);
+    this.externalSignal?.removeEventListener("abort", this.onExternalAbort);
     const it = this.pullIter;
     this.pullIter = null;
     if (it) void it.return();
   }
 
   async pipeFrom(source: AsyncIterable<string> | ReadableStream<string>): Promise<void> {
-    if (typeof (source as ReadableStream<string>).getReader === 'function') {
+    if (typeof (source as ReadableStream<string>).getReader === "function") {
       const reader = (source as ReadableStream<string>).getReader();
       try {
         while (!this.closed) {
@@ -301,7 +294,7 @@ export class SpeechStream implements AsyncIterable<AudioChunk> {
   }
 
   private popNextUnit(): { text: string; endsSentence: boolean; endsClause: boolean } | null {
-    this.textBuffer = this.textBuffer.replace(/^[ \t]+/, '');
+    this.textBuffer = this.textBuffer.replace(/^[ \t]+/, "");
     if (!this.textBuffer) return null;
 
     const sentCut = findSentenceBreak(this.textBuffer, false);
@@ -313,7 +306,7 @@ export class SpeechStream implements AsyncIterable<AudioChunk> {
 
     if (this.ended || this.flushRequested) {
       const text = this.textBuffer.trim();
-      this.textBuffer = '';
+      this.textBuffer = "";
       this.flushRequested = false;
       if (!text || !WORD_RE.test(text)) return null;
       return {
@@ -334,19 +327,15 @@ export class SpeechStream implements AsyncIterable<AudioChunk> {
       if (WORD_RE.test(text)) return { text, endsSentence: false, endsClause: true };
     }
 
-    const lastWs = Math.max(
-      this.textBuffer.lastIndexOf(' '),
-      this.textBuffer.lastIndexOf('\t'),
-      this.textBuffer.lastIndexOf('\r'),
-    );
+    const lastWs = Math.max(this.textBuffer.lastIndexOf(" "), this.textBuffer.lastIndexOf("\t"), this.textBuffer.lastIndexOf("\r"));
     if (lastWs > 0) {
       const head = this.textBuffer.slice(0, lastWs).trim();
       const wc = countWords(head);
       if (wc >= (this.sentenceCtxWords.length > 0 ? 1 : this.minWords)) {
         if (wc > 36) {
           const words = head.split(/\s+/);
-          this.textBuffer = `${words.slice(36).join(' ')}${this.textBuffer.slice(lastWs)}`;
-          return { text: words.slice(0, 36).join(' '), endsSentence: false, endsClause: false };
+          this.textBuffer = `${words.slice(36).join(" ")}${this.textBuffer.slice(lastWs)}`;
+          return { text: words.slice(0, 36).join(" "), endsSentence: false, endsClause: false };
         }
         this.textBuffer = this.textBuffer.slice(lastWs + 1);
         return { text: head, endsSentence: false, endsClause: false };
@@ -380,7 +369,7 @@ export class SpeechStream implements AsyncIterable<AudioChunk> {
             yield chunk;
           }
         } else {
-          const prefix = hasLeft ? `${this.sentenceCtxWords.join(' ')} ` : '';
+          const prefix = hasLeft ? `${this.sentenceCtxWords.join(" ")} ` : "";
           const synthText = needsAnchor ? `${prefix}${unit.text} to` : `${prefix}${unit.text}`;
           const c0 = prefix.length;
           const c1 = c0 + unit.text.length;
@@ -436,10 +425,7 @@ export class SpeechStream implements AsyncIterable<AudioChunk> {
           let s1 = full.length;
           let nextOverlap: Float32Array | null = null;
           if (ai >= 0) {
-            s1 = Math.max(
-              s0,
-              Math.min(full.length, findPhoneticValley(full, timings[li].endSample, timings[ai].startSample, timings[ai].endSample)),
-            );
+            s1 = Math.max(s0, Math.min(full.length, findPhoneticValley(full, timings[li].endSample, timings[ai].startSample, timings[ai].endSample)));
             const avail = Math.min(XFADE, full.length - s1);
             if (avail > 0) {
               nextOverlap = new Float32Array(XFADE);
@@ -496,12 +482,8 @@ export class SpeechStream implements AsyncIterable<AudioChunk> {
 }
 
 /** Unified streaming helper shared by `SpeechEngine.stream()` and `WorkerClient.stream()`. */
-export async function* streamText(
-  synth: UnitSynthesizer,
-  input: TextInput,
-  options: StreamOptions = {},
-): AsyncGenerator<AudioChunk, void, void> {
-  if (typeof input === 'string') {
+export async function* streamText(synth: UnitSynthesizer, input: TextInput, options: StreamOptions = {}): AsyncGenerator<AudioChunk, void, void> {
+  if (typeof input === "string") {
     const signal = options.signal;
     if (signal?.aborted) return;
     const baseSeed = (options.seed ?? DEFAULT_SEED) >>> 0;

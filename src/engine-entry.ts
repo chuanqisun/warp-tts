@@ -17,8 +17,8 @@ export {
   type TextInput,
   type WasmBinaryLoader,
   type WordTiming,
-} from './types.js';
+} from "./types.js";
 
-export { detectCapabilities, resolveBackend } from './capabilities.js';
-export { SpeechEngine } from './engine.js';
-export { SpeechStream } from './stream.js';
+export { detectCapabilities, resolveBackend } from "./capabilities.js";
+export { SpeechEngine } from "./engine.js";
+export { SpeechStream } from "./stream.js";

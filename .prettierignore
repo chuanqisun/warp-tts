@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dist-wasm/
+demo/node_modules/
+demo/dist/
+.tools/
+package-lock.json
+demo/package-lock.json

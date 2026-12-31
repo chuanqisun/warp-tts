@@ -55,12 +55,13 @@
     "build:wasm": "bash scripts/build-wasm.sh",
     "build:lib": "vite build && tsc --emitDeclarationOnly",
     "build": "npm run build:wasm && npm run build:lib",
+    "format": "prettier --write .",
     "test": "vitest run",
     "test:watch": "vitest",
     "bench": "node benchmarks/bench.mjs",
     "dev:demo": "npm --prefix demo run dev",
     "build:demo": "npm --prefix demo run build",
-    "prepublishOnly": "npm run build && npm test"
+    "prepublishOnly": "npm run format && npm run build && npm test"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

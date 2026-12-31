@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Minimal WebAssembly SIMD host core (shared by SpeechEngine and the dedicated Web Worker)
 
-import { resolveBackend } from './capabilities.js';
+import { resolveBackend } from "./capabilities.js";
 import {
   DEFAULT_SEED,
   SAMPLE_RATE,
@@ -11,7 +11,7 @@ import {
   type SynthesizeOptions,
   type WasmBinaryLoader,
   type WordTiming,
-} from './types.js';
+} from "./types.js";
 
 interface TtsWasmExports {
   memory: WebAssembly.Memory;
@@ -33,41 +33,39 @@ const MAX_TEXT_BYTES = 16380;
 export const INV_I16 = 1 / 32768;
 
 export const BACKEND_FILES: Record<ResolvedBackend, { host: string; kernels?: string }> = {
-  'wat-relaxed': { host: 'tts_wat_host_relaxed.wasm', kernels: 'wat_kernels_relaxed.wasm' },
-  'wat-simd128': { host: 'tts_wat_host_simd128.wasm', kernels: 'wat_kernels_simd128.wasm' },
-  'c-relaxed': { host: 'tts_c_relaxed.wasm' },
-  'c-simd128': { host: 'tts_c_simd128.wasm' },
+  "wat-relaxed": { host: "tts_wat_host_relaxed.wasm", kernels: "wat_kernels_relaxed.wasm" },
+  "wat-simd128": { host: "tts_wat_host_simd128.wasm", kernels: "wat_kernels_simd128.wasm" },
+  "c-relaxed": { host: "tts_c_relaxed.wasm" },
+  "c-simd128": { host: "tts_c_simd128.wasm" },
 };
 
 export function nowMs(): number {
-  return typeof performance !== 'undefined' ? performance.now() : Date.now();
+  return typeof performance !== "undefined" ? performance.now() : Date.now();
 }
 
 function resolveAssetUrl(filename: string, baseUrl?: string | URL): URL {
   if (baseUrl instanceof URL) {
-    return new URL(filename, baseUrl.href.endsWith('/') ? baseUrl : new URL(`${baseUrl.href}/`));
+    return new URL(filename, baseUrl.href.endsWith("/") ? baseUrl : new URL(`${baseUrl.href}/`));
   }
-  if (typeof baseUrl === 'string') {
-    const dir = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+  if (typeof baseUrl === "string") {
+    const dir = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
     if (/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(dir)) return new URL(filename, dir);
-    const base = typeof globalThis.location !== 'undefined' && globalThis.location.href
-      ? globalThis.location.href
-      : import.meta.url;
+    const base = typeof globalThis.location !== "undefined" && globalThis.location.href ? globalThis.location.href : import.meta.url;
     return new URL(`${dir}${filename}`, base);
   }
-  return new URL(filename, new URL(/* @vite-ignore */ '../dist-wasm/', import.meta.url));
+  return new URL(filename, new URL(/* @vite-ignore */ "../dist-wasm/", import.meta.url));
 }
 
 async function defaultLoadWasm(filename: string, baseUrl?: string | URL): Promise<Uint8Array<ArrayBuffer>> {
   const url = resolveAssetUrl(filename, baseUrl);
   const proc = (globalThis as { process?: { versions?: { node?: string } } }).process;
-  if (url.protocol === 'file:' && typeof proc?.versions?.node === 'string') {
-    const fsSpec = 'node:fs/promises';
-    const urlSpec = 'node:url';
-    const [{ readFile }, { fileURLToPath }] = (await Promise.all([
-      import(/* @vite-ignore */ fsSpec),
-      import(/* @vite-ignore */ urlSpec),
-    ])) as [{ readFile(p: string): Promise<Uint8Array> }, { fileURLToPath(u: URL): string }];
+  if (url.protocol === "file:" && typeof proc?.versions?.node === "string") {
+    const fsSpec = "node:fs/promises";
+    const urlSpec = "node:url";
+    const [{ readFile }, { fileURLToPath }] = (await Promise.all([import(/* @vite-ignore */ fsSpec), import(/* @vite-ignore */ urlSpec)])) as [
+      { readFile(p: string): Promise<Uint8Array> },
+      { fileURLToPath(u: URL): string },
+    ];
     const buf = await readFile(fileURLToPath(url));
     const copy = new Uint8Array(buf.byteLength);
     copy.set(buf);
@@ -81,7 +79,7 @@ async function defaultLoadWasm(filename: string, baseUrl?: string | URL): Promis
 function buildUtf8ByteToCharMap(text: string, utf8Len: number): Int32Array {
   const map = new Int32Array(utf8Len + 1);
   let byteIdx = 0;
-  for (let charIdx = 0; charIdx < text.length && byteIdx < utf8Len; ) {
+  for (let charIdx = 0; charIdx < text.length && byteIdx < utf8Len;) {
     const cp = text.codePointAt(charIdx)!;
     const byteUnits = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
     for (let b = 0; b < byteUnits && byteIdx <= utf8Len; b++) map[byteIdx++] = charIdx;
@@ -114,10 +112,9 @@ export class WasmCore {
 
   static async create(options: EngineOptions = {}): Promise<WasmCore> {
     const t0 = nowMs();
-    const backend = resolveBackend(options.backend ?? 'auto');
+    const backend = resolveBackend(options.backend ?? "auto");
     const files = BACKEND_FILES[backend];
-    const loader: WasmBinaryLoader =
-      options.loadWasm ?? ((file) => defaultLoadWasm(file, options.wasmBaseUrl));
+    const loader: WasmBinaryLoader = options.loadWasm ?? ((file) => defaultLoadWasm(file, options.wasmBaseUrl));
 
     let exports: TtsWasmExports;
     if (files.kernels) {
@@ -141,19 +138,11 @@ export class WasmCore {
   writeText(text: string): number {
     const utf8 = this.encoder.encode(text);
     const len = Math.min(utf8.length, MAX_TEXT_BYTES);
-    new Uint8Array(this.exports.memory.buffer, this.textPtr, len).set(
-      len === utf8.length ? utf8 : utf8.subarray(0, len),
-    );
+    new Uint8Array(this.exports.memory.buffer, this.textPtr, len).set(len === utf8.length ? utf8 : utf8.subarray(0, len));
     return len;
   }
 
-  readWordTimings(
-    text: string,
-    utf8Len: number,
-    sampleOffset = 0,
-    charOffset = 0,
-    byteOffset = 0,
-  ): WordTiming[] {
+  readWordTimings(text: string, utf8Len: number, sampleOffset = 0, charOffset = 0, byteOffset = 0): WordTiming[] {
     const count = this.exports.tts_word_count();
     if (count <= 0) return [];
     const raw = new Int32Array(this.exports.memory.buffer, this.timingsPtr, count * 4);
@@ -270,9 +259,7 @@ export class WasmCore {
           computeMs: current.computeMs,
           ...(chunkIndex === 0 ? { ttfaMs } : {}),
           ...(current.timings !== undefined ? { timings: current.timings } : {}),
-          ...(current.expectedTotalSamples !== undefined
-            ? { expectedTotalSamples: current.expectedTotalSamples }
-            : {}),
+          ...(current.expectedTotalSamples !== undefined ? { expectedTotalSamples: current.expectedTotalSamples } : {}),
         };
         chunkIndex++;
         current = next;

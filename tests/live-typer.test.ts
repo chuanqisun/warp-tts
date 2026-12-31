@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Unit tests for demo live Manual Entry controller built atop SpeechSynthesizer + AudioTimeline
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 import {
   SAMPLE_RATE,
   SpeechEngine,
@@ -13,27 +13,14 @@ import {
   type SynthesizeResult,
   type TextInput,
   type WordTiming,
-} from 'warp-tts/engine';
-import type {
-  AudioTimeline,
-  PlayerState,
-  SeekOptions,
-  SegmentAppendOptions,
-  SegmentWriteOptions,
-  TimelineOptions,
-  TimelinePosition,
-} from 'warp-tts/player';
-import {
-  LiveTypeSpeaker,
-  buildCleanWordTail,
-  computeTextEdit,
-  type LiveTypeHost,
-} from '../demo/src/live-typer.ts';
-import { SPOKEN_PUNCTUATION, segmentLiveTypeDocument } from '../demo/src/punctuation.ts';
-import type { ScrubberVisualState } from '../demo/src/scrubber.ts';
+} from "warp-tts/engine";
+import type { AudioTimeline, PlayerState, SeekOptions, SegmentAppendOptions, SegmentWriteOptions, TimelineOptions, TimelinePosition } from "warp-tts/player";
+import { LiveTypeSpeaker, buildCleanWordTail, computeTextEdit, type LiveTypeHost } from "../demo/src/live-typer.ts";
+import { SPOKEN_PUNCTUATION, segmentLiveTypeDocument } from "../demo/src/punctuation.ts";
+import type { ScrubberVisualState } from "../demo/src/scrubber.ts";
 
 class MockSynthesizer implements SpeechSynthesizer {
-  readonly backend = 'wat-relaxed' as const;
+  readonly backend = "wat-relaxed" as const;
   readonly initMs = 1;
   readonly sampleRate = SAMPLE_RATE;
   readonly calls: string[] = [];
@@ -52,11 +39,8 @@ class MockSynthesizer implements SpeechSynthesizer {
     };
   }
 
-  async *stream(
-    input: TextInput,
-    _options?: StreamOptions,
-  ): AsyncGenerator<AudioChunk, void, void> {
-    const text = typeof input === 'string' ? input : '';
+  async *stream(input: TextInput, _options?: StreamOptions): AsyncGenerator<AudioChunk, void, void> {
+    const text = typeof input === "string" ? input : "";
     this.calls.push(text);
     const words = [...text.matchAll(/[A-Za-z0-9'’]+/g)];
     const perWord = 4800;
@@ -117,7 +101,7 @@ class MockSynthesizer implements SpeechSynthesizer {
 
 class MockAudioHost implements LiveTypeHost {
   readonly segments: Array<{ index: number; samples: Float32Array }> = [];
-  readonly targets: Array<{ index: number; sample: number; mode: 'seek' | 'glide' }> = [];
+  readonly targets: Array<{ index: number; sample: number; mode: "seek" | "glide" }> = [];
   readonly rates: number[] = [];
   timelinesCreated = 0;
 
@@ -165,12 +149,12 @@ class MockTimeline {
 
   seek(segmentIndex: number, sample: number, _opts?: SeekOptions): void {
     if (!this._active) return;
-    this.host.targets.push({ index: segmentIndex, sample, mode: 'seek' });
+    this.host.targets.push({ index: segmentIndex, sample, mode: "seek" });
   }
 
   glideTo(segmentIndex: number, sample: number, _opts?: SeekOptions): void {
     if (!this._active) return;
-    this.host.targets.push({ index: segmentIndex, sample, mode: 'glide' });
+    this.host.targets.push({ index: segmentIndex, sample, mode: "glide" });
   }
 
   setRate(rate: number): void {
@@ -209,7 +193,7 @@ async function flushAsync(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 25));
 }
 
-async function typeCharByChar(typer: LiveTypeSpeaker, text: string, startText = ''): Promise<void> {
+async function typeCharByChar(typer: LiveTypeSpeaker, text: string, startText = ""): Promise<void> {
   let cur = startText;
   for (const ch of text) {
     cur += ch;
@@ -218,38 +202,60 @@ async function typeCharByChar(typer: LiveTypeSpeaker, text: string, startText = 
   await flushAsync();
 }
 
-describe('segmentLiveTypeDocument & punctuation table', () => {
-  it('splits dot/underscore/symbol-joined strings while preserving contractions', () => {
-    const dotted = segmentLiveTypeDocument('world.trade.center');
-    expect(dotted.words.map((w) => w.segment)).toEqual(['world', '.', 'trade', '.', 'center']);
+describe("segmentLiveTypeDocument & punctuation table", () => {
+  it("splits dot/underscore/symbol-joined strings while preserving contractions", () => {
+    const dotted = segmentLiveTypeDocument("world.trade.center");
+    expect(dotted.words.map((w) => w.segment)).toEqual(["world", ".", "trade", ".", "center"]);
     expect(dotted.words.map((w) => w.isSymbol)).toEqual([false, true, false, true, false]);
-    expect(dotted.words[1].spokenText).toBe('period');
+    expect(dotted.words[1].spokenText).toBe("period");
 
-    const question = segmentLiveTypeDocument('how about this?');
-    expect(question.words.map((w) => w.segment)).toEqual(['how', 'about', 'this', '?']);
-    expect(question.words[3].spokenText).toBe('question mark');
+    const question = segmentLiveTypeDocument("how about this?");
+    expect(question.words.map((w) => w.segment)).toEqual(["how", "about", "this", "?"]);
+    expect(question.words[3].spokenText).toBe("question mark");
 
     const contraction = segmentLiveTypeDocument("don't stop!");
-    expect(contraction.words.map((w) => w.segment)).toEqual(["don't", 'stop', '!']);
+    expect(contraction.words.map((w) => w.segment)).toEqual(["don't", "stop", "!"]);
     expect(contraction.words[0].isSymbol).toBe(false);
-    expect(contraction.words[2].spokenText).toBe('exclamation mark');
+    expect(contraction.words[2].spokenText).toBe("exclamation mark");
 
-    const snake = segmentLiveTypeDocument('snake_case@host.com');
-    expect(snake.words.map((w) => w.segment)).toEqual([
-      'snake',
-      '_',
-      'case',
-      '@',
-      'host',
-      '.',
-      'com',
-    ]);
+    const snake = segmentLiveTypeDocument("snake_case@host.com");
+    expect(snake.words.map((w) => w.segment)).toEqual(["snake", "_", "case", "@", "host", ".", "com"]);
   });
 
-  it('covers all common English punctuation marks and basic symbols', () => {
+  it("covers all common English punctuation marks and basic symbols", () => {
     const required = [
-      '.', '?', '!', ',', ';', ':', '"', "'", '(', ')', '[', ']', '{', '}',
-      '-', '_', '/', '\\', '|', '@', '#', '$', '%', '&', '*', '+', '=', '<', '>', '~', '^', '`',
+      ".",
+      "?",
+      "!",
+      ",",
+      ";",
+      ":",
+      '"',
+      "'",
+      "(",
+      ")",
+      "[",
+      "]",
+      "{",
+      "}",
+      "-",
+      "_",
+      "/",
+      "\\",
+      "|",
+      "@",
+      "#",
+      "$",
+      "%",
+      "&",
+      "*",
+      "+",
+      "=",
+      "<",
+      ">",
+      "~",
+      "^",
+      "`",
     ];
     for (const sym of required) {
       expect(SPOKEN_PUNCTUATION[sym], `missing mapping for ${sym}`).toBeTruthy();
@@ -257,20 +263,20 @@ describe('segmentLiveTypeDocument & punctuation table', () => {
   });
 });
 
-describe('computeTextEdit & buildCleanWordTail', () => {
-  it('computes exact caret-disambiguated insertions across multi-line edits', () => {
-    const diff = computeTextEdit('First line\nSecond line', 'First hline\nSecond line', 7);
+describe("computeTextEdit & buildCleanWordTail", () => {
+  it("computes exact caret-disambiguated insertions across multi-line edits", () => {
+    const diff = computeTextEdit("First line\nSecond line", "First hline\nSecond line", 7);
     expect(diff.prefixLen).toBe(6);
-    expect(diff.inserted).toBe('h');
-    expect(diff.deleted).toBe('');
+    expect(diff.inserted).toBe("h");
+    expect(diff.deleted).toBe("");
   });
 
-  it('trims forward from wordEndSample and ends in pure zero drain padding with zero late artifact', () => {
+  it("trims forward from wordEndSample and ends in pure zero drain padding with zero late artifact", () => {
     const pcm = new Float32Array(12000);
     for (let i = 400; i < 4200; i++) pcm[i] = 0.25 * Math.sin(i * 0.06);
     for (let i = 9000; i < 11500; i++) pcm[i] = 0.3;
 
-    const clean = buildCleanWordTail(pcm, 300, 4200, ',', true);
+    const clean = buildCleanWordTail(pcm, 300, 4200, ",", true);
     expect(clean.length).toBeLessThan(6500);
     let tailPeak = 0;
     for (let i = clean.length - 768; i < clean.length; i++) {
@@ -280,7 +286,7 @@ describe('computeTextEdit & buildCleanWordTail', () => {
   });
 });
 
-describe('LiveTypeSpeaker', () => {
+describe("LiveTypeSpeaker", () => {
   it('triggers speech immediately on "?" and "." without Space and does not duplicate on trailing Space/Enter', async () => {
     const synth = new MockSynthesizer();
     const host = new MockAudioHost();
@@ -291,29 +297,20 @@ describe('LiveTypeSpeaker', () => {
       onState: (st) => states.push(st),
     });
 
-    typer.start('');
-    await typeCharByChar(typer, 'how about this?');
-    expect(synth.calls).toEqual(['how,', 'how about,', 'how about this?', 'question mark,']);
+    typer.start("");
+    await typeCharByChar(typer, "how about this?");
+    expect(synth.calls).toEqual(["how,", "how about,", "how about this?", "question mark,"]);
 
-    typer.updateText('how about this?\n', 16);
+    typer.updateText("how about this?\n", 16);
     await flushAsync();
-    expect(synth.calls).toEqual(['how,', 'how about,', 'how about this?', 'question mark,']);
+    expect(synth.calls).toEqual(["how,", "how about,", "how about this?", "question mark,"]);
 
-    await typeCharByChar(typer, 'world.trade.center', 'how about this?\n');
-    expect(synth.calls).toEqual([
-      'how,',
-      'how about,',
-      'how about this?',
-      'question mark,',
-      'world,',
-      'period,',
-      'trade,',
-      'period,',
-    ]);
+    await typeCharByChar(typer, "world.trade.center", "how about this?\n");
+    expect(synth.calls).toEqual(["how,", "how about,", "how about this?", "question mark,", "world,", "period,", "trade,", "period,"]);
 
-    typer.updateText('how about this?\nworld.trade.center ', 35);
+    typer.updateText("how about this?\nworld.trade.center ", 35);
     await flushAsync();
-    expect(synth.calls[synth.calls.length - 1]).toBe('center,');
+    expect(synth.calls[synth.calls.length - 1]).toBe("center,");
 
     host.emitPosition({
       segmentIndex: 3,
@@ -328,85 +325,74 @@ describe('LiveTypeSpeaker', () => {
     typer.dispose();
   });
 
-  it('keeps contractions intact while speaking standalone quotes, brackets, and math/code symbols', async () => {
+  it("keeps contractions intact while speaking standalone quotes, brackets, and math/code symbols", async () => {
     const synth = new MockSynthesizer();
     const host = new MockAudioHost();
     const typer = new LiveTypeSpeaker(synth, host);
 
-    typer.start('');
+    typer.start("");
     await typeCharByChar(typer, "don't");
     expect(synth.calls).toEqual([]);
     typer.updateText("don't ", 6);
     await flushAsync();
     expect(synth.calls).toEqual(["don't,"]);
 
-    await typeCharByChar(typer, '(a+b)=50%!', "don't ");
-    expect(synth.calls).toEqual([
-      "don't,",
-      'open parenthesis,',
-      'a,',
-      'plus,',
-      'b,',
-      'close parenthesis,',
-      'equals,',
-      '50,',
-      'percent,',
-      'exclamation mark,',
-    ]);
+    await typeCharByChar(typer, "(a+b)=50%!", "don't ");
+    expect(synth.calls).toEqual(["don't,", "open parenthesis,", "a,", "plus,", "b,", "close parenthesis,", "equals,", "50,", "percent,", "exclamation mark,"]);
 
     typer.dispose();
   });
 
-  it('handles opening and closing single quotes cleanly', async () => {
+  it("handles opening and closing single quotes cleanly", async () => {
     const synth = new MockSynthesizer();
     const host = new MockAudioHost();
     const typer = new LiveTypeSpeaker(synth, host);
 
-    typer.start('');
+    typer.start("");
     await typeCharByChar(typer, "'hi'");
-    expect(synth.calls).toEqual(['quote,']);
+    expect(synth.calls).toEqual(["quote,"]);
 
     typer.updateText("'hi' ", 5);
     await flushAsync();
-    expect(synth.calls).toEqual(['quote,', 'hi,', 'quote,']);
+    expect(synth.calls).toEqual(["quote,", "hi,", "quote,"]);
 
     typer.dispose();
   });
 
-  it('NEVER pronounces individual letters when inserting newlines or jumping back into earlier lines', async () => {
+  it("NEVER pronounces individual letters when inserting newlines or jumping back into earlier lines", async () => {
     const synth = new MockSynthesizer();
     const host = new MockAudioHost();
     const typer = new LiveTypeSpeaker(synth, host);
 
-    typer.start('First line\nSecond line');
+    typer.start("First line\nSecond line");
     typer.notifyCursorMoved();
-    typer.updateText('First \nline\nSecond line', 7);
+    typer.updateText("First \nline\nSecond line", 7);
     await flushAsync();
     expect(synth.calls).toEqual([]);
 
-    typer.updateText('First \nh\nline\nSecond line', 8);
-    typer.updateText('First \nhe\nline\nSecond line', 9);
-    typer.updateText('First \nhel\nline\nSecond line', 10);
-    typer.updateText('First \nhell\nline\nSecond line', 11);
-    typer.updateText('First \nhello\nline\nSecond line', 12);
+    typer.updateText("First \nh\nline\nSecond line", 8);
+    typer.updateText("First \nhe\nline\nSecond line", 9);
+    typer.updateText("First \nhel\nline\nSecond line", 10);
+    typer.updateText("First \nhell\nline\nSecond line", 11);
+    typer.updateText("First \nhello\nline\nSecond line", 12);
     await flushAsync();
     expect(synth.calls).toEqual([]);
 
-    typer.updateText('First \nhello?\nline\nSecond line', 13);
+    typer.updateText("First \nhello?\nline\nSecond line", 13);
     await flushAsync();
-    expect(synth.calls).toEqual(['hello?', 'question mark,']);
+    expect(synth.calls).toEqual(["hello?", "question mark,"]);
     expect(host.segments).toHaveLength(2);
 
     typer.dispose();
   });
 
-  it('produces artifact-free silence tails on real WASM SpeechEngine for words and spoken punctuation', async () => {
-    const engine = await SpeechEngine.create({ backend: 'wat-relaxed' });
+  it("produces artifact-free silence tails on real WASM SpeechEngine for words and spoken punctuation", async () => {
+    const engine = await SpeechEngine.create({ backend: "wat-relaxed" });
     const host = new MockAudioHost();
     const typer = new LiveTypeSpeaker(engine, host, { baseRate: 1.5 });
 
-    typer.start('');
-    await typeCharByChar(typer, 'how about this?');
+    typer.start("");
+    await typeCharByChar(typer, "how about this?");
     await new Promise((r) => setTimeout(r, 150));
 
     expect(host.segments).toHaveLength(4);

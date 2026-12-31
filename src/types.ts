@@ -1,19 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Core synthesis types and constants for warp-tts/engine (zero DOM or Web Audio dependencies)
 
-import type { SpeechStream } from './stream.js';
+import type { SpeechStream } from "./stream.js";
 
 export const SAMPLE_RATE = 24000 as const;
 export const DEFAULT_SEED = 0x5eed1234;
 
-export type BackendKind =
-  | 'auto'
-  | 'wat-relaxed'
-  | 'wat-simd128'
-  | 'c-relaxed'
-  | 'c-simd128';
+export type BackendKind = "auto" | "wat-relaxed" | "wat-simd128" | "c-relaxed" | "c-simd128";
 
-export type ResolvedBackend = Exclude<BackendKind, 'auto'>;
+export type ResolvedBackend = Exclude<BackendKind, "auto">;
 
 export interface RuntimeCapabilities {
   simd128: boolean;

@@ -2,74 +2,68 @@
 // Interactive Tactile Hardware Console Demo (Vintage Beige & Etched Gunmetal Editions)
 // Built cleanly on warp-tts's decoupled subpath modules (`engine`, `player`, `worker`).
 
-import './style.css';
-import {
-  SpeechEngine,
-  detectCapabilities,
-  type BackendKind,
-  type SpeechSynthesizer,
-} from 'warp-tts/engine';
-import { AudioPlayer } from 'warp-tts/player';
-import { WorkerClient } from 'warp-tts/worker';
+import "./style.css";
+import { SpeechEngine, detectCapabilities, type BackendKind, type SpeechSynthesizer } from "warp-tts/engine";
+import { AudioPlayer } from "warp-tts/player";
+import { WorkerClient } from "warp-tts/worker";
 
-import beigeSurfaceUrl from './assets/hw/beige-surface.webp';
-import gunmetalSurfaceUrl from './assets/hw/gunmetal-surface.webp';
-import keycapBeigeUrl from './assets/hw/keycap-beige.webp';
-import keycapGunmetalUrl from './assets/hw/keycap-gunmetal.webp';
-import killStopUrl from './assets/hw/kill-stop.webp';
-import killStopDownUrl from './assets/hw/kill-stop-down.webp';
-import knobGunmetalUrl from './assets/hw/knob-gunmetal.webp';
-import knobPinkBezelUrl from './assets/hw/knob-pink-bezel.webp';
-import knobPinkRotorUrl from './assets/hw/knob-pink-rotor.webp';
-import rockerMidUrl from './assets/hw/rocker-mid.webp';
-import rockerOffUrl from './assets/hw/rocker-off.webp';
-import rockerOnUrl from './assets/hw/rocker-on.webp';
-import toggleDownUrl from './assets/hw/toggle-down.webp';
-import toggleUpUrl from './assets/hw/toggle-up.webp';
-import torxScrewUrl from './assets/hw/torx-screw.webp';
+import beigeSurfaceUrl from "./assets/hw/beige-surface.webp";
+import gunmetalSurfaceUrl from "./assets/hw/gunmetal-surface.webp";
+import keycapBeigeUrl from "./assets/hw/keycap-beige.webp";
+import keycapGunmetalUrl from "./assets/hw/keycap-gunmetal.webp";
+import killStopUrl from "./assets/hw/kill-stop.webp";
+import killStopDownUrl from "./assets/hw/kill-stop-down.webp";
+import knobGunmetalUrl from "./assets/hw/knob-gunmetal.webp";
+import knobPinkBezelUrl from "./assets/hw/knob-pink-bezel.webp";
+import knobPinkRotorUrl from "./assets/hw/knob-pink-rotor.webp";
+import rockerMidUrl from "./assets/hw/rocker-mid.webp";
+import rockerOffUrl from "./assets/hw/rocker-off.webp";
+import rockerOnUrl from "./assets/hw/rocker-on.webp";
+import toggleDownUrl from "./assets/hw/toggle-down.webp";
+import toggleUpUrl from "./assets/hw/toggle-up.webp";
+import torxScrewUrl from "./assets/hw/torx-screw.webp";
 
-import { RotaryDialController, detentIndexToAngle } from './controls.ts';
-import { TactileAudio } from './haptics.ts';
-import { LiveTypeSpeaker } from './live-typer.ts';
-import { APP_META } from './meta.ts';
-import { FocusOverlay } from './overlay.ts';
-import { PASSAGES } from './passages.ts';
-import { segmentLiveTypeDocument } from './punctuation.ts';
-import { SpeechScrubber, type ScrubberVisualState } from './scrubber.ts';
-import { segmentDocument, type SegmentedDocument } from './segmenter.ts';
-import { VintageLcdMeter, VintageTelemetryLcd } from './spectrum.ts';
+import { RotaryDialController, detentIndexToAngle } from "./controls.ts";
+import { TactileAudio } from "./haptics.ts";
+import { LiveTypeSpeaker } from "./live-typer.ts";
+import { APP_META } from "./meta.ts";
+import { FocusOverlay } from "./overlay.ts";
+import { PASSAGES } from "./passages.ts";
+import { segmentLiveTypeDocument } from "./punctuation.ts";
+import { SpeechScrubber, type ScrubberVisualState } from "./scrubber.ts";
+import { segmentDocument, type SegmentedDocument } from "./segmenter.ts";
+import { VintageLcdMeter, VintageTelemetryLcd } from "./spectrum.ts";
 
-type ChassisFinish = 'beige' | 'gunmetal';
+type ChassisFinish = "beige" | "gunmetal";
 
 const SPEED_PRESETS = [0.5, 0.75, 1, 1.5, 2, 4] as const;
 const GAIN_STEPS = 11;
-const FINISH_STORAGE_KEY = 'warp-chassis-finish';
+const FINISH_STORAGE_KEY = "warp-chassis-finish";
 
 const CORE_OPTIONS: ReadonlyArray<{ id: BackendKind; short: string; title: string }> = [
-  { id: 'auto', short: 'AUTO', title: 'Automatic fastest WebAssembly backend' },
-  { id: 'wat-relaxed', short: 'WAT·R', title: 'Hand-written WAT Relaxed SIMD' },
-  { id: 'wat-simd128', short: 'WAT·S', title: 'Hand-written WAT Standard SIMD128' },
-  { id: 'c-relaxed', short: 'C23·R', title: 'Modern C23 Relaxed SIMD' },
-  { id: 'c-simd128', short: 'C23·S', title: 'Modern C23 Standard SIMD128' },
+  { id: "auto", short: "AUTO", title: "Automatic fastest WebAssembly backend" },
+  { id: "wat-relaxed", short: "WAT·R", title: "Hand-written WAT Relaxed SIMD" },
+  { id: "wat-simd128", short: "WAT·S", title: "Hand-written WAT Standard SIMD128" },
+  { id: "c-relaxed", short: "C23·R", title: "Modern C23 Relaxed SIMD" },
+  { id: "c-simd128", short: "C23·S", title: "Modern C23 Standard SIMD128" },
 ];
 
 const GITHUB_ICON_SVG = `<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>`;
 
 function resolveInitialFinish(): ChassisFinish {
-  const param = new URLSearchParams(window.location.search).get('finish');
-  if (param === 'gunmetal' || param === 'beige') return param;
+  const param = new URLSearchParams(window.location.search).get("finish");
+  if (param === "gunmetal" || param === "beige") return param;
   try {
     const saved = window.localStorage.getItem(FINISH_STORAGE_KEY);
-    if (saved === 'gunmetal' || saved === 'beige') return saved;
+    if (saved === "gunmetal" || saved === "beige") return saved;
   } catch {
     // Ignore restricted storage
   }
-  return 'beige';
+  return "beige";
 }
 
 const caps = detectCapabilities();
-const isCoarsePointer =
-  typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+const isCoarsePointer = typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
 
 const baseHref = import.meta.env.BASE_URL;
 const wasmBaseUrl = new URL(`${baseHref}wasm/`, window.location.href).href;
@@ -80,7 +74,7 @@ let currentFinish: ChassisFinish = resolveInitialFinish();
 let synth: SpeechSynthesizer | null = null;
 let scrubber: SpeechScrubber | null = null;
 let liveTyper: LiveTypeSpeaker | null = null;
-let currentBackend: BackendKind = 'auto';
+let currentBackend: BackendKind = "auto";
 let speedIdx = 3; // 1.5x default
 let baseRate: number = SPEED_PRESETS[speedIdx];
 let gainStep = GAIN_STEPS - 1; // 100% default
@@ -91,7 +85,7 @@ let isTypingMode = false;
 let activePassageIdx = 0;
 let lastPresetPassageIdx = 0;
 let activeText = PASSAGES[0].body;
-let doc: SegmentedDocument = segmentDocument(activeText, 'en');
+let doc: SegmentedDocument = segmentDocument(activeText, "en");
 let hoveredWord = -1;
 let lastScrubbedWord = -1;
 let lastTouchEndTime = 0;
@@ -109,8 +103,8 @@ const player = new AudioPlayer({
       liveSpeaking = false;
       liveWarping = false;
       liveDisplayRate = baseRate;
-      statusDot.classList.remove('speaking', 'warping');
-      if (synth) statusDot.classList.add('ready');
+      statusDot.classList.remove("speaking", "warping");
+      if (synth) statusDot.classList.add("ready");
       renderTelemetryLcd();
     }
   },
@@ -126,12 +120,12 @@ function buildRadialTicksHtml(): string {
     const ty = 50 + Math.sin(rad) * 45.8;
     const px = 50 + Math.cos(rad) * 33.2;
     const py = 50 + Math.sin(rad) * 34.4;
-    const activeCls = i === speedIdx ? ' is-active' : '';
+    const activeCls = i === speedIdx ? " is-active" : "";
     return `
       <span class="dial-pip${activeCls}" data-pip="${i}" style="left:${px.toFixed(2)}%;top:${py.toFixed(2)}%"></span>
       <button type="button" class="dial-stop${activeCls}" data-speed-idx="${i}" style="left:${tx.toFixed(2)}%;top:${ty.toFixed(2)}%" aria-label="Set speed to ${rate}x">${rate}×</button>
     `;
-  }).join('');
+  }).join("");
 }
 
 function buildGainTicksHtml(): string {
@@ -141,7 +135,7 @@ function buildGainTicksHtml(): string {
     const cx = (38 + Math.cos(rad) * 32.5).toFixed(2);
     const cy = (38 + Math.sin(rad) * 32.5).toFixed(2);
     const hiCy = (38 + Math.sin(rad) * 32.5 + 0.65).toFixed(2);
-    const activeCls = i === gainStep ? ' is-active' : '';
+    const activeCls = i === gainStep ? " is-active" : "";
     return `
       <g class="mini-pip-node${activeCls}" data-gain-pip="${i}">
         <circle class="mini-pip-hi" cx="${cx}" cy="${hiCy}" r="1.75" />
@@ -151,7 +145,7 @@ function buildGainTicksHtml(): string {
         <circle class="mini-pip-spec" cx="${cx}" cy="${(Number(cy) - 0.55).toFixed(2)}" r="0.65" />
       </g>
     `;
-  }).join('');
+  }).join("");
   return `
     <svg class="mini-dial-svg" viewBox="0 0 76 76" aria-hidden="true">
       <defs>
@@ -194,7 +188,7 @@ function buildSpeakerGrilleSvg(): string {
           <stop offset="100%" stop-color="#000000" stop-opacity="0" />
         </linearGradient>
       </defs>
-      ${holes.join('')}
+      ${holes.join("")}
     </svg>
   `;
 }
@@ -202,27 +196,26 @@ function buildSpeakerGrilleSvg(): string {
 function buildCoreButtonsHtml(): string {
   return CORE_OPTIONS.map(
     (opt, idx) => `
-      <button type="button" class="core-key${idx === 0 ? ' is-active' : ''}" role="radio" aria-checked="${idx === 0}" data-backend="${opt.id}" title="${opt.title}">
+      <button type="button" class="core-key${idx === 0 ? " is-active" : ""}" role="radio" aria-checked="${idx === 0}" data-backend="${opt.id}" title="${opt.title}">
         <span class="core-key-content">
           <span class="core-key-label">${opt.short}</span>
           <span class="core-key-led" aria-hidden="true"></span>
         </span>
       </button>
     `,
-  ).join('');
+  ).join("");
 }
 
-const screwHtml = (pos: string) =>
-  `<span class="screw-slot ${pos}" aria-hidden="true"><img src="${torxScrewUrl}" alt="" draggable="false" /></span>`;
+const screwHtml = (pos: string) => `<span class="screw-slot ${pos}" aria-hidden="true"><img src="${torxScrewUrl}" alt="" draggable="false" /></span>`;
 
 /**
  * Hardware-fabricated version of the 3-ring Doppler emblem matching the chassis material:
  * - `beige`: stamped/recessed satin charcoal grooves with lower rim catchlight + domed enamel jewel core.
  * - `metal`: precision brushed-titanium raised/inlaid rings with deep cast shadow + domed enamel jewel core.
  */
-function buildHardwareEmblemSvg(variant: 'beige' | 'metal'): string {
+function buildHardwareEmblemSvg(variant: "beige" | "metal"): string {
   const p = `warp-emb-${variant}`;
-  const isBeige = variant === 'beige';
+  const isBeige = variant === "beige";
   const rings = `
     <circle cx="64" cy="64" r="54" />
     <circle cx="72.5" cy="64" r="37.5" />
@@ -297,7 +290,7 @@ function buildHardwareEmblemSvg(variant: 'beige' | 'metal'): string {
   `;
 }
 
-document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
+document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
   <div class="desk">
     <section
       id="chassis"
@@ -306,22 +299,22 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
       style="--tex-beige:url('${beigeSurfaceUrl}');--tex-gunmetal:url('${gunmetalSurfaceUrl}');--keycap-beige:url('${keycapBeigeUrl}');--keycap-gunmetal:url('${keycapGunmetalUrl}');"
       aria-label="${APP_META.title} tactile neural speech synthesizer"
     >
-      ${screwHtml('screw-tl')}${screwHtml('screw-tr')}${screwHtml('screw-bl')}${screwHtml('screw-br')}
+      ${screwHtml("screw-tl")}${screwHtml("screw-tr")}${screwHtml("screw-bl")}${screwHtml("screw-br")}
 
       <header class="faceplate-head">
         <div class="brand-lockup">
-          <span class="brand-mark brand-mark-dark" aria-hidden="true">${buildHardwareEmblemSvg('metal')}</span>
-          <span class="brand-mark brand-mark-light" aria-hidden="true">${buildHardwareEmblemSvg('beige')}</span>
+          <span class="brand-mark brand-mark-dark" aria-hidden="true">${buildHardwareEmblemSvg("metal")}</span>
+          <span class="brand-mark brand-mark-light" aria-hidden="true">${buildHardwareEmblemSvg("beige")}</span>
           <span class="brand-wordmark">${APP_META.title}</span>
           <span class="brand-rule" aria-hidden="true"></span>
           <span class="brand-model">Speech Engine 01</span>
         </div>
         <div class="faceplate-actions">
           <div class="finish-switch" role="group" aria-label="Chassis finish">
-            <button type="button" class="finish-btn" data-finish-opt="beige" aria-pressed="${currentFinish === 'beige'}" title="Vintage Computer Beige finish">
+            <button type="button" class="finish-btn" data-finish-opt="beige" aria-pressed="${currentFinish === "beige"}" title="Vintage Computer Beige finish">
               <span class="finish-swatch swatch-beige" aria-hidden="true"></span><span>BEIGE</span>
             </button>
-            <button type="button" class="finish-btn" data-finish-opt="gunmetal" aria-pressed="${currentFinish === 'gunmetal'}" title="Heavy Gunmetal finish">
+            <button type="button" class="finish-btn" data-finish-opt="gunmetal" aria-pressed="${currentFinish === "gunmetal"}" title="Heavy Gunmetal finish">
               <span class="finish-swatch swatch-gunmetal" aria-hidden="true"></span><span>METAL</span>
             </button>
           </div>
@@ -452,38 +445,38 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
 `;
 
 const $ = <T extends Element>(sel: string) => document.querySelector<T>(sel)!;
-const chassisEl = $<HTMLElement>('#chassis');
-const finishBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.finish-btn'));
-const githubBtn = $<HTMLAnchorElement>('#github-btn');
-const statusDot = $<HTMLSpanElement>('#status-dot');
-const statusBtn = $<HTMLButtonElement>('#status-btn');
-const telemetryCanvas = $<HTMLCanvasElement>('#telemetry-canvas');
-const spectrumCanvas = $<HTMLCanvasElement>('#spectrum-canvas');
-const passageTabs = $<HTMLDivElement>('#passage-tabs');
-const rateKnobEl = $<HTMLDivElement>('#rate-knob');
-const rateKnobCap = $<HTMLDivElement>('#rate-knob-cap');
-const rateScale = $<HTMLDivElement>('#rate-scale');
-const modeToggle = $<HTMLButtonElement>('#mode-toggle');
-const stopBtn = $<HTMLButtonElement>('#stop-btn');
-const sfxToggle = $<HTMLButtonElement>('#sfx-toggle');
-const sfxLed = $<HTMLSpanElement>('#sfx-led');
-const backendBank = $<HTMLDivElement>('#backend-bank');
-const gainScale = $<HTMLDivElement>('#gain-scale');
-const gainKnobEl = $<HTMLDivElement>('#gain-knob');
-const gainKnobCap = $<HTMLDivElement>('#gain-knob-cap');
-const displayStage = $<HTMLElement>('#display-stage');
-const passageTitle = $<HTMLHeadingElement>('#passage-title');
-const proseSlot = $<HTMLDivElement>('#prose-slot');
-const textWall = $<HTMLDivElement>('#text-wall');
-const textEditor = $<HTMLTextAreaElement>('#text-editor');
+const chassisEl = $<HTMLElement>("#chassis");
+const finishBtns = Array.from(document.querySelectorAll<HTMLButtonElement>(".finish-btn"));
+const githubBtn = $<HTMLAnchorElement>("#github-btn");
+const statusDot = $<HTMLSpanElement>("#status-dot");
+const statusBtn = $<HTMLButtonElement>("#status-btn");
+const telemetryCanvas = $<HTMLCanvasElement>("#telemetry-canvas");
+const spectrumCanvas = $<HTMLCanvasElement>("#spectrum-canvas");
+const passageTabs = $<HTMLDivElement>("#passage-tabs");
+const rateKnobEl = $<HTMLDivElement>("#rate-knob");
+const rateKnobCap = $<HTMLDivElement>("#rate-knob-cap");
+const rateScale = $<HTMLDivElement>("#rate-scale");
+const modeToggle = $<HTMLButtonElement>("#mode-toggle");
+const stopBtn = $<HTMLButtonElement>("#stop-btn");
+const sfxToggle = $<HTMLButtonElement>("#sfx-toggle");
+const sfxLed = $<HTMLSpanElement>("#sfx-led");
+const backendBank = $<HTMLDivElement>("#backend-bank");
+const gainScale = $<HTMLDivElement>("#gain-scale");
+const gainKnobEl = $<HTMLDivElement>("#gain-knob");
+const gainKnobCap = $<HTMLDivElement>("#gain-knob-cap");
+const displayStage = $<HTMLElement>("#display-stage");
+const passageTitle = $<HTMLHeadingElement>("#passage-title");
+const proseSlot = $<HTMLDivElement>("#prose-slot");
+const textWall = $<HTMLDivElement>("#text-wall");
+const textEditor = $<HTMLTextAreaElement>("#text-editor");
 
 const overlay = new FocusOverlay({
   displayStage,
   proseSlot,
   textWall,
-  focusPill: $<HTMLDivElement>('#focus-pill'),
-  focusGhost: $<HTMLDivElement>('#focus-ghost'),
-  targetPill: $<HTMLDivElement>('#target-pill'),
+  focusPill: $<HTMLDivElement>("#focus-pill"),
+  focusGhost: $<HTMLDivElement>("#focus-ghost"),
+  targetPill: $<HTMLDivElement>("#target-pill"),
 });
 
 const telemetryLcd = new VintageTelemetryLcd(telemetryCanvas);
@@ -497,8 +490,8 @@ function applyFinish(finish: ChassisFinish): void {
   chassisEl.dataset.finish = finish;
   finishBtns.forEach((btn) => {
     const active = btn.dataset.finishOpt === finish;
-    btn.classList.toggle('is-active', active);
-    btn.setAttribute('aria-pressed', String(active));
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
   });
   try {
     window.localStorage.setItem(FINISH_STORAGE_KEY, finish);
@@ -509,22 +502,22 @@ function applyFinish(finish: ChassisFinish): void {
 
 applyFinish(currentFinish);
 finishBtns.forEach((btn) => {
-  haptics.bindPushButton(btn, 'core');
-  btn.addEventListener('click', () => {
+  haptics.bindPushButton(btn, "core");
+  btn.addEventListener("click", () => {
     const next = btn.dataset.finishOpt as ChassisFinish | undefined;
     if (next && next !== currentFinish) applyFinish(next);
   });
 });
-haptics.bindPushButton(githubBtn, 'core');
+haptics.bindPushButton(githubBtn, "core");
 
 // ---- OLED Status & Monochrome Telemetry LCD Sync ----
 
 function currentPromptText(): string | null {
-  if (!synth) return 'LOADING...';
+  if (!synth) return "LOADING...";
   if (isTypingMode) {
-    return lastLiveLatencyMs === null && !liveSpeaking ? 'TYPE + SPC' : null;
+    return lastLiveLatencyMs === null && !liveSpeaking ? "TYPE + SPC" : null;
   }
-  if (!scrubArmed) return isCoarsePointer ? 'TAP WORD' : 'CLICK WORD';
+  if (!scrubArmed) return isCoarsePointer ? "TAP WORD" : "CLICK WORD";
   return null;
 }
 
@@ -546,10 +539,8 @@ function renderTelemetryLcd(): void {
     synthPulse: synthPulseActive,
   });
   statusBtn.setAttribute(
-    'aria-label',
-    prompt
-      ? prompt
-      : `Speed ${Math.abs(rate).toFixed(2)}x${lastLiveLatencyMs !== null ? `, latency ${Math.round(lastLiveLatencyMs)} ms` : ''}`,
+    "aria-label",
+    prompt ? prompt : `Speed ${Math.abs(rate).toFixed(2)}x${lastLiveLatencyMs !== null ? `, latency ${Math.round(lastLiveLatencyMs)} ms` : ""}`,
   );
 }
 
@@ -557,22 +548,22 @@ function updateStatusIdle(): void {
   liveSpeaking = false;
   liveWarping = false;
   liveDisplayRate = baseRate;
-  statusDot.classList.remove('speaking', 'warping');
-  if (synth) statusDot.classList.add('ready');
-  statusBtn.classList.toggle('needs-start', !scrubArmed && !isTypingMode);
+  statusDot.classList.remove("speaking", "warping");
+  if (synth) statusDot.classList.add("ready");
+  statusBtn.classList.toggle("needs-start", !scrubArmed && !isTypingMode);
   renderTelemetryLcd();
 }
 
 function applyVisualState(state: ScrubberVisualState): void {
-  const isWarp = state.playing && state.mode === 'warping';
+  const isWarp = state.playing && state.mode === "warping";
   liveSpeaking = state.playing;
   liveWarping = isWarp;
   liveDisplayRate = state.playing ? state.rate : baseRate;
 
-  statusDot.classList.remove('ready', 'speaking', 'warping');
-  if (isWarp) statusDot.classList.add('warping');
-  else if (state.playing) statusDot.classList.add('speaking');
-  else if (synth) statusDot.classList.add('ready');
+  statusDot.classList.remove("ready", "speaking", "warping");
+  if (isWarp) statusDot.classList.add("warping");
+  else if (state.playing) statusDot.classList.add("speaking");
+  else if (synth) statusDot.classList.add("ready");
 
   if (state.playing && state.playheadWordIndex >= 0) {
     overlay.moveFocus(state.playheadWordIndex, state.rate, isWarp);
@@ -582,10 +573,7 @@ function applyVisualState(state: ScrubberVisualState): void {
 
   // Keep the hover reticle locked 1:1 to the physical pointer; only drive it from state in typing mode.
   if (isTypingMode) {
-    const nextTarget =
-      state.playing && state.targetWordIndex >= 0 && state.targetWordIndex !== state.playheadWordIndex
-        ? state.targetWordIndex
-        : -1;
+    const nextTarget = state.playing && state.targetWordIndex >= 0 && state.targetWordIndex !== state.playheadWordIndex ? state.targetWordIndex : -1;
     if (nextTarget >= 0) overlay.moveTarget(nextTarget);
     else overlay.hideTarget();
   }
@@ -595,7 +583,7 @@ function applyVisualState(state: ScrubberVisualState): void {
     return;
   }
 
-  statusBtn.classList.remove('needs-start');
+  statusBtn.classList.remove("needs-start");
   if (state.latencyMs !== undefined) lastLiveLatencyMs = state.latencyMs;
   if (state.synthSeq !== undefined && state.synthSeq !== lastSeenSynthSeq) {
     lastSeenSynthSeq = state.synthSeq;
@@ -631,9 +619,9 @@ function renderTextWall(title: string, text: string): void {
   hoveredWord = -1;
   overlay.hideAll();
   lastScrubbedWord = -1;
-  displayStage.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  displayStage.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
 
-  doc = scrubber ? scrubber.setDocument(text) : segmentDocument(text, 'en');
+  doc = scrubber ? scrubber.setDocument(text) : segmentDocument(text, "en");
   overlay.renderWords(doc, text, false);
   updateStatusIdle();
   requestAnimationFrame(() => overlay.measure());
@@ -641,7 +629,7 @@ function renderTextWall(title: string, text: string): void {
 
 function syncEditorHeight(): void {
   const prevScroll = displayStage.scrollTop;
-  textEditor.style.height = 'auto';
+  textEditor.style.height = "auto";
   const availH = Math.max(200, displayStage.clientHeight - 88);
   const wallH = textWall.getBoundingClientRect().height;
   textEditor.style.height = `${Math.max(availH, wallH, textEditor.scrollHeight)}px`;
@@ -652,8 +640,8 @@ function ensureTypingCaretVisible(): void {
   if (!isTypingMode) return;
   const val = textEditor.value;
   const caret = textEditor.selectionStart ?? val.length;
-  const linesBefore = val.slice(0, caret).split('\n').length - 1;
-  const totalLines = Math.max(1, val.split('\n').length);
+  const linesBefore = val.slice(0, caret).split("\n").length - 1;
+  const totalLines = Math.max(1, val.split("\n").length);
   const lineH = parseFloat(getComputedStyle(textEditor).lineHeight) || 29;
   const caretY =
     caret >= val.length - 1
@@ -668,8 +656,8 @@ function ensureTypingCaretVisible(): void {
 }
 
 function syncModeSwitchUI(typing: boolean): void {
-  modeToggle.classList.toggle('is-on', typing);
-  modeToggle.setAttribute('aria-checked', String(typing));
+  modeToggle.classList.toggle("is-on", typing);
+  modeToggle.setAttribute("aria-checked", String(typing));
 }
 
 function enterTypeMode(playSwitchSound = true): void {
@@ -682,7 +670,7 @@ function enterTypeMode(playSwitchSound = true): void {
   hoveredWord = -1;
   overlay.hideAll();
   lastScrubbedWord = -1;
-  displayStage.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  displayStage.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
 
   const startFresh = activePassageIdx >= 0;
   if (startFresh) {
@@ -690,17 +678,17 @@ function enterTypeMode(playSwitchSound = true): void {
     activePassageIdx = -1;
     updatePassageTabState();
   }
-  const initialText = startFresh ? '' : activeText;
+  const initialText = startFresh ? "" : activeText;
   activeText = initialText;
-  passageTitle.textContent = 'Manual Entry';
+  passageTitle.textContent = "Manual Entry";
 
   isTypingMode = true;
   syncModeSwitchUI(true);
-  proseSlot.classList.add('typing-mode');
+  proseSlot.classList.add("typing-mode");
   textEditor.value = initialText;
-  textEditor.classList.remove('hidden');
+  textEditor.classList.remove("hidden");
 
-  doc = liveTyper ? liveTyper.start(initialText) : segmentLiveTypeDocument(initialText, 'en');
+  doc = liveTyper ? liveTyper.start(initialText) : segmentLiveTypeDocument(initialText, "en");
   overlay.renderWords(doc, initialText, false);
   overlay.measure();
   syncEditorHeight();
@@ -717,18 +705,18 @@ function exitTypeMode(playSwitchSound = true, restorePassage = true): void {
   isTypingMode = false;
   syncModeSwitchUI(false);
   liveTyper?.deactivate();
-  proseSlot.classList.remove('typing-mode');
+  proseSlot.classList.remove("typing-mode");
   window.getSelection()?.removeAllRanges();
 
   const typed = textEditor.value.trim();
-  textEditor.classList.add('hidden');
-  textEditor.style.height = '';
+  textEditor.classList.add("hidden");
+  textEditor.style.height = "";
   if (!restorePassage) return;
 
   if (typed) {
     activePassageIdx = -1;
     updatePassageTabState();
-    renderTextWall('Typed Passage', typed);
+    renderTextWall("Typed Passage", typed);
   } else {
     activePassageIdx = Math.max(0, Math.min(PASSAGES.length - 1, lastPresetPassageIdx));
     updatePassageTabState();
@@ -787,10 +775,10 @@ function attachControllers(): void {
 }
 
 function updateCoreBankUI(selected: BackendKind): void {
-  backendBank.querySelectorAll<HTMLButtonElement>('.core-key').forEach((btn) => {
+  backendBank.querySelectorAll<HTMLButtonElement>(".core-key").forEach((btn) => {
     const active = btn.dataset.backend === selected;
-    btn.classList.toggle('is-active', active);
-    btn.setAttribute('aria-checked', String(active));
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-checked", String(active));
   });
 }
 
@@ -808,8 +796,7 @@ async function initEngine(backend: BackendKind): Promise<void> {
       ? await WorkerClient.create({
           backend,
           wasmBaseUrl,
-          createWorker: () =>
-            new Worker(new URL('../../src/worker.ts', import.meta.url), { type: 'module' }),
+          createWorker: () => new Worker(new URL("../../src/worker.ts", import.meta.url), { type: "module" }),
         })
       : await SpeechEngine.create({ backend, wasmBaseUrl });
     attachControllers();
@@ -820,19 +807,19 @@ async function initEngine(backend: BackendKind): Promise<void> {
       attachControllers();
       updateStatusIdle();
     } catch (fatal) {
-      telemetryLcd.update({ prompt: 'LOAD ERR' });
-      statusBtn.setAttribute('aria-label', `Error: ${fatal instanceof Error ? fatal.message : String(fatal)}`);
+      telemetryLcd.update({ prompt: "LOAD ERR" });
+      statusBtn.setAttribute("aria-label", `Error: ${fatal instanceof Error ? fatal.message : String(fatal)}`);
     }
   }
 }
 
 // ---- Pointer & Touch Scrubbing (Zero Selection in Non-Typing Mode) ----
 
-displayStage.addEventListener('selectstart', (e) => {
+displayStage.addEventListener("selectstart", (e) => {
   if (!isTypingMode) e.preventDefault();
 });
 
-let touchMode: 'none' | 'undecided' | 'scroll' | 'scrub' = 'none';
+let touchMode: "none" | "undecided" | "scroll" | "scrub" = "none";
 let touchStartX = 0;
 let touchStartY = 0;
 let touchStartWord = -1;
@@ -845,16 +832,16 @@ function clearTouchState(): void {
     clearTimeout(holdTimer);
     holdTimer = null;
   }
-  touchMode = 'none';
-  textWall.classList.remove('scrubbing');
+  touchMode = "none";
+  textWall.classList.remove("scrubbing");
 }
 
-textWall.addEventListener('contextmenu', (e) => {
-  if (!isTypingMode && (isCoarsePointer || touchMode !== 'none')) e.preventDefault();
+textWall.addEventListener("contextmenu", (e) => {
+  if (!isTypingMode && (isCoarsePointer || touchMode !== "none")) e.preventDefault();
 });
 
 function wordIndexFromEvent(e: { target: EventTarget | null; clientX: number; clientY: number }): number {
-  const span = (e.target as HTMLElement | null)?.closest<HTMLSpanElement>('.word');
+  const span = (e.target as HTMLElement | null)?.closest<HTMLSpanElement>(".word");
   if (span?.dataset.w !== undefined) {
     const idx = Number(span.dataset.w);
     if (!Number.isNaN(idx)) return idx;
@@ -862,8 +849,8 @@ function wordIndexFromEvent(e: { target: EventTarget | null; clientX: number; cl
   return overlay.findWordAtPoint(e.clientX, e.clientY);
 }
 
-textWall.addEventListener('pointerdown', (e) => {
-  if (isTypingMode || e.pointerType === 'touch' || e.button !== 0) return;
+textWall.addEventListener("pointerdown", (e) => {
+  if (isTypingMode || e.pointerType === "touch" || e.button !== 0) return;
   e.preventDefault();
   window.getSelection()?.removeAllRanges();
   mouseDragging = true;
@@ -876,8 +863,8 @@ textWall.addEventListener('pointerdown', (e) => {
   }
 });
 
-textWall.addEventListener('pointermove', (e) => {
-  if (isTypingMode || e.pointerType === 'touch') return;
+textWall.addEventListener("pointermove", (e) => {
+  if (isTypingMode || e.pointerType === "touch") return;
   const idx = wordIndexFromEvent(e);
   if (idx >= 0) {
     if (idx !== hoveredWord) {
@@ -891,8 +878,8 @@ textWall.addEventListener('pointermove', (e) => {
   }
 });
 
-window.addEventListener('pointermove', (e) => {
-  if (!mouseDragging || isTypingMode || e.pointerType === 'touch') return;
+window.addEventListener("pointermove", (e) => {
+  if (!mouseDragging || isTypingMode || e.pointerType === "touch") return;
   if ((e.buttons & 1) === 0) {
     mouseDragging = false;
     return;
@@ -914,21 +901,21 @@ window.addEventListener('pointermove', (e) => {
   }
 });
 
-window.addEventListener('pointerup', () => {
+window.addEventListener("pointerup", () => {
   mouseDragging = false;
 });
-window.addEventListener('pointercancel', () => {
+window.addEventListener("pointercancel", () => {
   mouseDragging = false;
 });
 
-textWall.addEventListener('pointerleave', () => {
+textWall.addEventListener("pointerleave", () => {
   if (mouseDragging) return;
   hoveredWord = -1;
   lastScrubbedWord = -1;
   overlay.hideTarget();
 });
 
-textWall.addEventListener('click', (e) => {
+textWall.addEventListener("click", (e) => {
   if (isTypingMode) return;
   if (performance.now() - lastTouchEndTime < 450) return;
   if (performance.now() - handledPointerDownTime < 450) return;
@@ -937,7 +924,7 @@ textWall.addEventListener('click', (e) => {
 });
 
 textWall.addEventListener(
-  'touchstart',
+  "touchstart",
   (e) => {
     if (isTypingMode || e.touches.length !== 1) {
       clearTouchState();
@@ -948,15 +935,15 @@ textWall.addEventListener(
     touchStartX = t.clientX;
     touchStartY = t.clientY;
     touchStartWord = overlay.findWordAtPoint(t.clientX, t.clientY);
-    touchMode = 'undecided';
+    touchMode = "undecided";
 
     if (holdTimer !== null) clearTimeout(holdTimer);
     holdTimer = setTimeout(() => {
       holdTimer = null;
-      if (touchMode !== 'undecided') return;
-      touchMode = 'scrub';
-      textWall.classList.add('scrubbing');
-      if (typeof navigator.vibrate === 'function') navigator.vibrate(10);
+      if (touchMode !== "undecided") return;
+      touchMode = "scrub";
+      textWall.classList.add("scrubbing");
+      if (typeof navigator.vibrate === "function") navigator.vibrate(10);
       if (touchStartWord >= 0) void armAndStartAt(touchStartWord, !scrubArmed);
     }, 180);
   },
@@ -964,9 +951,9 @@ textWall.addEventListener(
 );
 
 textWall.addEventListener(
-  'touchmove',
+  "touchmove",
   (e) => {
-    if (isTypingMode || touchMode === 'none' || touchMode === 'scroll') return;
+    if (isTypingMode || touchMode === "none" || touchMode === "scroll") return;
     if (e.touches.length !== 1) {
       clearTouchState();
       return;
@@ -975,22 +962,22 @@ textWall.addEventListener(
     const dx = Math.abs(t.clientX - touchStartX);
     const dy = Math.abs(t.clientY - touchStartY);
 
-    if (touchMode === 'undecided') {
+    if (touchMode === "undecided") {
       if (dx < 8 && dy < 8) return;
       if (holdTimer !== null) {
         clearTimeout(holdTimer);
         holdTimer = null;
       }
       if (dx > dy * 1.15) {
-        touchMode = 'scrub';
-        textWall.classList.add('scrubbing');
+        touchMode = "scrub";
+        textWall.classList.add("scrubbing");
       } else {
-        touchMode = 'scroll';
+        touchMode = "scroll";
         return;
       }
     }
 
-    if (touchMode === 'scrub') {
+    if (touchMode === "scrub") {
       e.preventDefault();
       const idx = overlay.findWordAtPoint(t.clientX, t.clientY);
       if (idx >= 0) {
@@ -1009,23 +996,23 @@ textWall.addEventListener(
   { passive: false },
 );
 
-textWall.addEventListener('touchend', () => {
+textWall.addEventListener("touchend", () => {
   if (isTypingMode) return;
-  const wasTap = touchMode === 'undecided';
+  const wasTap = touchMode === "undecided";
   const tapWord = touchStartWord;
   clearTouchState();
   overlay.hideTarget();
   lastTouchEndTime = performance.now();
   if (wasTap && tapWord >= 0) void armAndStartAt(tapWord, true);
 });
-textWall.addEventListener('touchcancel', () => {
+textWall.addEventListener("touchcancel", () => {
   clearTouchState();
   overlay.hideTarget();
 });
 
 // ---- Hardware Control Deck Bindings ----
 
-statusBtn.addEventListener('click', () => {
+statusBtn.addEventListener("click", () => {
   if (isTypingMode) {
     textEditor.focus();
   } else if (!scrubArmed && doc.words.length > 0) {
@@ -1033,8 +1020,8 @@ statusBtn.addEventListener('click', () => {
   }
 });
 
-const rateStopEls = Array.from(rateScale.querySelectorAll<HTMLButtonElement>('.dial-stop'));
-const ratePipEls = Array.from(rateScale.querySelectorAll<HTMLSpanElement>('.dial-pip'));
+const rateStopEls = Array.from(rateScale.querySelectorAll<HTMLButtonElement>(".dial-stop"));
+const ratePipEls = Array.from(rateScale.querySelectorAll<HTMLSpanElement>(".dial-pip"));
 
 const rateDial = new RotaryDialController({
   element: rateKnobEl,
@@ -1047,14 +1034,14 @@ const rateDial = new RotaryDialController({
   minDragRadiusPx: 8,
   tapStepsForward: true,
   haptics,
-  soundKind: 'knob',
+  soundKind: "knob",
   formatValue: (i) => `${SPEED_PRESETS[i]}x speed`,
   onChange: (idx) => {
     speedIdx = idx;
     baseRate = SPEED_PRESETS[speedIdx];
     ratePipEls.forEach((pip, i) => {
-      pip.classList.toggle('is-active', i === speedIdx);
-      pip.classList.toggle('is-passed', i <= speedIdx);
+      pip.classList.toggle("is-active", i === speedIdx);
+      pip.classList.toggle("is-passed", i <= speedIdx);
     });
     scrubber?.setBaseRate(baseRate);
     liveTyper?.setBaseRate(baseRate);
@@ -1064,13 +1051,13 @@ const rateDial = new RotaryDialController({
 });
 
 rateStopEls.forEach((stopEl) => {
-  stopEl.addEventListener('click', () => {
+  stopEl.addEventListener("click", () => {
     const idx = Number(stopEl.dataset.speedIdx);
     if (!Number.isNaN(idx)) rateDial.setIndex(idx);
   });
 });
 
-const gainPipEls = Array.from(gainScale.querySelectorAll<SVGGElement>('.mini-pip-node'));
+const gainPipEls = Array.from(gainScale.querySelectorAll<SVGGElement>(".mini-pip-node"));
 
 new RotaryDialController({
   element: gainKnobEl,
@@ -1082,40 +1069,40 @@ new RotaryDialController({
   minDragRadiusPx: 6,
   tapStepsForward: false,
   haptics,
-  soundKind: 'gain',
+  soundKind: "gain",
   formatValue: (i) => `${Math.round((i / (GAIN_STEPS - 1)) * 100)}% output level`,
   onChange: (step) => {
     gainStep = step;
-    gainPipEls.forEach((pip, i) => pip.classList.toggle('is-active', i === gainStep));
+    gainPipEls.forEach((pip, i) => pip.classList.toggle("is-active", i === gainStep));
     player.setVolume(step / (GAIN_STEPS - 1));
   },
 });
 
 // Track keyboard vs pointer modality so focus cues stay strictly keyboard-only
 document.addEventListener(
-  'keydown',
+  "keydown",
   (e) => {
-    if (e.key === 'Tab' || e.key.startsWith('Arrow')) {
-      document.documentElement.dataset.inputModality = 'keyboard';
+    if (e.key === "Tab" || e.key.startsWith("Arrow")) {
+      document.documentElement.dataset.inputModality = "keyboard";
     }
   },
   { capture: true },
 );
 document.addEventListener(
-  'pointerdown',
+  "pointerdown",
   () => {
     delete document.documentElement.dataset.inputModality;
   },
   { capture: true },
 );
 
-modeToggle.addEventListener('click', () => {
+modeToggle.addEventListener("click", () => {
   if (isTypingMode) exitTypeMode(true);
   else enterTypeMode(true);
 });
 
-haptics.bindPushButton(stopBtn, 'stop');
-stopBtn.addEventListener('click', () => {
+haptics.bindPushButton(stopBtn, "stop");
+stopBtn.addEventListener("click", () => {
   if (isTypingMode) {
     liveTyper?.stopSpeech();
     overlay.hideAll();
@@ -1127,52 +1114,43 @@ stopBtn.addEventListener('click', () => {
   stopAndDisarm();
 });
 
-sfxToggle.addEventListener('click', () => {
+sfxToggle.addEventListener("click", () => {
   const next = !haptics.isEnabled;
   haptics.setEnabled(next, true);
-  sfxToggle.classList.toggle('is-on', next);
-  sfxToggle.setAttribute('aria-checked', String(next));
-  sfxLed.classList.toggle('is-lit', next);
+  sfxToggle.classList.toggle("is-on", next);
+  sfxToggle.setAttribute("aria-checked", String(next));
+  sfxLed.classList.toggle("is-lit", next);
 });
 
-backendBank.querySelectorAll<HTMLButtonElement>('.core-key').forEach((btn) => {
-  haptics.bindPushButton(btn, 'core');
-  btn.addEventListener('click', () => {
+backendBank.querySelectorAll<HTMLButtonElement>(".core-key").forEach((btn) => {
+  haptics.bindPushButton(btn, "core");
+  btn.addEventListener("click", () => {
     const next = btn.dataset.backend as BackendKind | undefined;
     if (next && next !== currentBackend) void initEngine(next);
   });
 });
 
-textEditor.addEventListener('input', () => {
+textEditor.addEventListener("input", () => {
   if (!isTypingMode) return;
   const val = textEditor.value;
   const caret = textEditor.selectionStart ?? val.length;
   activeText = val;
   void ensureAudioUnlocked();
-  doc = liveTyper ? liveTyper.updateText(val, caret) : segmentLiveTypeDocument(val, 'en');
+  doc = liveTyper ? liveTyper.updateText(val, caret) : segmentLiveTypeDocument(val, "en");
   overlay.renderWords(doc, val, true);
   overlay.measure();
   syncEditorHeight();
   ensureTypingCaretVisible();
 });
 
-textEditor.addEventListener('pointerdown', () => {
+textEditor.addEventListener("pointerdown", () => {
   if (isTypingMode) liveTyper?.notifyCursorMoved();
 });
 
-const NAV_KEYS = new Set([
-  'ArrowLeft',
-  'ArrowRight',
-  'ArrowUp',
-  'ArrowDown',
-  'Home',
-  'End',
-  'PageUp',
-  'PageDown',
-]);
+const NAV_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
 
-textEditor.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) {
+textEditor.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) {
     e.preventDefault();
     exitTypeMode(true);
     return;
@@ -1180,20 +1158,20 @@ textEditor.addEventListener('keydown', (e) => {
   if (NAV_KEYS.has(e.key)) {
     liveTyper?.notifyCursorMoved();
   } else if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
-    if (e.key === ' ' || e.key === 'Enter') haptics.playKeystroke(true);
-    else if (e.key.length === 1 || e.key === 'Backspace') haptics.playKeystroke(false);
+    if (e.key === " " || e.key === "Enter") haptics.playKeystroke(true);
+    else if (e.key.length === 1 || e.key === "Backspace") haptics.playKeystroke(false);
   }
   void ensureAudioUnlocked();
 });
 
 let stopPressTimer: number | null = null;
 
-window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !isTypingMode) {
-    stopBtn.classList.add('is-pressed');
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !isTypingMode) {
+    stopBtn.classList.add("is-pressed");
     if (stopPressTimer !== null) window.clearTimeout(stopPressTimer);
     stopPressTimer = window.setTimeout(() => {
-      stopBtn.classList.remove('is-pressed');
+      stopBtn.classList.remove("is-pressed");
       stopPressTimer = null;
     }, 120);
     haptics.playLatch(false);
@@ -1201,25 +1179,25 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-const PASSAGE_SHORT = PASSAGES.map((p) => p.label.split(' ')[0].toUpperCase());
+const PASSAGE_SHORT = PASSAGES.map((p) => p.label.split(" ")[0].toUpperCase());
 
 function updatePassageTabState(): void {
-  passageTabs.querySelectorAll<HTMLButtonElement>('.mech-key').forEach((b, idx) => {
+  passageTabs.querySelectorAll<HTMLButtonElement>(".mech-key").forEach((b, idx) => {
     const active = idx === activePassageIdx;
-    b.classList.toggle('is-active', active);
-    b.setAttribute('aria-selected', String(active));
+    b.classList.toggle("is-active", active);
+    b.setAttribute("aria-selected", String(active));
   });
 }
 
 PASSAGES.forEach((passage, idx) => {
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.role = 'tab';
-  btn.className = idx === 0 ? 'mech-key is-active' : 'mech-key';
-  btn.setAttribute('aria-selected', String(idx === 0));
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.role = "tab";
+  btn.className = idx === 0 ? "mech-key is-active" : "mech-key";
+  btn.setAttribute("aria-selected", String(idx === 0));
   btn.innerHTML = `<span class="mech-key-content"><span class="key-led" aria-hidden="true"></span><span class="key-name">${PASSAGE_SHORT[idx] ?? passage.label}</span></span>`;
-  haptics.bindPushButton(btn, 'passage');
-  btn.addEventListener('click', () => {
+  haptics.bindPushButton(btn, "passage");
+  btn.addEventListener("click", () => {
     if (isTypingMode) exitTypeMode(false, false);
     activePassageIdx = idx;
     lastPresetPassageIdx = idx;
@@ -1229,7 +1207,7 @@ PASSAGES.forEach((passage, idx) => {
   passageTabs.appendChild(btn);
 });
 
-if (typeof ResizeObserver === 'function') {
+if (typeof ResizeObserver === "function") {
   const ro = new ResizeObserver(() => {
     overlay.measure();
     if (isTypingMode) syncEditorHeight();
@@ -1248,4 +1226,4 @@ if (document.fonts?.ready) {
 (window as unknown as Record<string, unknown>).__warpHaptics = haptics;
 
 renderTextWall(PASSAGES[0].title, PASSAGES[0].body);
-void initEngine('auto');
+void initEngine("auto");

@@ -21,54 +21,36 @@
   --accent-ring: rgba(255, 46, 147, 0.58);
   --ok: #34d399;
 
-  --sans: 'Inter', 'Helvetica Neue', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif;
-  --mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  --sans: "Inter", "Helvetica Neue", system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 }
 
 /* ---- Finish 1: Vintage Computer Light Beige (Braun / Apple Snow White / IBM Model M) ---- */
-.chassis[data-finish='beige'] {
+.chassis[data-finish="beige"] {
   --chassis-bg: #d4cdbd;
-  --chassis-grad: linear-gradient(
-    166deg,
-    rgba(255, 252, 244, 0.22) 0%,
-    rgba(218, 211, 194, 0.08) 46%,
-    rgba(120, 112, 95, 0.22) 100%
-  );
+  --chassis-grad: linear-gradient(166deg, rgba(255, 252, 244, 0.22) 0%, rgba(218, 211, 194, 0.08) 46%, rgba(120, 112, 95, 0.22) 100%);
   --chassis-tex: var(--tex-beige);
   --keycap-tex: var(--keycap-beige);
   --chassis-shadow:
-    inset 0 1.5px 0 rgba(255, 253, 248, 0.88),
-    inset 1px 0 0 rgba(255, 252, 245, 0.5),
-    inset -1px 0 0 rgba(70, 64, 52, 0.16),
-    inset 0 -2px 4px rgba(70, 64, 52, 0.24),
-    0 1px 0 #ebe5d7,
-    0 3px 0 #a9a190,
-    0 6px 0 #7b7466,
-    0 14px 28px rgba(0, 0, 0, 0.78);
+    inset 0 1.5px 0 rgba(255, 253, 248, 0.88), inset 1px 0 0 rgba(255, 252, 245, 0.5), inset -1px 0 0 rgba(70, 64, 52, 0.16),
+    inset 0 -2px 4px rgba(70, 64, 52, 0.24), 0 1px 0 #ebe5d7, 0 3px 0 #a9a190, 0 6px 0 #7b7466, 0 14px 28px rgba(0, 0, 0, 0.78);
 
   /* Deep dark recessed engraved text on vintage light beige */
   --etch-hi: #1c1a16;
   --etch-mid: #282621;
   --etch-dim: #46433b;
   --etch-shadow: 0 1px 0 rgba(255, 253, 248, 0.78);
-  --wordmark-shadow:
-    0 1px 0 rgba(255, 253, 248, 0.88),
-    0 -0.7px 0.5px rgba(22, 18, 12, 0.36);
+  --wordmark-shadow: 0 1px 0 rgba(255, 253, 248, 0.88), 0 -0.7px 0.5px rgba(22, 18, 12, 0.36);
   --etch-accent: #b80f60;
   --engrave-ink: rgba(46, 42, 34, 0.74);
   --engrave-rule: rgba(46, 42, 34, 0.34);
-  --engrave-shadow:
-    0 1px 0 rgba(255, 253, 247, 0.86),
-    0 -0.6px 0.6px rgba(24, 20, 14, 0.34);
+  --engrave-shadow: 0 1px 0 rgba(255, 253, 247, 0.86), 0 -0.6px 0.6px rgba(24, 20, 14, 0.34);
 
   --groove-dk: rgba(58, 52, 42, 0.22);
   --groove-hi: rgba(255, 253, 246, 0.78);
 
   --well-bg: #a39b8b;
-  --well-shadow:
-    inset 0 2.5px 6px rgba(34, 30, 22, 0.42),
-    inset 0 0 0 1px rgba(42, 38, 30, 0.22),
-    0 1px 0 rgba(255, 253, 246, 0.82);
+  --well-shadow: inset 0 2.5px 6px rgba(34, 30, 22, 0.42), inset 0 0 0 1px rgba(42, 38, 30, 0.22), 0 1px 0 rgba(255, 253, 246, 0.82);
 
   --key-ink: #2b2924;
   --key-ink-active: #100f0d;
@@ -89,12 +71,7 @@
   --pip-hi: rgba(255, 252, 244, 0.75);
 
   /* CRT Tube: Sony PVM Aperture-Grille (Single Hot-Pink Accent, Zero Cyan) */
-  --crt-stage-bg: radial-gradient(
-    ellipse 86% 84% at 50% 42%,
-    rgba(214, 218, 228, 0.085) 0%,
-    #07080b 68%,
-    #020305 100%
-  );
+  --crt-stage-bg: radial-gradient(ellipse 86% 84% at 50% 42%, rgba(214, 218, 228, 0.085) 0%, #07080b 68%, #020305 100%);
   --crt-glass:
     linear-gradient(150deg, rgba(255, 255, 255, 0.075) 0%, rgba(255, 255, 255, 0.018) 15%, transparent 33%),
     radial-gradient(ellipse 96% 96% at 50% 46%, transparent 68%, rgba(0, 0, 0, 0.36) 100%),
@@ -109,10 +86,7 @@
       rgba(255, 255, 255, 0.012) 3px
     );
   --crt-bezel-shadow:
-    inset 0 2px 8px rgba(0, 0, 0, 0.52),
-    inset 0 -8px 18px rgba(0, 0, 0, 0.62),
-    inset 8px 0 16px rgba(0, 0, 0, 0.38),
-    inset -8px 0 16px rgba(0, 0, 0, 0.38);
+    inset 0 2px 8px rgba(0, 0, 0, 0.52), inset 0 -8px 18px rgba(0, 0, 0, 0.62), inset 8px 0 16px rgba(0, 0, 0, 0.38), inset -8px 0 16px rgba(0, 0, 0, 0.38);
   --crt-ink: #e4e8f0;
   --crt-ink-shadow: 0 0 4px rgba(226, 232, 244, 0.34), -0.6px 0 0.8px rgba(255, 46, 147, 0.3);
   --crt-title: #dce2ec;
@@ -132,49 +106,31 @@
 }
 
 /* ---- Finish 2: Heavy CNC-Machined Dark Gunmetal (High-Contrast Laser-Etched Enamel) ---- */
-.chassis[data-finish='gunmetal'] {
+.chassis[data-finish="gunmetal"] {
   --chassis-bg: #17191e;
-  --chassis-grad: linear-gradient(
-    166deg,
-    rgba(10, 12, 16, 0.3) 0%,
-    rgba(10, 12, 16, 0.42) 48%,
-    rgba(0, 0, 0, 0.62) 100%
-  );
+  --chassis-grad: linear-gradient(166deg, rgba(10, 12, 16, 0.3) 0%, rgba(10, 12, 16, 0.42) 48%, rgba(0, 0, 0, 0.62) 100%);
   --chassis-tex: var(--tex-gunmetal);
   --keycap-tex: var(--keycap-gunmetal);
   --chassis-shadow:
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.24),
-    inset 1px 0 0 rgba(255, 255, 255, 0.1),
-    inset -1px 0 0 rgba(0, 0, 0, 0.48),
-    inset 0 -2px 4px rgba(0, 0, 0, 0.68),
-    0 1px 0 #3a3e48,
-    0 3px 0 #16181c,
-    0 6px 0 #0a0b0e,
-    0 14px 28px rgba(0, 0, 0, 0.82);
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.24), inset 1px 0 0 rgba(255, 255, 255, 0.1), inset -1px 0 0 rgba(0, 0, 0, 0.48), inset 0 -2px 4px rgba(0, 0, 0, 0.68),
+    0 1px 0 #3a3e48, 0 3px 0 #16181c, 0 6px 0 #0a0b0e, 0 14px 28px rgba(0, 0, 0, 0.82);
 
   /* High-contrast laser-etched white-titanium enamel markings on dark gunmetal */
   --etch-hi: #eef1f7;
   --etch-mid: #e0e4ee;
   --etch-dim: #bec5d4;
   --etch-shadow: 0 1.2px 1px rgba(0, 0, 0, 0.96), 0 -0.5px 0 rgba(255, 255, 255, 0.2);
-  --wordmark-shadow:
-    0 1.4px 1.4px rgba(0, 0, 0, 0.98),
-    0 -0.6px 0 rgba(255, 255, 255, 0.38);
+  --wordmark-shadow: 0 1.4px 1.4px rgba(0, 0, 0, 0.98), 0 -0.6px 0 rgba(255, 255, 255, 0.38);
   --etch-accent: #ff7cc0;
   --engrave-ink: rgba(206, 213, 226, 0.68);
   --engrave-rule: rgba(0, 0, 0, 0.85);
-  --engrave-shadow:
-    0 -1px 0.8px rgba(0, 0, 0, 0.95),
-    0 0.8px 0 rgba(255, 255, 255, 0.16);
+  --engrave-shadow: 0 -1px 0.8px rgba(0, 0, 0, 0.95), 0 0.8px 0 rgba(255, 255, 255, 0.16);
 
   --groove-dk: rgba(0, 0, 0, 0.82);
   --groove-hi: rgba(255, 255, 255, 0.12);
 
   --well-bg: #08090c;
-  --well-shadow:
-    inset 0 3px 7px rgba(0, 0, 0, 0.96),
-    inset 0 0 0 1px rgba(0, 0, 0, 0.85),
-    0 1px 0 rgba(255, 255, 255, 0.14);
+  --well-shadow: inset 0 3px 7px rgba(0, 0, 0, 0.96), inset 0 0 0 1px rgba(0, 0, 0, 0.85), 0 1px 0 rgba(255, 255, 255, 0.14);
 
   --key-ink: #cfd4e0;
   --key-ink-active: #ffffff;
@@ -195,27 +151,13 @@
   --pip-hi: rgba(255, 255, 255, 0.22);
 
   /* CRT Tube: P31 Lab Phosphor Green */
-  --crt-stage-bg: radial-gradient(
-    ellipse 86% 84% at 50% 42%,
-    rgba(56, 236, 138, 0.1) 0%,
-    #040c07 68%,
-    #020604 100%
-  );
+  --crt-stage-bg: radial-gradient(ellipse 86% 84% at 50% 42%, rgba(56, 236, 138, 0.1) 0%, #040c07 68%, #020604 100%);
   --crt-glass:
     linear-gradient(154deg, rgba(210, 255, 232, 0.06) 0%, rgba(140, 255, 195, 0.014) 18%, transparent 36%),
     radial-gradient(ellipse 96% 96% at 50% 46%, transparent 68%, rgba(0, 0, 0, 0.38) 100%),
-    repeating-linear-gradient(
-      180deg,
-      rgba(0, 0, 0, 0.36) 0px,
-      rgba(0, 0, 0, 0.36) 1px,
-      rgba(100, 255, 170, 0.018) 1px,
-      rgba(100, 255, 170, 0.018) 2.5px
-    );
+    repeating-linear-gradient(180deg, rgba(0, 0, 0, 0.36) 0px, rgba(0, 0, 0, 0.36) 1px, rgba(100, 255, 170, 0.018) 1px, rgba(100, 255, 170, 0.018) 2.5px);
   --crt-bezel-shadow:
-    inset 0 2px 8px rgba(0, 0, 0, 0.54),
-    inset 0 -8px 18px rgba(0, 0, 0, 0.62),
-    inset 8px 0 16px rgba(0, 0, 0, 0.38),
-    inset -8px 0 16px rgba(0, 0, 0, 0.38);
+    inset 0 2px 8px rgba(0, 0, 0, 0.54), inset 0 -8px 18px rgba(0, 0, 0, 0.62), inset 8px 0 16px rgba(0, 0, 0, 0.38), inset -8px 0 16px rgba(0, 0, 0, 0.38);
   --crt-ink: #84ffb9;
   --crt-ink-shadow: 0 0 4.5px rgba(76, 246, 152, 0.46), 0 0 11px rgba(24, 196, 104, 0.16);
   --crt-title: #78f6af;
@@ -260,9 +202,7 @@ body {
   justify-content: center;
   overflow: hidden;
   padding: clamp(10px, 1.8vh, 22px) clamp(12px, 2.5vw, 24px) clamp(10px, 1.6vh, 18px);
-  background:
-    radial-gradient(ellipse 75% 42% at 50% 0%, rgba(180, 178, 170, 0.055) 0%, transparent 65%),
-    #000000;
+  background: radial-gradient(ellipse 75% 42% at 50% 0%, rgba(180, 178, 170, 0.055) 0%, transparent 65%), #000000;
 }
 
 /* ---- Unibody Hardware Chassis (Fixed Height, Zero Shell Resize) ---- */
@@ -279,7 +219,9 @@ body {
   color: var(--etch-hi);
   background-color: var(--chassis-bg);
   background-image: var(--chassis-grad), var(--chassis-tex);
-  background-size: 100% 100%, cover;
+  background-size:
+    100% 100%,
+    cover;
   background-position: center, center;
   box-shadow: var(--chassis-shadow);
   overflow: hidden;
@@ -310,10 +252,22 @@ body {
   object-fit: contain;
 }
 
-.screw-tl { top: 9px; left: 9px; }
-.screw-tr { top: 9px; right: 9px; }
-.screw-bl { bottom: 9px; left: 9px; }
-.screw-br { bottom: 9px; right: 9px; }
+.screw-tl {
+  top: 9px;
+  left: 9px;
+}
+.screw-tr {
+  top: 9px;
+  right: 9px;
+}
+.screw-bl {
+  bottom: 9px;
+  left: 9px;
+}
+.screw-br {
+  bottom: 9px;
+  right: 9px;
+}
 
 /* ---- Clean Top Faceplate Rail (Zero Fluff) ---- */
 .faceplate-head {
@@ -349,11 +303,11 @@ body {
   overflow: visible;
 }
 
-.chassis[data-finish='beige'] .brand-mark-dark {
+.chassis[data-finish="beige"] .brand-mark-dark {
   display: none;
 }
 
-.chassis[data-finish='gunmetal'] .brand-mark-light {
+.chassis[data-finish="gunmetal"] .brand-mark-light {
   display: none;
 }
 
@@ -427,7 +381,9 @@ body {
   font-weight: 600;
   letter-spacing: 0.08em;
   cursor: pointer;
-  transition: background-color 110ms ease, color 110ms ease;
+  transition:
+    background-color 110ms ease,
+    color 110ms ease;
 }
 
 .finish-btn:hover {
@@ -475,7 +431,10 @@ body {
   box-shadow:
     inset 0 1px 0 var(--groove-hi),
     0 1.5px 2px rgba(0, 0, 0, 0.22);
-  transition: background-color 110ms ease, transform 60ms ease, border-color 110ms ease;
+  transition:
+    background-color 110ms ease,
+    transform 60ms ease,
+    border-color 110ms ease;
 }
 
 .github-btn svg {
@@ -500,8 +459,8 @@ body {
   outline: none;
 }
 
-:root[data-input-modality='keyboard'] .github-btn:focus-visible,
-:root[data-input-modality='keyboard'] .finish-btn:focus-visible {
+:root[data-input-modality="keyboard"] .github-btn:focus-visible,
+:root[data-input-modality="keyboard"] .finish-btn:focus-visible {
   outline: 1.5px solid var(--etch-mid);
   outline-offset: 2px;
 }
@@ -566,7 +525,9 @@ body {
   box-shadow:
     0 0 0 1.5px rgba(255, 255, 255, 0.08),
     inset 0 1px 1px rgba(255, 255, 255, 0.35);
-  transition: background 140ms ease, box-shadow 140ms ease;
+  transition:
+    background 140ms ease,
+    box-shadow 140ms ease;
 }
 
 .led-jewel.ready {
@@ -607,7 +568,7 @@ body {
   outline: none;
 }
 
-:root[data-input-modality='keyboard'] .lcd-btn:focus-visible {
+:root[data-input-modality="keyboard"] .lcd-btn:focus-visible {
   outline: 1.5px solid rgba(255, 255, 255, 0.35);
   outline-offset: 2px;
 }
@@ -664,7 +625,7 @@ body {
 
 /* Single static composited optical layer: glare, vignette, scanlines, grille, bezel shadow */
 .crt-viewport::after {
-  content: '';
+  content: "";
   position: absolute;
   inset: 0;
   z-index: 4;
@@ -724,7 +685,7 @@ body {
 }
 
 .title::before {
-  content: '';
+  content: "";
   width: 5px;
   height: 5px;
   border-radius: 1px;
@@ -739,7 +700,7 @@ body {
 }
 
 .prose-slot.typing-mode::before {
-  content: '';
+  content: "";
   position: absolute;
   top: 2px;
   bottom: 2px;
@@ -940,7 +901,7 @@ body {
 }
 
 .bay + .bay::before {
-  content: '';
+  content: "";
   position: absolute;
   top: 12px;
   bottom: 4px;
@@ -1001,7 +962,9 @@ body {
   cursor: pointer;
   overflow: hidden;
   filter: drop-shadow(0 2.5px 2.5px rgba(0, 0, 0, 0.45));
-  transition: transform 60ms ease, filter 75ms ease;
+  transition:
+    transform 60ms ease,
+    filter 75ms ease;
 }
 
 .mech-key-content {
@@ -1042,7 +1005,7 @@ body {
   outline: none;
 }
 
-:root[data-input-modality='keyboard'] .mech-key:focus-visible {
+:root[data-input-modality="keyboard"] .mech-key:focus-visible {
   outline: 1.5px solid var(--etch-mid);
   outline-offset: 1px;
 }
@@ -1054,7 +1017,9 @@ body {
   flex-shrink: 0;
   background: var(--key-led-off);
   box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.55);
-  transition: background 140ms ease, box-shadow 140ms ease;
+  transition:
+    background 140ms ease,
+    box-shadow 140ms ease;
 }
 
 .mech-key.is-active .key-led {
@@ -1099,7 +1064,9 @@ body {
   box-shadow:
     inset 0 1px 1px rgba(0, 0, 0, 0.65),
     0 1px 0 var(--pip-hi);
-  transition: background 120ms ease, box-shadow 120ms ease;
+  transition:
+    background 120ms ease,
+    box-shadow 120ms ease;
 }
 
 .dial-pip.is-active {
@@ -1154,7 +1121,7 @@ body {
   box-shadow: none;
 }
 
-:root[data-input-modality='keyboard'] .rotary-knob:focus-visible {
+:root[data-input-modality="keyboard"] .rotary-knob:focus-visible {
   box-shadow: 0 0 0 1.5px var(--etch-mid);
 }
 
@@ -1194,12 +1161,7 @@ body {
   position: absolute;
   inset: 14%;
   border-radius: 50%;
-  background: radial-gradient(
-    circle at 30% 26%,
-    rgba(255, 255, 255, 0.14) 0%,
-    transparent 52%,
-    rgba(0, 0, 0, 0.16) 100%
-  );
+  background: radial-gradient(circle at 30% 26%, rgba(255, 255, 255, 0.14) 0%, transparent 52%, rgba(0, 0, 0, 0.16) 100%);
   pointer-events: none;
 }
 
@@ -1248,7 +1210,7 @@ body {
   outline: none;
 }
 
-:root[data-input-modality='keyboard'] .rocker-switch:focus-visible {
+:root[data-input-modality="keyboard"] .rocker-switch:focus-visible {
   outline: 1.5px solid var(--etch-mid);
   outline-offset: 3px;
 }
@@ -1336,7 +1298,7 @@ body {
   outline: none;
 }
 
-:root[data-input-modality='keyboard'] .kill-btn:focus-visible {
+:root[data-input-modality="keyboard"] .kill-btn:focus-visible {
   outline: 1.5px solid var(--etch-mid);
   outline-offset: 2px;
 }
@@ -1402,7 +1364,7 @@ body {
   outline: none;
 }
 
-:root[data-input-modality='keyboard'] .photo-toggle:focus-visible {
+:root[data-input-modality="keyboard"] .photo-toggle:focus-visible {
   outline: 1.5px solid var(--etch-mid);
   outline-offset: 2px;
 }
@@ -1443,10 +1405,18 @@ body {
   user-select: none;
 }
 
-.toggle-img-up { opacity: 1; }
-.toggle-img-dn { opacity: 0; }
-.photo-toggle.is-on .toggle-img-up { opacity: 0; }
-.photo-toggle.is-on .toggle-img-dn { opacity: 1; }
+.toggle-img-up {
+  opacity: 1;
+}
+.toggle-img-dn {
+  opacity: 0;
+}
+.photo-toggle.is-on .toggle-img-up {
+  opacity: 0;
+}
+.photo-toggle.is-on .toggle-img-dn {
+  opacity: 1;
+}
 
 .mini-led {
   width: 5px;
@@ -1495,7 +1465,9 @@ body {
   background-size: 100% 100%;
   overflow: hidden;
   filter: drop-shadow(0 1.5px 1.5px rgba(0, 0, 0, 0.42));
-  transition: transform 60ms ease, filter 75ms ease;
+  transition:
+    transform 60ms ease,
+    filter 75ms ease;
 }
 
 .core-key-content {
@@ -1537,7 +1509,7 @@ body {
   outline: none;
 }
 
-:root[data-input-modality='keyboard'] .core-key:focus-visible {
+:root[data-input-modality="keyboard"] .core-key:focus-visible {
   outline: 1.5px solid var(--etch-mid);
   outline-offset: 1px;
 }
@@ -1555,7 +1527,9 @@ body {
   border-radius: 2px;
   background: var(--key-led-off);
   box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.55);
-  transition: background 120ms ease, box-shadow 120ms ease;
+  transition:
+    background 120ms ease,
+    box-shadow 120ms ease;
 }
 
 .core-key.is-active .core-key-led {
@@ -1673,7 +1647,7 @@ body {
   box-shadow: none;
 }
 
-:root[data-input-modality='keyboard'] .mini-knob:focus-visible {
+:root[data-input-modality="keyboard"] .mini-knob:focus-visible {
   box-shadow: 0 0 0 1.5px var(--etch-mid);
 }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Pure WebAssembly SIMD Neural Speech Engine (WAT & C23 backends, zero DOM/Web Audio coupling)
 
-import { SpeechStream, makeSynthesizeResult, splitLongText, streamText } from './stream.js';
+import { SpeechStream, makeSynthesizeResult, splitLongText, streamText } from "./stream.js";
 import {
   DEFAULT_SEED,
   SAMPLE_RATE,
@@ -15,8 +15,8 @@ import {
   type TextInput,
   type UnitSynthesizer,
   type WordTiming,
-} from './types.js';
-import { BACKEND_FILES, INV_I16, WasmCore, nowMs } from './wasm-core.js';
+} from "./types.js";
+import { BACKEND_FILES, INV_I16, WasmCore, nowMs } from "./wasm-core.js";
 
 /**
  * In-process WebAssembly SIMD neural speech synthesizer.
@@ -75,18 +75,8 @@ export class SpeechEngine implements UnitSynthesizer {
         this.core.cancel();
         break;
       }
-      const byteOffset =
-        seg.charOffset === 0 ? 0 : this.core.encoder.encode(trimmed.slice(0, seg.charOffset)).length;
-      totalSamples += this.core.synthesizeUnit(
-        seg.text,
-        (baseSeed + seq++) >>> 0,
-        options.signal,
-        totalSamples,
-        seg.charOffset,
-        byteOffset,
-        chunks,
-        timings,
-      );
+      const byteOffset = seg.charOffset === 0 ? 0 : this.core.encoder.encode(trimmed.slice(0, seg.charOffset)).length;
+      totalSamples += this.core.synthesizeUnit(seg.text, (baseSeed + seq++) >>> 0, options.signal, totalSamples, seg.charOffset, byteOffset, chunks, timings);
     }
 
     const pcm16 = new Int16Array(totalSamples);

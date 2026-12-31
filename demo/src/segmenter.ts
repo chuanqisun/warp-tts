@@ -46,12 +46,12 @@ export interface SegmentedDocument {
  * Segment text into exact substrings preserving whitespace and punctuation using
  * `Intl.Segmenter` (`granularity: 'word'`), with a regex fallback if unavailable.
  */
-export function segmentWords(text: string, locale = 'en'): WordSegment[] {
+export function segmentWords(text: string, locale = "en"): WordSegment[] {
   const out: WordSegment[] = [];
   let wordIndex = 0;
 
-  if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
-    const segmenter = new Intl.Segmenter(locale, { granularity: 'word' });
+  if (typeof Intl !== "undefined" && typeof Intl.Segmenter === "function") {
+    const segmenter = new Intl.Segmenter(locale, { granularity: "word" });
     for (const part of segmenter.segment(text)) {
       const isWordLike = Boolean(part.isWordLike);
       out.push({
@@ -84,8 +84,8 @@ export function segmentWords(text: string, locale = 'en'): WordSegment[] {
 function rawSentenceSpans(text: string, locale: string): Array<{ start: number; end: number }> {
   const spans: Array<{ start: number; end: number }> = [];
 
-  if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
-    const seg = new Intl.Segmenter(locale, { granularity: 'sentence' });
+  if (typeof Intl !== "undefined" && typeof Intl.Segmenter === "function") {
+    const seg = new Intl.Segmenter(locale, { granularity: "sentence" });
     for (const part of seg.segment(text)) {
       const base = part.index;
       const subRe = /[^\n]+(?:\n(?!\n)[^\n]*)*/g;
@@ -108,7 +108,7 @@ function rawSentenceSpans(text: string, locale: string): Array<{ start: number; 
 /**
  * Segment a document into linked `Intl.Segmenter` words and sentences for sentence-context scrubbing.
  */
-export function segmentDocument(text: string, locale = 'en'): SegmentedDocument {
+export function segmentDocument(text: string, locale = "en"): SegmentedDocument {
   const segments = segmentWords(text, locale);
   const words = segments.filter((s) => s.isWordLike);
   const wordToSentence = new Int32Array(words.length).fill(-1);

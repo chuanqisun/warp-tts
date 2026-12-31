@@ -2,26 +2,14 @@
 // Tests for subpath modularity, WASM host timings, unified AudioWorklet WSOLA/Hyper-Warp DSP,
 // scoped AudioTimeline handles, and demo SpeechScrubber
 
-import { describe, expect, it } from 'vitest';
-import {
-  SAMPLE_RATE,
-  SpeechEngine,
-  type ResolvedBackend,
-  type SpeechSynthesizer,
-  type StreamOptions,
-  type TextInput,
-} from 'warp-tts/engine';
-import {
-  AudioPlayer,
-  AudioTimeline,
-  type TimelineOptions,
-  type TimelinePosition,
-} from 'warp-tts/player';
-import { WorkerClient } from 'warp-tts/worker';
-import { PCM_WORKLET_CODE, PCM_WORKLET_NAME } from '../src/worklet-processor.js';
-import { mapTimingsToWords, refineSeekOnsets } from '../demo/src/alignment.ts';
-import { SpeechScrubber, type ScrubberVisualState, type TimelineHost } from '../demo/src/scrubber.ts';
-import { segmentDocument } from '../demo/src/segmenter.ts';
+import { describe, expect, it } from "vitest";
+import { SAMPLE_RATE, SpeechEngine, type ResolvedBackend, type SpeechSynthesizer, type StreamOptions, type TextInput } from "warp-tts/engine";
+import { AudioPlayer, AudioTimeline, type TimelineOptions, type TimelinePosition } from "warp-tts/player";
+import { WorkerClient } from "warp-tts/worker";
+import { PCM_WORKLET_CODE, PCM_WORKLET_NAME } from "../src/worklet-processor.js";
+import { mapTimingsToWords, refineSeekOnsets } from "../demo/src/alignment.ts";
+import { SpeechScrubber, type ScrubberVisualState, type TimelineHost } from "../demo/src/scrubber.ts";
+import { segmentDocument } from "../demo/src/segmenter.ts";
 
 // ---- Deterministic AudioWorklet test harness executing the actual PCM_WORKLET_CODE ----
 
@@ -55,16 +43,11 @@ function createWorkletHarness(outputSampleRate = SAMPLE_RATE): {
     if (name === PCM_WORKLET_NAME) registeredCtor = ctor;
   };
 
-  const factory = new Function(
-    'AudioWorkletProcessor',
-    'registerProcessor',
-    'sampleRate',
-    PCM_WORKLET_CODE,
-  );
+  const factory = new Function("AudioWorkletProcessor", "registerProcessor", "sampleRate", PCM_WORKLET_CODE);
   factory(MockAudioWorkletProcessor, registerProcessor, outputSampleRate);
 
   if (!registeredCtor) {
-    throw new Error('Failed to register AudioWorkletProcessor in test harness');
+    throw new Error("Failed to register AudioWorkletProcessor in test harness");
   }
 
   const proc = new (registeredCtor as new (opts: unknown) => WorkletInstance)({
@@ -117,19 +100,17 @@ function makeHarmonicVoice(freqHz: number, durationSec: number, sr = SAMPLE_RATE
   for (let i = 0; i < n; i++) {
     const t = i / sr;
     out[i] =
-      0.45 * Math.sin(2 * Math.PI * freqHz * t) +
-      0.28 * Math.sin(2 * Math.PI * freqHz * 2 * t + 0.4) +
-      0.16 * Math.sin(2 * Math.PI * freqHz * 3 * t + 1.1);
+      0.45 * Math.sin(2 * Math.PI * freqHz * t) + 0.28 * Math.sin(2 * Math.PI * freqHz * 2 * t + 0.4) + 0.16 * Math.sin(2 * Math.PI * freqHz * 3 * t + 1.1);
   }
   return out;
 }
 
-describe('Decoupled eigen subpaths & AudioTimeline scoping', () => {
-  it('exposes clean engine, player, and worker subpaths independently', () => {
-    expect(typeof SpeechEngine.create).toBe('function');
-    expect(typeof AudioPlayer).toBe('function');
-    expect(typeof AudioTimeline).toBe('function');
-    expect(typeof WorkerClient.create).toBe('function');
+describe("Decoupled eigen subpaths & AudioTimeline scoping", () => {
+  it("exposes clean engine, player, and worker subpaths independently", () => {
+    expect(typeof SpeechEngine.create).toBe("function");
+    expect(typeof AudioPlayer).toBe("function");
+    expect(typeof AudioTimeline).toBe("function");
+    expect(typeof WorkerClient.create).toBe("function");
 
     const player = new AudioPlayer({ sourceSampleRate: 24000, volume: 0.75 });
     expect(player.volume).toBe(0.75);
@@ -148,24 +129,24 @@ describe('Decoupled eigen subpaths & AudioTimeline scoping', () => {
     expect(tl2.active).toBe(false);
   });
 
-  it('routes AudioPlayer output to a custom destination node and streams PCM via play()', async () => {
+  it("routes AudioPlayer output to a custom destination node and streams PCM via play()", async () => {
     const connections: Array<{ from: string; to: unknown }> = [];
     const createdBuffers: Float32Array[] = [];
-    const customDest = { label: 'custom-fx-bus' } as unknown as AudioNode;
+    const customDest = { label: "custom-fx-bus" } as unknown as AudioNode;
 
     const mockGain = {
       gain: { value: 1, setTargetAtTime() {} },
       connect(dest: unknown) {
-        connections.push({ from: 'gain', to: dest });
+        connections.push({ from: "gain", to: dest });
       },
       disconnect() {},
     };
 
     const mockCtx = {
       sampleRate: SAMPLE_RATE,
-      state: 'running',
+      state: "running",
       currentTime: 0,
-      destination: { label: 'default-dest' },
+      destination: { label: "default-dest" },
       resume: async () => {},
       close: async () => {},
       createGain: () => mockGain,
@@ -178,7 +159,7 @@ describe('Decoupled eigen subpaths & AudioTimeline scoping', () => {
         buffer: null as unknown,
         onended: null as (() => void) | null,
         connect(dest: unknown) {
-          connections.push({ from: 'source', to: dest });
+          connections.push({ from: "source", to: dest });
         },
         start() {},
         stop() {},
@@ -190,42 +171,26 @@ describe('Decoupled eigen subpaths & AudioTimeline scoping', () => {
 
     expect(player.context).toBe(mockCtx);
     expect(player.output).toBe(mockGain);
-    expect(connections.some((c) => c.from === 'gain' && c.to === customDest)).toBe(true);
+    expect(connections.some((c) => c.from === "gain" && c.to === customDest)).toBe(true);
     expect(createdBuffers.length).toBe(1);
-    expect(Array.from(createdBuffers[0])).toEqual([
-      Math.fround(0.1),
-      Math.fround(-0.2),
-      Math.fround(0.3),
-      Math.fround(-0.4),
-    ]);
+    expect(Array.from(createdBuffers[0])).toEqual([Math.fround(0.1), Math.fround(-0.2), Math.fround(0.3), Math.fround(-0.4)]);
 
     await player.dispose();
   });
 });
 
-describe('WASM host word timings', () => {
-  it('emits exact monotonic word timings on chunk 0 across all 4 WASM backends', async () => {
-    const sentence = 'At 7:45 on Tuesday morning, don\u2019t touch Wi-Fi or $12.50!';
-    const backends: ResolvedBackend[] = ['wat-relaxed', 'wat-simd128', 'c-relaxed', 'c-simd128'];
-    let baseline: ReturnType<SpeechEngine['synthesize']> | null = null;
+describe("WASM host word timings", () => {
+  it("emits exact monotonic word timings on chunk 0 across all 4 WASM backends", async () => {
+    const sentence = "At 7:45 on Tuesday morning, don\u2019t touch Wi-Fi or $12.50!";
+    const backends: ResolvedBackend[] = ["wat-relaxed", "wat-simd128", "c-relaxed", "c-simd128"];
+    let baseline: ReturnType<SpeechEngine["synthesize"]> | null = null;
 
     for (const backend of backends) {
       const engine = await SpeechEngine.create({ backend });
       const syncRes = engine.synthesize(sentence);
 
       expect(syncRes.timings.length).toBe(10);
-      expect(syncRes.timings.map((t) => t.text)).toEqual([
-        'At',
-        '7:45',
-        'on',
-        'Tuesday',
-        'morning',
-        'don\u2019t',
-        'touch',
-        'Wi-Fi',
-        'or',
-        '$12.50',
-      ]);
+      expect(syncRes.timings.map((t) => t.text)).toEqual(["At", "7:45", "on", "Tuesday", "morning", "don\u2019t", "touch", "Wi-Fi", "or", "$12.50"]);
 
       for (let i = 0; i < syncRes.timings.length; i++) {
         const t = syncRes.timings[i];
@@ -255,11 +220,11 @@ describe('WASM host word timings', () => {
     }
   });
 
-  it('snaps word seek onsets to low-energy phonetic valleys before plosives', async () => {
-    const engine = await SpeechEngine.create({ backend: 'wat-relaxed' });
-    const text = 'stop pop top cop.';
+  it("snaps word seek onsets to low-energy phonetic valleys before plosives", async () => {
+    const engine = await SpeechEngine.create({ backend: "wat-relaxed" });
+    const text = "stop pop top cop.";
     const res = engine.synthesize(text);
-    const doc = segmentDocument(text, 'en');
+    const doc = segmentDocument(text, "en");
     expect(doc.sentences.length).toBe(1);
 
     const mapped = mapTimingsToWords(doc.sentences[0], res.timings, res.pcm.length);
@@ -279,14 +244,14 @@ describe('WASM host word timings', () => {
   });
 });
 
-describe('Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP', () => {
-  it('passes through bit-transparent audio at 1.0x COLA identity on a 1-segment timeline', () => {
+describe("Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP", () => {
+  it("passes through bit-transparent audio at 1.0x COLA identity on a 1-segment timeline", () => {
     const { send, renderQuanta } = createWorkletHarness(SAMPLE_RATE);
     const src = makeHarmonicVoice(180, 0.3, SAMPLE_RATE);
 
-    send({ type: 'timelineReset', timelineId: 1, segments: 1, rate: 1.0 });
-    send({ type: 'timelineSegment', timelineId: 1, segmentIndex: 0, samples: src, final: true });
-    send({ type: 'timelineTarget', timelineId: 1, segmentIndex: 0, sample: 0, mode: 'snap', rate: 1.0 });
+    send({ type: "timelineReset", timelineId: 1, segments: 1, rate: 1.0 });
+    send({ type: "timelineSegment", timelineId: 1, segmentIndex: 0, samples: src, final: true });
+    send({ type: "timelineTarget", timelineId: 1, segmentIndex: 0, sample: 0, mode: "snap", rate: 1.0 });
 
     const out = renderQuanta(48);
     let maxErr = 0;
@@ -297,18 +262,18 @@ describe('Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP', () =
     expect(maxErr).toBeLessThan(1e-5);
   });
 
-  it('preserves fundamental pitch during WSOLA acceleration (1.5x) and slowdown (0.8x)', () => {
+  it("preserves fundamental pitch during WSOLA acceleration (1.5x) and slowdown (0.8x)", () => {
     const baseHz = 180;
     const src = makeHarmonicVoice(baseHz, 0.8, SAMPLE_RATE);
 
     for (const rate of [1.5, 0.8]) {
       const { send, renderQuanta, outbound } = createWorkletHarness(SAMPLE_RATE);
-      send({ type: 'timelineReset', timelineId: 1, segments: 1, rate });
-      send({ type: 'timelineSegment', timelineId: 1, segmentIndex: 0, samples: src, final: true });
-      send({ type: 'timelineTarget', timelineId: 1, segmentIndex: 0, sample: 0, mode: 'snap', rate });
+      send({ type: "timelineReset", timelineId: 1, segments: 1, rate });
+      send({ type: "timelineSegment", timelineId: 1, segmentIndex: 0, samples: src, final: true });
+      send({ type: "timelineTarget", timelineId: 1, segmentIndex: 0, sample: 0, mode: "snap", rate });
 
       const rendered = renderQuanta(220);
-      expect(outbound.find((m) => m.type === 'timelineEnded')).toBeDefined();
+      expect(outbound.find((m) => m.type === "timelineEnded")).toBeDefined();
 
       let lastNonZero = rendered.length - 1;
       while (lastNonZero > 0 && Math.abs(rendered[lastNonZero]) < 1e-4) lastNonZero--;
@@ -321,25 +286,25 @@ describe('Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP', () =
     }
   });
 
-  it('executes a click-free equal-power crossfade on mid-playback seek', () => {
+  it("executes a click-free equal-power crossfade on mid-playback seek", () => {
     const { send, renderQuanta } = createWorkletHarness(SAMPLE_RATE);
     const src = new Float32Array(24000);
     src.fill(0.5, 0, 12000);
     src.fill(-0.5, 12000, 24000);
 
-    send({ type: 'timelineReset', timelineId: 1, segments: 1, rate: 1.0 });
-    send({ type: 'timelineSegment', timelineId: 1, segmentIndex: 0, samples: src, final: true });
-    send({ type: 'timelineTarget', timelineId: 1, segmentIndex: 0, sample: 0, mode: 'snap', rate: 1.0 });
+    send({ type: "timelineReset", timelineId: 1, segments: 1, rate: 1.0 });
+    send({ type: "timelineSegment", timelineId: 1, segmentIndex: 0, samples: src, final: true });
+    send({ type: "timelineTarget", timelineId: 1, segmentIndex: 0, sample: 0, mode: "snap", rate: 1.0 });
 
     const before = renderQuanta(10);
     expect(before[before.length - 1]).toBeCloseTo(0.5, 4);
 
     send({
-      type: 'timelineTarget',
+      type: "timelineTarget",
       timelineId: 1,
       segmentIndex: 0,
       sample: 14000,
-      mode: 'snap',
+      mode: "snap",
       crossfadeMs: 18,
     });
     const after = renderQuanta(12);
@@ -355,12 +320,12 @@ describe('Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP', () =
     expect(after[after.length - 1]).toBeCloseTo(-0.5, 4);
   });
 
-  it('interpolates an extreme 30-second first-to-last-segment jump in <=300 ms and lands cleanly', () => {
+  it("interpolates an extreme 30-second first-to-last-segment jump in <=300 ms and lands cleanly", () => {
     const { send, renderQuanta, outbound } = createWorkletHarness(SAMPLE_RATE);
-    send({ type: 'timelineReset', timelineId: 1, segments: 10, rate: 1.0 });
+    send({ type: "timelineReset", timelineId: 1, segments: 10, rate: 1.0 });
     for (let s = 0; s < 10; s++) {
       send({
-        type: 'timelineSegment',
+        type: "timelineSegment",
         timelineId: 1,
         segmentIndex: s,
         samples: makeHarmonicVoice(170 + s * 5, 3.0, SAMPLE_RATE),
@@ -368,21 +333,21 @@ describe('Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP', () =
       });
     }
 
-    send({ type: 'timelineTarget', timelineId: 1, segmentIndex: 0, sample: 0, mode: 'snap', rate: 1.0 });
+    send({ type: "timelineTarget", timelineId: 1, segmentIndex: 0, sample: 0, mode: "snap", rate: 1.0 });
     renderQuanta(12);
 
     outbound.length = 0;
     send({
-      type: 'timelineTarget',
+      type: "timelineTarget",
       timelineId: 1,
       segmentIndex: 9,
       sample: 24000,
-      mode: 'glide',
+      mode: "glide",
       crossfadeMs: 14,
     });
     const warpAudio = renderQuanta(80);
 
-    const posEvents = outbound.filter((m) => m.type === 'timelinePosition') as Array<{
+    const posEvents = outbound.filter((m) => m.type === "timelinePosition") as Array<{
       segmentIndex: number;
       sample: number;
       rate: number;
@@ -408,15 +373,15 @@ describe('Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP', () =
     // Backward warp
     outbound.length = 0;
     send({
-      type: 'timelineTarget',
+      type: "timelineTarget",
       timelineId: 1,
       segmentIndex: 1,
       sample: 4800,
-      mode: 'glide',
+      mode: "glide",
       crossfadeMs: 14,
     });
     renderQuanta(80);
-    const revEvents = outbound.filter((m) => m.type === 'timelinePosition') as Array<{
+    const revEvents = outbound.filter((m) => m.type === "timelinePosition") as Array<{
       segmentIndex: number;
       rate: number;
       warping: boolean;
@@ -426,20 +391,20 @@ describe('Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP', () =
     expect(revEvents.some((p) => p.segmentIndex === 1 && !p.chasing)).toBe(true);
   });
 
-  it('skims a 1-line (~4 s) forward jump at intelligible <=6.25x WSOLA without lossy warp', () => {
+  it("skims a 1-line (~4 s) forward jump at intelligible <=6.25x WSOLA without lossy warp", () => {
     const { send, renderQuanta, outbound } = createWorkletHarness(SAMPLE_RATE);
-    send({ type: 'timelineReset', timelineId: 3, segments: 2, rate: 1.0 });
-    send({ type: 'timelineSegment', timelineId: 3, segmentIndex: 0, samples: makeHarmonicVoice(180, 4.0), final: true });
-    send({ type: 'timelineSegment', timelineId: 3, segmentIndex: 1, samples: makeHarmonicVoice(195, 4.0), final: true });
+    send({ type: "timelineReset", timelineId: 3, segments: 2, rate: 1.0 });
+    send({ type: "timelineSegment", timelineId: 3, segmentIndex: 0, samples: makeHarmonicVoice(180, 4.0), final: true });
+    send({ type: "timelineSegment", timelineId: 3, segmentIndex: 1, samples: makeHarmonicVoice(195, 4.0), final: true });
 
-    send({ type: 'timelineTarget', timelineId: 3, segmentIndex: 0, sample: 0, mode: 'snap' });
+    send({ type: "timelineTarget", timelineId: 3, segmentIndex: 0, sample: 0, mode: "snap" });
     renderQuanta(8);
 
     outbound.length = 0;
-    send({ type: 'timelineTarget', timelineId: 3, segmentIndex: 1, sample: 4800, mode: 'glide' });
+    send({ type: "timelineTarget", timelineId: 3, segmentIndex: 1, sample: 4800, mode: "glide" });
     renderQuanta(240);
 
-    const events = outbound.filter((m) => m.type === 'timelinePosition') as Array<{
+    const events = outbound.filter((m) => m.type === "timelinePosition") as Array<{
       segmentIndex: number;
       rate: number;
       warping: boolean;
@@ -450,18 +415,18 @@ describe('Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP', () =
     expect(events.some((e) => e.segmentIndex === 1 && !e.chasing && Math.abs(e.rate - 1.0) < 0.05)).toBe(true);
   });
 
-  it('keeps active playhead anchored cleanly when earlier segments arrive out of order', () => {
+  it("keeps active playhead anchored cleanly when earlier segments arrive out of order", () => {
     const { send, renderQuanta, outbound } = createWorkletHarness(SAMPLE_RATE);
-    send({ type: 'timelineReset', timelineId: 2, segments: 3, rate: 1.0 });
-    send({ type: 'timelineSegment', timelineId: 2, segmentIndex: 2, samples: makeHarmonicVoice(200, 1.0), final: true });
-    send({ type: 'timelineTarget', timelineId: 2, segmentIndex: 2, sample: 4800, mode: 'snap' });
+    send({ type: "timelineReset", timelineId: 2, segments: 3, rate: 1.0 });
+    send({ type: "timelineSegment", timelineId: 2, segmentIndex: 2, samples: makeHarmonicVoice(200, 1.0), final: true });
+    send({ type: "timelineTarget", timelineId: 2, segmentIndex: 2, sample: 4800, mode: "snap" });
     renderQuanta(10);
 
     outbound.length = 0;
-    send({ type: 'timelineSegment', timelineId: 2, segmentIndex: 0, samples: makeHarmonicVoice(150, 1.0), final: true });
+    send({ type: "timelineSegment", timelineId: 2, segmentIndex: 0, samples: makeHarmonicVoice(150, 1.0), final: true });
     renderQuanta(10);
 
-    const posEvents = outbound.filter((m) => m.type === 'timelinePosition') as Array<{
+    const posEvents = outbound.filter((m) => m.type === "timelinePosition") as Array<{
       segmentIndex: number;
       sample: number;
     }>;
@@ -471,9 +436,9 @@ describe('Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP', () =
       expect(p.sample).toBeGreaterThanOrEqual(4800);
     }
   });
-  it('streams >10 seconds through the lossless FIFO queue without dropping samples and signals low-water backpressure', () => {
+  it("streams >10 seconds through the lossless FIFO queue without dropping samples and signals low-water backpressure", () => {
     const { send, renderQuanta, outbound } = createWorkletHarness(SAMPLE_RATE);
-    send({ type: 'setLowWater', lowWaterMs: 250 });
+    send({ type: "setLowWater", lowWaterMs: 250 });
 
     // Push 10 seconds of audio at once (exceeds old 8-second ring buffer limit!)
     const totalSamples = SAMPLE_RATE * 10;
@@ -482,7 +447,7 @@ describe('Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP', () =
     for (let off = 0; off < totalSamples; off += chunkLen) {
       const chunk = new Float32Array(chunkLen);
       for (let i = 0; i < chunkLen; i++) chunk[i] = ((off + i) % 100) * 0.005;
-      send({ type: 'push', samples: chunk, seq: ++seq });
+      send({ type: "push", samples: chunk, seq: ++seq });
     }
 
     // Render all 10 seconds + margin in 128-sample quanta
@@ -494,7 +459,7 @@ describe('Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP', () =
     }
 
     // Low-water backpressure event must fire with the latest push sequence once bufferedMs <= 250
-    const bufEvents = outbound.filter((m) => m.type === 'buffer') as Array<{
+    const bufEvents = outbound.filter((m) => m.type === "buffer") as Array<{
       bufferedMs: number;
       seq: number;
     }>;
@@ -503,7 +468,7 @@ describe('Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP', () =
     expect(bufEvents[0].bufferedMs).toBeLessThanOrEqual(250);
   });
 
-  it('AudioPlayer.play() applies pull backpressure at targetBufferMs and ignores stale seq notifications', async () => {
+  it("AudioPlayer.play() applies pull backpressure at targetBufferMs and ignores stale seq notifications", async () => {
     const portMessages: Array<Record<string, unknown>> = [];
     let onWorkletMsg: ((ev: MessageEvent) => void) | null = null;
     const origNode = (globalThis as Record<string, unknown>).AudioWorkletNode;
@@ -527,13 +492,13 @@ describe('Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP', () =
     }
 
     (globalThis as Record<string, unknown>).AudioWorkletNode = MockWorkletNode;
-    URL.createObjectURL = () => 'blob:mock-worklet';
+    URL.createObjectURL = () => "blob:mock-worklet";
     URL.revokeObjectURL = () => {};
 
     try {
       const mockCtx = {
         sampleRate: SAMPLE_RATE,
-        state: 'running',
+        state: "running",
         currentTime: 0,
         destination: {},
         resume: async () => {},
@@ -559,17 +524,17 @@ describe('Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP', () =
       expect(pulled).toBe(3);
 
       // Stale seq=1 notification must be ignored
-      onWorkletMsg?.({ data: { type: 'buffer', bufferedMs: 50, seq: 1 } } as MessageEvent);
+      onWorkletMsg?.({ data: { type: "buffer", bufferedMs: 50, seq: 1 } } as MessageEvent);
       await new Promise((r) => setTimeout(r, 10));
       expect(pulled).toBe(3);
 
       // Matching seq=3 notification wakes play() to pull chunk 4 (now bufferedMs = 150 + 100 = 250 >= 250)
-      onWorkletMsg?.({ data: { type: 'buffer', bufferedMs: 150, seq: 3 } } as MessageEvent);
+      onWorkletMsg?.({ data: { type: "buffer", bufferedMs: 150, seq: 3 } } as MessageEvent);
       await new Promise((r) => setTimeout(r, 10));
       expect(pulled).toBe(4);
 
       // Matching seq=4 notification wakes play() to pull final chunk 5 and complete
-      onWorkletMsg?.({ data: { type: 'buffer', bufferedMs: 100, seq: 4 } } as MessageEvent);
+      onWorkletMsg?.({ data: { type: "buffer", bufferedMs: 100, seq: 4 } } as MessageEvent);
       await playDone;
       expect(pulled).toBe(5);
 
@@ -582,9 +547,9 @@ describe('Unified AudioWorklet Timeline WSOLA & Equal-Power Crossfade DSP', () =
   });
 });
 
-describe('Demo SpeechScrubber (live sentence synthesis atop AudioTimeline)', () => {
-  it('synthesizes one sentence on demand, glides within the active sentence, and chains cleanly', async () => {
-    const engine = await SpeechEngine.create({ backend: 'wat-relaxed' });
+describe("Demo SpeechScrubber (live sentence synthesis atop AudioTimeline)", () => {
+  it("synthesizes one sentence on demand, glides within the active sentence, and chains cleanly", async () => {
+    const engine = await SpeechEngine.create({ backend: "wat-relaxed" });
     let synthCalls = 0;
     const countingSynth: SpeechSynthesizer = {
       backend: engine.backend,
@@ -606,15 +571,15 @@ describe('Demo SpeechScrubber (live sentence synthesis atop AudioTimeline)', () 
 
     const mockHost: TimelineHost = {
       createTimeline(_opts?: TimelineOptions): AudioTimeline {
-        actions.push({ type: 'createTimeline' });
+        actions.push({ type: "createTimeline" });
         const tl = {
           active: true,
-          setSegment: () => actions.push({ type: 'setSegment' }),
-          appendSegment: () => actions.push({ type: 'appendSegment' }),
-          seek: (_seg: number, sample: number) => actions.push({ type: 'seek', sample }),
-          glideTo: (_seg: number, sample: number) => actions.push({ type: 'glideTo', sample }),
-          setRate: (rate: number) => actions.push({ type: 'setRate', rate }),
-          stop: () => actions.push({ type: 'stop' }),
+          setSegment: () => actions.push({ type: "setSegment" }),
+          appendSegment: () => actions.push({ type: "appendSegment" }),
+          seek: (_seg: number, sample: number) => actions.push({ type: "seek", sample }),
+          glideTo: (_seg: number, sample: number) => actions.push({ type: "glideTo", sample }),
+          setRate: (rate: number) => actions.push({ type: "setRate", rate }),
+          stop: () => actions.push({ type: "stop" }),
           onPosition: (cb: (pos: TimelinePosition) => void) => {
             posCb = cb;
             return () => {
@@ -642,7 +607,7 @@ describe('Demo SpeechScrubber (live sentence synthesis atop AudioTimeline)', () 
       onState: (s) => states.push(s),
     });
 
-    const doc = scrubber.setDocument('First live sentence. Second live sentence.');
+    const doc = scrubber.setDocument("First live sentence. Second live sentence.");
     expect(doc.sentences.length).toBe(2);
 
     // Zero pre-warming before user interaction
@@ -658,11 +623,11 @@ describe('Demo SpeechScrubber (live sentence synthesis atop AudioTimeline)', () 
     // 2. Hover word 2 inside the SAME active sentence -> WSOLA glide with zero re-synthesis
     scrubber.scrubToWord(2);
     expect(synthCalls).toBe(1);
-    expect(actions[actions.length - 1].type).toBe('glideTo');
+    expect(actions[actions.length - 1].type).toBe("glideTo");
 
     // 3. Emit position inside sentence 0 -> tracks word highlight cleanly
     posCb?.({ segmentIndex: 0, sample: 6000, rate: 1.5, warping: false, chasing: false, playing: true });
-    expect(states[states.length - 1].mode).toBe('reading');
+    expect(states[states.length - 1].mode).toBe("reading");
 
     // 4. Natural sentence end -> automatically chains to sentence 1
     endCb?.();

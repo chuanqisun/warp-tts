@@ -2,47 +2,44 @@
 // SPDX-License-Identifier: Apache-2.0
 // Benchmark Suite comparing all 4 WASM SIMD backends against upstream kanti-tts and sam-js
 
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { performance } from 'node:perf_hooks';
-import { gunzipSync, gzipSync } from 'node:zlib';
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { performance } from "node:perf_hooks";
+import { gunzipSync, gzipSync } from "node:zlib";
 
-import { stream as kantiStream } from 'kanti-tts';
-import SamJs from 'sam-js';
-import { DEFAULT_SEED, SAMPLE_RATE, SpeechEngine, detectCapabilities } from '../dist/index.js';
+import { stream as kantiStream } from "kanti-tts";
+import SamJs from "sam-js";
+import { DEFAULT_SEED, SAMPLE_RATE, SpeechEngine, detectCapabilities } from "../dist/index.js";
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DIST_WASM = path.join(ROOT, 'dist-wasm');
-const PKG = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const DIST_WASM = path.join(ROOT, "dist-wasm");
+const PKG = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
 const BRAND = PKG.displayName || PKG.name;
 
-const sentences = fs
-  .readFileSync(path.join(ROOT, 'tests/fixtures/sentences.txt'), 'utf8')
-  .trim()
-  .split('\n');
+const sentences = fs.readFileSync(path.join(ROOT, "tests/fixtures/sentences.txt"), "utf8").trim().split("\n");
 
 const expected = fs
-  .readFileSync(path.join(ROOT, 'tests/fixtures/expected.txt'), 'utf8')
+  .readFileSync(path.join(ROOT, "tests/fixtures/expected.txt"), "utf8")
   .trim()
-  .split('\n')
+  .split("\n")
   .map((l) => {
     const [, samples, hash] = l.trim().split(/\s+/);
     return { samples: Number(samples), hash: Number(hash) >>> 0 };
   });
 
 const SCRUB_PHRASES = [
-  'WebAssembly',
-  'Streaming',
-  'Real-time speech',
-  'Hello world!',
-  'Sub-millisecond cancellation.',
-  'Modern SIMD intrinsics',
-  'Duplex audio buffer',
-  'Zero allocations',
-  'Browser synthesis',
-  'Instant scrubbing!',
+  "WebAssembly",
+  "Streaming",
+  "Real-time speech",
+  "Hello world!",
+  "Sub-millisecond cancellation.",
+  "Modern SIMD intrinsics",
+  "Duplex audio buffer",
+  "Zero allocations",
+  "Browser synthesis",
+  "Instant scrubbing!",
 ];
 
 function measureFiles(relPaths) {
@@ -57,13 +54,13 @@ function measureFiles(relPaths) {
 }
 
 function measureKantiWasmSize() {
-  const voiceJs = fs.readFileSync(path.join(ROOT, 'node_modules/kanti-tts/voice.js'), 'utf8');
+  const voiceJs = fs.readFileSync(path.join(ROOT, "node_modules/kanti-tts/voice.js"), "utf8");
   const m = /atob\(\\"([A-Za-z0-9+/=]+)\\"\)/.exec(voiceJs);
   if (!m) {
-    const buf = Buffer.from(voiceJs, 'utf8');
+    const buf = Buffer.from(voiceJs, "utf8");
     return { raw: buf.byteLength, gzip: gzipSync(buf, { level: 9 }).byteLength };
   }
-  const gzBytes = Buffer.from(m[1], 'base64');
+  const gzBytes = Buffer.from(m[1], "base64");
   const rawBytes = gunzipSync(gzBytes);
   return { raw: rawBytes.byteLength, gzip: gzBytes.byteLength };
 }
@@ -124,7 +121,7 @@ async function benchEngine(backend, label, files) {
   const audioSec = totalSamples / SAMPLE_RATE;
   return {
     name: label,
-    type: 'Neural 24 kHz',
+    type: "Neural 24 kHz",
     rawBytes: size.raw,
     gzipBytes: size.gzip,
     initMs: engine.initMs,
@@ -143,7 +140,7 @@ async function benchKanti() {
 
   // Cold init + warmup on 1 short phrase
   const tInit0 = performance.now();
-  await kantiStream('Hello.', () => {}, DEFAULT_SEED);
+  await kantiStream("Hello.", () => {}, DEFAULT_SEED);
   const initMs = performance.now() - tInit0;
 
   // Full 50-sentence corpus + parity check (1 timed pass after warmup, ~13.5 s)
@@ -194,8 +191,8 @@ async function benchKanti() {
 
   const audioSec = totalSamples / SAMPLE_RATE;
   return {
-    name: 'kanti-tts (upstream -Oz)',
-    type: 'Neural 24 kHz',
+    name: "kanti-tts (upstream -Oz)",
+    type: "Neural 24 kHz",
     rawBytes: size.raw,
     gzipBytes: size.gzip,
     initMs,
@@ -210,7 +207,7 @@ async function benchKanti() {
 }
 
 function benchSamJs() {
-  const distFile = path.join(ROOT, 'node_modules/sam-js/dist/samjs.esm.min.js');
+  const distFile = path.join(ROOT, "node_modules/sam-js/dist/samjs.esm.min.js");
   const size = measureFiles([distFile]);
 
   const tInit0 = performance.now();
@@ -218,7 +215,7 @@ function benchSamJs() {
   const initMs = performance.now() - tInit0;
 
   // Warmup
-  sam.buf8('Hello world');
+  sam.buf8("Hello world");
 
   // Timed runs across all 50 sentences (SAM runs at 22,050 Hz 8-bit)
   const SAM_RATE = 22050;
@@ -229,7 +226,7 @@ function benchSamJs() {
     const t0 = performance.now();
     for (let i = 0; i < sentences.length; i++) {
       // SAM's 1982 text-to-phoneme reciter accepts ASCII letters/spaces/basic punct
-      const clean = sentences[i].replace(/[^A-Za-z0-9 .,!?'-]/g, ' ').slice(0, 120);
+      const clean = sentences[i].replace(/[^A-Za-z0-9 .,!?'-]/g, " ").slice(0, 120);
       const out = sam.buf8(clean);
       if (out instanceof Uint8Array) samples += out.length;
     }
@@ -252,12 +249,12 @@ function benchSamJs() {
 
   const audioSec = totalSamples / SAM_RATE;
   return {
-    name: 'sam-js (retro formant JS)',
-    type: 'Formant 22 kHz',
+    name: "sam-js (retro formant JS)",
+    type: "Formant 22 kHz",
     rawBytes: size.raw,
     gzipBytes: size.gzip,
     initMs,
-    parity: 'n/a',
+    parity: "n/a",
     bestMs: runs[0],
     medMs: runs[Math.floor(runs.length / 2)],
     audioSec,
@@ -269,7 +266,7 @@ function benchSamJs() {
 
 async function main() {
   const caps = detectCapabilities();
-  const cpu = os.cpus()[0]?.model ?? 'unknown CPU';
+  const cpu = os.cpus()[0]?.model ?? "unknown CPU";
   console.log(`\n${BRAND} Benchmark Suite`);
   console.log(`Runtime : Node ${process.version} (${process.platform} ${process.arch})`);
   console.log(`CPU     : ${cpu}`);
@@ -279,25 +276,11 @@ async function main() {
   const results = [];
 
   if (caps.relaxedSimd) {
-    results.push(
-      await benchEngine('wat-relaxed', `${BRAND} WAT Relaxed SIMD`, [
-        'tts_wat_host_relaxed.wasm',
-        'wat_kernels_relaxed.wasm',
-      ]),
-    );
-    results.push(
-      await benchEngine('c-relaxed', `${BRAND} C23 Relaxed SIMD`, ['tts_c_relaxed.wasm']),
-    );
+    results.push(await benchEngine("wat-relaxed", `${BRAND} WAT Relaxed SIMD`, ["tts_wat_host_relaxed.wasm", "wat_kernels_relaxed.wasm"]));
+    results.push(await benchEngine("c-relaxed", `${BRAND} C23 Relaxed SIMD`, ["tts_c_relaxed.wasm"]));
   }
-  results.push(
-    await benchEngine('wat-simd128', `${BRAND} WAT Standard SIMD128`, [
-      'tts_wat_host_simd128.wasm',
-      'wat_kernels_simd128.wasm',
-    ]),
-  );
-  results.push(
-    await benchEngine('c-simd128', `${BRAND} C23 Standard SIMD128`, ['tts_c_simd128.wasm']),
-  );
+  results.push(await benchEngine("wat-simd128", `${BRAND} WAT Standard SIMD128`, ["tts_wat_host_simd128.wasm", "wat_kernels_simd128.wasm"]));
+  results.push(await benchEngine("c-simd128", `${BRAND} C23 Standard SIMD128`, ["tts_c_simd128.wasm"]));
 
   const kanti = await benchKanti();
   results.push(kanti);
@@ -307,23 +290,22 @@ async function main() {
 
   const kantiMs = kanti.bestMs;
   const header = [
-    'Engine'.padEnd(28),
-    'Quality'.padEnd(15),
-    'Raw'.padStart(9),
-    'Gzip'.padStart(9),
-    'Parity'.padStart(7),
-    '50-Sent'.padStart(10),
-    'Speed'.padStart(10),
-    'vs Kanti'.padStart(9),
-    'TTFA med'.padStart(10),
-  ].join(' | ');
+    "Engine".padEnd(28),
+    "Quality".padEnd(15),
+    "Raw".padStart(9),
+    "Gzip".padStart(9),
+    "Parity".padStart(7),
+    "50-Sent".padStart(10),
+    "Speed".padStart(10),
+    "vs Kanti".padStart(9),
+    "TTFA med".padStart(10),
+  ].join(" | ");
 
   console.log(header);
-  console.log('-'.repeat(header.length));
+  console.log("-".repeat(header.length));
 
   for (const r of results) {
-    const vsKanti =
-      r.type === 'Neural 24 kHz' ? `${(kantiMs / r.bestMs).toFixed(1)}x` : 'non-neural';
+    const vsKanti = r.type === "Neural 24 kHz" ? `${(kantiMs / r.bestMs).toFixed(1)}x` : "non-neural";
     console.log(
       [
         r.name.padEnd(28),
@@ -335,17 +317,17 @@ async function main() {
         `${r.xRT.toFixed(1)}x RT`.padStart(10),
         vsKanti.padStart(9),
         `${r.ttfaMedMs.toFixed(2)} ms`.padStart(10),
-      ].join(' | '),
+      ].join(" | "),
     );
   }
 
-  console.log('\nNotes:');
+  console.log("\nNotes:");
   console.log(`- ${BRAND} JS SDK (dist/index.js) stays compact with zero runtime dependencies.`);
-  console.log('- TTFA med = median Time-To-First-Audio chunk across 10 short scrubbing phrases.');
-  console.log('- Large external WebAssembly engines measured separately on the same CPU (single-threaded V8 WASM):');
-  console.log('  espeak-ng WASM 0.3.5 (23.7 MB raw / 12.0 MB gzip, 967.6x RT, non-neural formant, 0.39 ms TTFA)');
-  console.log('  Piper ONNX en_US-lessac-medium + ORT WASM (75.7 MB raw / 60.0 MB gzip, 6.4x RT, 245.6 ms TTFA)');
-  console.log('  Kokoro-82M q8 ONNX + ORT WASM (104.0 MB raw / 63.5 MB gzip, 1.5x RT, 1,108.4 ms TTFA)');
+  console.log("- TTFA med = median Time-To-First-Audio chunk across 10 short scrubbing phrases.");
+  console.log("- Large external WebAssembly engines measured separately on the same CPU (single-threaded V8 WASM):");
+  console.log("  espeak-ng WASM 0.3.5 (23.7 MB raw / 12.0 MB gzip, 967.6x RT, non-neural formant, 0.39 ms TTFA)");
+  console.log("  Piper ONNX en_US-lessac-medium + ORT WASM (75.7 MB raw / 60.0 MB gzip, 6.4x RT, 245.6 ms TTFA)");
+  console.log("  Kokoro-82M q8 ONNX + ORT WASM (104.0 MB raw / 63.5 MB gzip, 1.5x RT, 1,108.4 ms TTFA)");
 }
 
 main().catch((err) => {

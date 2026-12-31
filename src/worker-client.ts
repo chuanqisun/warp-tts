@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Subpath entry `warp-tts/worker`: Off-Main-Thread Dedicated Web Worker Synthesis Client
 
-import { SpeechStream, makeSynthesizeResult, splitLongText, streamText } from './stream.js';
+import { SpeechStream, makeSynthesizeResult, splitLongText, streamText } from "./stream.js";
 import {
   DEFAULT_SEED,
   SAMPLE_RATE,
@@ -15,9 +15,9 @@ import {
   type TextInput,
   type UnitSynthesizer,
   type WordTiming,
-} from './types.js';
-import { nowMs } from './wasm-core.js';
-import type { WorkerRequest, WorkerResponse } from './worker.js';
+} from "./types.js";
+import { nowMs } from "./wasm-core.js";
+import type { WorkerRequest, WorkerResponse } from "./worker.js";
 
 export interface WorkerClientOptions {
   /** Which WASM backend to load in the worker. Defaults to `'auto'`. */
@@ -38,15 +38,13 @@ interface PendingJob {
 function createModuleWorker(): { worker: Worker; blobUrl: string | null } {
   try {
     return {
-      worker: new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }),
+      worker: new Worker(new URL("./worker.ts", import.meta.url), { type: "module" }),
       blobUrl: null,
     };
   } catch {
-    const url = new URL('./worker.ts', import.meta.url);
-    const blobUrl = URL.createObjectURL(
-      new Blob([`import ${JSON.stringify(url.href)};`], { type: 'application/javascript' }),
-    );
-    return { worker: new Worker(blobUrl, { type: 'module' }), blobUrl };
+    const url = new URL("./worker.ts", import.meta.url);
+    const blobUrl = URL.createObjectURL(new Blob([`import ${JSON.stringify(url.href)};`], { type: "application/javascript" }));
+    return { worker: new Worker(blobUrl, { type: "module" }), blobUrl };
   }
 }
 
@@ -71,38 +69,36 @@ export class WorkerClient implements UnitSynthesizer {
     this.blobUrl = blobUrl;
     this.backend = backend;
     this.initMs = initMs;
-    this.worker.addEventListener('message', this.handleMessage);
+    this.worker.addEventListener("message", this.handleMessage);
   }
 
   /** Spawn a dedicated module Worker and initialize the selected WASM backend inside it. */
   static async create(options: WorkerClientOptions = {}): Promise<WorkerClient> {
-    const { worker, blobUrl } = options.createWorker
-      ? { worker: options.createWorker(), blobUrl: null }
-      : createModuleWorker();
+    const { worker, blobUrl } = options.createWorker ? { worker: options.createWorker(), blobUrl: null } : createModuleWorker();
 
     const ready = await new Promise<{ backend: ResolvedBackend; initMs: number }>((resolve, reject) => {
       const cleanup = () => {
-        worker.removeEventListener('message', onMsg);
-        worker.removeEventListener('error', onErr);
+        worker.removeEventListener("message", onMsg);
+        worker.removeEventListener("error", onErr);
       };
       const onMsg = (ev: MessageEvent<WorkerResponse>) => {
         const d = ev.data;
-        if (d.type === 'ready' && d.id === 1) {
+        if (d.type === "ready" && d.id === 1) {
           cleanup();
           resolve({ backend: d.backend, initMs: d.initMs });
-        } else if (d.type === 'error' && d.id === 1) {
+        } else if (d.type === "error" && d.id === 1) {
           cleanup();
           reject(new Error(d.message));
         }
       };
       const onErr = (err: ErrorEvent) => {
         cleanup();
-        reject(new Error(err.message || 'Web Worker failed to initialize'));
+        reject(new Error(err.message || "Web Worker failed to initialize"));
       };
-      worker.addEventListener('message', onMsg);
-      worker.addEventListener('error', onErr);
+      worker.addEventListener("message", onMsg);
+      worker.addEventListener("error", onErr);
       worker.postMessage({
-        type: 'init',
+        type: "init",
         id: 1,
         backend: options.backend,
         wasmBaseUrl: options.wasmBaseUrl,
@@ -114,12 +110,12 @@ export class WorkerClient implements UnitSynthesizer {
 
   private readonly handleMessage = (event: MessageEvent<WorkerResponse>): void => {
     const msg = event.data;
-    if (!msg || typeof msg !== 'object') return;
-    const job = 'jobId' in msg && msg.jobId !== undefined ? this.jobs.get(msg.jobId) : undefined;
+    if (!msg || typeof msg !== "object") return;
+    const job = "jobId" in msg && msg.jobId !== undefined ? this.jobs.get(msg.jobId) : undefined;
     if (!job) return;
-    if (msg.type === 'chunk') job.chunks.push(msg.chunk);
-    else if (msg.type === 'done') job.done = true;
-    else if (msg.type === 'error') {
+    if (msg.type === "chunk") job.chunks.push(msg.chunk);
+    else if (msg.type === "done") job.done = true;
+    else if (msg.type === "error") {
       job.error = new Error(msg.message);
       job.done = true;
     }
@@ -130,7 +126,7 @@ export class WorkerClient implements UnitSynthesizer {
 
   cancel(): void {
     if (this.disposed) return;
-    this.worker.postMessage({ type: 'cancel' } satisfies WorkerRequest);
+    this.worker.postMessage({ type: "cancel" } satisfies WorkerRequest);
     for (const job of this.jobs.values()) {
       job.done = true;
       job.notify?.();
@@ -216,13 +212,13 @@ export class WorkerClient implements UnitSynthesizer {
     this.jobs.set(jobId, job);
 
     const onAbort = () => {
-      this.worker.postMessage({ type: 'cancel', jobId } satisfies WorkerRequest);
+      this.worker.postMessage({ type: "cancel", jobId } satisfies WorkerRequest);
       job.done = true;
       job.notify?.();
       job.notify = null;
     };
-    signal?.addEventListener('abort', onAbort, { once: true });
-    this.worker.postMessage({ type: 'synthesize', jobId, text: trimmed, seed: options.seed } satisfies WorkerRequest);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    this.worker.postMessage({ type: "synthesize", jobId, text: trimmed, seed: options.seed } satisfies WorkerRequest);
 
     try {
       while (true) {
@@ -237,7 +233,7 @@ export class WorkerClient implements UnitSynthesizer {
         });
       }
     } finally {
-      signal?.removeEventListener('abort', onAbort);
+      signal?.removeEventListener("abort", onAbort);
       this.jobs.delete(jobId);
     }
   }
@@ -246,7 +242,7 @@ export class WorkerClient implements UnitSynthesizer {
     if (this.disposed) return;
     this.disposed = true;
     this.cancel();
-    this.worker.removeEventListener('message', this.handleMessage);
+    this.worker.removeEventListener("message", this.handleMessage);
     this.worker.terminate();
     if (this.blobUrl) URL.revokeObjectURL(this.blobUrl);
   }

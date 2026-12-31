@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Demo App: Shared PCM word-timing alignment, phonetic valley refinement, and clean tail trimming
 
-import { SAMPLE_RATE, type WordTiming } from 'warp-tts/engine';
-import type { SentenceSegment } from './segmenter.ts';
+import { SAMPLE_RATE, type WordTiming } from "warp-tts/engine";
+import type { SentenceSegment } from "./segmenter.ts";
 
 export interface MappedWordTiming {
   /** Global `wordIndex` from `Intl.Segmenter`. */
@@ -26,7 +26,7 @@ const SCAN_STEP = 96; // 4 ms stride at 24 kHz
 const MAX_FORWARD_RELEASE_SAMPLES = Math.round(SAMPLE_RATE * 0.12);
 
 export function nowMs(): number {
-  return typeof performance !== 'undefined' ? performance.now() : Date.now();
+  return typeof performance !== "undefined" ? performance.now() : Date.now();
 }
 
 export function frameRms(pcm: Float32Array, center: number, halfWin = 144): number {
@@ -58,11 +58,7 @@ export function concatFloat32(parts: readonly Float32Array[], totalLength: numbe
  * Align engine `WordTiming[]` (sentence-local UTF-16 spans) onto every `Intl.Segmenter` word
  * in `sentence`, preserving strict monotonicity across compounds, numbers, and contractions.
  */
-export function mapTimingsToWords(
-  sentence: SentenceSegment,
-  hostTimings: readonly WordTiming[],
-  totalSamples: number,
-): MappedWordTiming[] {
+export function mapTimingsToWords(sentence: SentenceSegment, hostTimings: readonly WordTiming[], totalSamples: number): MappedWordTiming[] {
   const words = sentence.words;
   const n = words.length;
   if (n === 0) return [];
@@ -199,10 +195,7 @@ export function refineSeekOnsets(pcm: Float32Array, mapped: MappedWordTiming[]):
       }
     }
 
-    cur.seekSample =
-      lastSilentPos >= 0
-        ? Math.max(winStart, lastSilentPos - Math.round(PRE_ROLL_SAMPLES * 0.5))
-        : Math.max(0, minPos);
+    cur.seekSample = lastSilentPos >= 0 ? Math.max(winStart, lastSilentPos - Math.round(PRE_ROLL_SAMPLES * 0.5)) : Math.max(0, minPos);
   }
 }
 
@@ -210,13 +203,7 @@ export function refineSeekOnsets(pcm: Float32Array, mapped: MappedWordTiming[]):
  * Scan forward from a word's CTC `wordEndSample` (ignoring late neural-vocoder tail artifacts),
  * apply smooth cosine ramps, and append zero drain padding so WSOLA stops click-free.
  */
-export function buildCleanWordTail(
-  fullPcm: Float32Array,
-  startSample: number,
-  wordEndSample: number,
-  prosodyPunct: string,
-  fadeIn: boolean,
-): Float32Array {
+export function buildCleanWordTail(fullPcm: Float32Array, startSample: number, wordEndSample: number, prosodyPunct: string, fadeIn: boolean): Float32Array {
   const n = fullPcm.length;
   const s0 = Math.max(0, Math.min(n - 1, startSample));
   const anchorEnd = Math.max(s0 + 240, Math.min(n, wordEndSample));

@@ -4,7 +4,7 @@
 //   2. `timeline`: Unified addressable multi-segment WSOLA, bounded-horizon warp,
 //      silence compression, and equal-power crossfade seeking (a single clip is 1 segment).
 
-export const PCM_WORKLET_NAME = 'warp-pcm-processor';
+export const PCM_WORKLET_NAME = "warp-pcm-processor";
 
 export const PCM_WORKLET_CODE: string = /* js */ `
 class WarpPcmProcessor extends AudioWorkletProcessor {

@@ -1,17 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Demo App: Live Manual-Entry Controller built cleanly atop SpeechSynthesizer + AudioPlayer
 
-import { DEFAULT_SEED, SAMPLE_RATE, type SpeechSynthesizer, type WordTiming } from 'warp-tts/engine';
-import type { AudioPlayer, AudioTimeline, TimelinePosition } from 'warp-tts/player';
-import {
-  ZERO_DRAIN_PAD_SAMPLES,
-  buildCleanWordTail,
-  concatFloat32,
-  frameRms,
-  mapTimingsToWords,
-  nowMs,
-  refineSeekOnsets,
-} from './alignment.ts';
+import { DEFAULT_SEED, SAMPLE_RATE, type SpeechSynthesizer, type WordTiming } from "warp-tts/engine";
+import type { AudioPlayer, AudioTimeline, TimelinePosition } from "warp-tts/player";
+import { ZERO_DRAIN_PAD_SAMPLES, buildCleanWordTail, concatFloat32, frameRms, mapTimingsToWords, nowMs, refineSeekOnsets } from "./alignment.ts";
 import {
   getSpokenSymbol,
   isApostropheChar,
@@ -20,10 +12,10 @@ import {
   segmentLiveTypeDocument,
   type LiveTypeDocument,
   type LiveTypeSegment,
-} from './punctuation.ts';
-import type { ScrubberVisualState } from './scrubber.ts';
+} from "./punctuation.ts";
+import type { ScrubberVisualState } from "./scrubber.ts";
 
-export { buildCleanWordTail } from './alignment.ts';
+export { buildCleanWordTail } from "./alignment.ts";
 
 export interface LiveTyperOptions {
   baseRate?: number;
@@ -42,7 +34,7 @@ export interface TextEditDiff {
 }
 
 interface QueuedWordBatch {
-  kind: 'words';
+  kind: "words";
   sentenceIndex: number;
   synthText: string;
   sliceStartChar: number;
@@ -53,7 +45,7 @@ interface QueuedWordBatch {
 }
 
 interface QueuedSymbolBatch {
-  kind: 'symbol';
+  kind: "symbol";
   sentenceIndex: number;
   tokenIndex: number;
   spokenName: string;
@@ -62,7 +54,7 @@ interface QueuedSymbolBatch {
 
 type QueuedLiveBatch = QueuedWordBatch | QueuedSymbolBatch;
 
-export type LiveTypeHost = Pick<AudioPlayer, 'createTimeline' | 'onStateChange'>;
+export type LiveTypeHost = Pick<AudioPlayer, "createTimeline" | "onStateChange">;
 
 const MAX_LIVE_SLOTS = 512;
 const FADE_IN_SAMPLES = Math.round(SAMPLE_RATE * 0.004);
@@ -83,10 +75,7 @@ export function computeTextEdit(prevText: string, nextText: string, caretPos?: n
 
   let suffixLen = 0;
   const maxSuffix = Math.min(prevText.length - prefixLen, nextText.length - prefixLen);
-  while (
-    suffixLen < maxSuffix &&
-    prevText[prevText.length - 1 - suffixLen] === nextText[nextText.length - 1 - suffixLen]
-  ) {
+  while (suffixLen < maxSuffix && prevText[prevText.length - 1 - suffixLen] === nextText[nextText.length - 1 - suffixLen]) {
     suffixLen++;
   }
 
@@ -125,8 +114,8 @@ export class LiveTypeSpeaker {
 
   private baseRate: number;
   private active = false;
-  private currentText = '';
-  private doc: LiveTypeDocument = segmentLiveTypeDocument('', 'en');
+  private currentText = "";
+  private doc: LiveTypeDocument = segmentLiveTypeDocument("", "en");
   private dirtyWord = false;
   private readonly pendingBatches: QueuedLiveBatch[] = [];
 
@@ -155,7 +144,7 @@ export class LiveTypeSpeaker {
     this.baseRate = Math.max(0.45, Math.min(4.5, options.baseRate ?? 1.5));
     this.liveRate = this.baseRate;
     this.seed = options.seed ?? DEFAULT_SEED;
-    this.locale = options.locale ?? 'en';
+    this.locale = options.locale ?? "en";
     this.crossfadeMs = options.crossfadeMs ?? 12;
     this.contextWords = options.contextWords ?? 6;
     this.onState = options.onState;
@@ -247,8 +236,7 @@ export class LiveTypeSpeaker {
     if (commitBatches.length > 0) {
       this.pendingBatches.push(...commitBatches);
       const last = commitBatches[commitBatches.length - 1];
-      this.targetWordIndex =
-        last.kind === 'symbol' ? last.tokenIndex : last.ctxWords[last.ctxWords.length - 1].wordIndex;
+      this.targetWordIndex = last.kind === "symbol" ? last.tokenIndex : last.ctxWords[last.ctxWords.length - 1].wordIndex;
       void this.drainQueue();
     }
     return nextDoc;
@@ -259,12 +247,7 @@ export class LiveTypeSpeaker {
     this.unsubAudioState();
   }
 
-  private extractCommittedBatches(
-    text: string,
-    doc: LiveTypeDocument,
-    diff: TextEditDiff,
-    lastBoundaryRel: number,
-  ): QueuedLiveBatch[] {
+  private extractCommittedBatches(text: string, doc: LiveTypeDocument, diff: TextEditDiff, lastBoundaryRel: number): QueuedLiveBatch[] {
     const triggerMs = nowMs();
     const boundaryEndAbs = diff.prefixLen + lastBoundaryRel + 1;
     const committedTokens: LiveTypeSegment[] = [];
@@ -308,7 +291,7 @@ export class LiveTypeSpeaker {
         const spokenName = tok.spokenText ?? getSpokenSymbol(tok.segment);
         if (spokenName) {
           batches.push({
-            kind: 'symbol',
+            kind: "symbol",
             sentenceIndex: doc.wordToSentence[tok.wordIndex] ?? 0,
             tokenIndex: tok.wordIndex,
             spokenName,
@@ -334,18 +317,9 @@ export class LiveTypeSpeaker {
       const lastWordTok = committedTokens[endRun];
       const nextDocTok = doc.words[lastWordTok.wordIndex + 1];
       const prosodyPunct =
-        nextDocTok && nextDocTok.isSymbol && nextDocTok.index === lastWordTok.end && /[?!]/.test(nextDocTok.segment)
-          ? nextDocTok.segment
-          : ',';
+        nextDocTok && nextDocTok.isSymbol && nextDocTok.index === lastWordTok.end && /[?!]/.test(nextDocTok.segment) ? nextDocTok.segment : ",";
 
-      const batch = this.buildWordBatch(
-        text,
-        doc,
-        committedTokens[startRun].wordIndex,
-        lastWordTok.wordIndex,
-        prosodyPunct,
-        triggerMs,
-      );
+      const batch = this.buildWordBatch(text, doc, committedTokens[startRun].wordIndex, lastWordTok.wordIndex, prosodyPunct, triggerMs);
       if (batch) batches.push(batch);
       i = endRun + 1;
     }
@@ -368,7 +342,7 @@ export class LiveTypeSpeaker {
       const cur = doc.words[ctxStartIdx];
       if (!prev || prev.isSymbol) break;
       if ((doc.wordToSentence[prev.wordIndex] ?? 0) !== sentIdx) break;
-      if (text.slice(prev.end, cur.index).includes('\n')) break;
+      if (text.slice(prev.end, cur.index).includes("\n")) break;
       ctxStartIdx--;
     }
 
@@ -379,7 +353,7 @@ export class LiveTypeSpeaker {
     if (!rawSlice) return null;
 
     return {
-      kind: 'words',
+      kind: "words",
       sentenceIndex: sentIdx,
       synthText: `${rawSlice}${prosodyPunct}`,
       sliceStartChar: firstWord.index,
@@ -390,11 +364,7 @@ export class LiveTypeSpeaker {
     };
   }
 
-  private remapActiveWordIndices(
-    prevDoc: LiveTypeDocument,
-    nextDoc: LiveTypeDocument,
-    editCharOffset: number,
-  ): void {
+  private remapActiveWordIndices(prevDoc: LiveTypeDocument, nextDoc: LiveTypeDocument, editCharOffset: number): void {
     const deltaTokens = nextDoc.words.length - prevDoc.words.length;
     if (deltaTokens === 0) return;
 
@@ -489,7 +459,7 @@ export class LiveTypeSpeaker {
     try {
       while (this.active && this.pendingBatches.length > 0) {
         const batch = this.pendingBatches.shift()!;
-        const synthText = batch.kind === 'symbol' ? `${batch.spokenName},` : batch.synthText;
+        const synthText = batch.kind === "symbol" ? `${batch.spokenName},` : batch.synthText;
         const abort = new AbortController();
         this.synthAbort = abort;
 
@@ -521,7 +491,7 @@ export class LiveTypeSpeaker {
         const fullPcm = concatFloat32(pcmParts, totalSamples);
         const wordSlices: Array<{ wordIndex: number; pcm: Float32Array }> = [];
 
-        if (batch.kind === 'symbol') {
+        if (batch.kind === "symbol") {
           const firstStart = hostTimings[0]?.startSample ?? 0;
           const lastEnd = hostTimings[hostTimings.length - 1]?.endSample ?? totalSamples;
           let s0 = Math.max(0, firstStart - Math.round(SAMPLE_RATE * 0.01));
@@ -532,7 +502,7 @@ export class LiveTypeSpeaker {
               break;
             }
           }
-          const slice = buildCleanWordTail(fullPcm, s0, lastEnd, ',', true);
+          const slice = buildCleanWordTail(fullPcm, s0, lastEnd, ",", true);
           if (slice.length >= 160) wordSlices.push({ wordIndex: batch.tokenIndex, pcm: slice });
         } else {
           const mapped = mapTimingsToWords(
@@ -583,10 +553,7 @@ export class LiveTypeSpeaker {
     }
   }
 
-  private enqueueWordSlices(
-    wordSlices: Array<{ wordIndex: number; pcm: Float32Array }>,
-    sentenceIndex: number,
-  ): void {
+  private enqueueWordSlices(wordSlices: Array<{ wordIndex: number; pcm: Float32Array }>, sentenceIndex: number): void {
     this.clearIdleTimer();
     const tl = this.ensureTimelineReady();
 
@@ -654,17 +621,13 @@ export class LiveTypeSpeaker {
   }
 
   private emitState(): void {
-    const chasing =
-      this.audioPlaying &&
-      this.targetWordIndex >= 0 &&
-      this.playheadWordIndex >= 0 &&
-      this.targetWordIndex !== this.playheadWordIndex;
+    const chasing = this.audioPlaying && this.targetWordIndex >= 0 && this.playheadWordIndex >= 0 && this.targetWordIndex !== this.playheadWordIndex;
     this.onState?.({
       playheadWordIndex: this.audioPlaying ? this.playheadWordIndex : -1,
       targetWordIndex: chasing ? this.targetWordIndex : -1,
       sentenceIndex: this.audioPlaying ? this.activeSentenceIndex : -1,
       rate: this.liveRate,
-      mode: !this.audioPlaying ? 'idle' : chasing ? 'catching-up' : 'reading',
+      mode: !this.audioPlaying ? "idle" : chasing ? "catching-up" : "reading",
       playing: this.audioPlaying,
       latencyMs: this.lastLatencyMs > 0 ? this.lastLatencyMs : undefined,
       synthSeq: this.synthSeq,

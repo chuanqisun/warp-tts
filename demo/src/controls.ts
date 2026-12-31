@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Tactile hardware rotary dial controller with true circular polar-angle pointer tracking.
 
-import type { TactileAudio } from './haptics.ts';
+import type { TactileAudio } from "./haptics.ts";
 
 export interface RotaryDialOptions {
   /** Root element receiving pointer, wheel, and keyboard input. */
@@ -24,7 +24,7 @@ export interface RotaryDialOptions {
   tapStepsForward?: boolean;
   /** Tactile audio instance and sound profile. */
   haptics: TactileAudio;
-  soundKind?: 'knob' | 'gain';
+  soundKind?: "knob" | "gain";
   /** Human-readable value formatter for `aria-valuetext`. */
   formatValue?: (index: number) => string;
   /** Fired whenever the detent index changes. */
@@ -32,12 +32,7 @@ export interface RotaryDialOptions {
 }
 
 /** Map a discrete detent index linearly across the rotary sweep arc (0 deg = 12 o'clock). */
-export function detentIndexToAngle(
-  index: number,
-  stepCount: number,
-  minDeg = -135,
-  maxDeg = 135,
-): number {
+export function detentIndexToAngle(index: number, stepCount: number, minDeg = -135, maxDeg = 135): number {
   if (stepCount <= 1) return (minDeg + maxDeg) * 0.5;
   const clamped = Math.max(0, Math.min(stepCount - 1, Math.round(index)));
   return minDeg + (clamped / (stepCount - 1)) * (maxDeg - minDeg);
@@ -80,12 +75,7 @@ export function pointerAngleToDetentIndex(
 }
 
 /** Legacy helper preserved for linear drag delta calculations. */
-export function computeDragDetentIndex(
-  startIndex: number,
-  dragDeltaPx: number,
-  pixelsPerStep: number,
-  stepCount: number,
-): number {
+export function computeDragDetentIndex(startIndex: number, dragDeltaPx: number, pixelsPerStep: number, stepCount: number): number {
   const deltaSteps = Math.round(dragDeltaPx / Math.max(1, pixelsPerStep));
   return Math.max(0, Math.min(stepCount - 1, startIndex + deltaSteps));
 }
@@ -100,7 +90,7 @@ export class RotaryDialController {
   private readonly minDragRadiusPx: number;
   private readonly tapStepsForward: boolean;
   private readonly haptics: TactileAudio;
-  private readonly soundKind: 'knob' | 'gain';
+  private readonly soundKind: "knob" | "gain";
   private readonly formatValue?: (index: number) => string;
   private readonly onChange: (index: number) => void;
 
@@ -124,14 +114,14 @@ export class RotaryDialController {
     this.minDragRadiusPx = opts.minDragRadiusPx ?? 8;
     this.tapStepsForward = opts.tapStepsForward ?? true;
     this.haptics = opts.haptics;
-    this.soundKind = opts.soundKind ?? 'knob';
+    this.soundKind = opts.soundKind ?? "knob";
     this.formatValue = opts.formatValue;
     this.onChange = opts.onChange;
     this.index = Math.max(0, Math.min(this.stepCount - 1, opts.initialIndex));
 
-    this.el.setAttribute('role', 'slider');
-    this.el.setAttribute('aria-valuemin', '0');
-    this.el.setAttribute('aria-valuemax', String(this.stepCount - 1));
+    this.el.setAttribute("role", "slider");
+    this.el.setAttribute("aria-valuemin", "0");
+    this.el.setAttribute("aria-valuemax", String(this.stepCount - 1));
     this.syncVisuals();
     this.attachEvents();
   }
@@ -155,20 +145,20 @@ export class RotaryDialController {
 
   private syncVisuals(): void {
     const angle = detentIndexToAngle(this.index, this.stepCount, this.minDeg, this.maxDeg);
-    this.cap.style.setProperty('--knob-angle', `${angle.toFixed(1)}deg`);
-    this.el.setAttribute('aria-valuenow', String(this.index));
+    this.cap.style.setProperty("--knob-angle", `${angle.toFixed(1)}deg`);
+    this.el.setAttribute("aria-valuenow", String(this.index));
     if (this.formatValue) {
-      this.el.setAttribute('aria-valuetext', this.formatValue(this.index));
+      this.el.setAttribute("aria-valuetext", this.formatValue(this.index));
     }
     this.ticks.forEach((tick, i) => {
-      tick.classList.toggle('is-active', i === this.index);
-      tick.classList.toggle('is-passed', i <= this.index);
+      tick.classList.toggle("is-active", i === this.index);
+      tick.classList.toggle("is-passed", i <= this.index);
     });
   }
 
   private attachEvents(): void {
-    this.el.addEventListener('pointerdown', (e: PointerEvent) => {
-      if (e.button !== 0 && e.pointerType === 'mouse') return;
+    this.el.addEventListener("pointerdown", (e: PointerEvent) => {
+      if (e.button !== 0 && e.pointerType === "mouse") return;
       e.preventDefault();
       const rect = this.el.getBoundingClientRect();
       this.centerX = rect.left + rect.width * 0.5;
@@ -178,7 +168,7 @@ export class RotaryDialController {
       this.pointerId = e.pointerId;
       this.startX = e.clientX;
       this.startY = e.clientY;
-      this.el.classList.add('is-grabbing');
+      this.el.classList.add("is-grabbing");
       try {
         this.el.setPointerCapture(e.pointerId);
       } catch {
@@ -186,7 +176,7 @@ export class RotaryDialController {
       }
     });
 
-    this.el.addEventListener('pointermove', (e: PointerEvent) => {
+    this.el.addEventListener("pointermove", (e: PointerEvent) => {
       if (!this.dragging || e.pointerId !== this.pointerId) return;
       if (!this.draggedMoved && Math.hypot(e.clientX - this.startX, e.clientY - this.startY) < 4) {
         return;
@@ -195,15 +185,7 @@ export class RotaryDialController {
 
       const dx = e.clientX - this.centerX;
       const dy = e.clientY - this.centerY;
-      const next = pointerAngleToDetentIndex(
-        dx,
-        dy,
-        this.stepCount,
-        this.index,
-        this.minDeg,
-        this.maxDeg,
-        this.minDragRadiusPx,
-      );
+      const next = pointerAngleToDetentIndex(dx, dy, this.stepCount, this.index, this.minDeg, this.maxDeg, this.minDragRadiusPx);
       if (next !== this.index) {
         this.setIndex(next);
       }
@@ -213,7 +195,7 @@ export class RotaryDialController {
       if (!this.dragging || e.pointerId !== this.pointerId) return;
       this.dragging = false;
       this.pointerId = -1;
-      this.el.classList.remove('is-grabbing');
+      this.el.classList.remove("is-grabbing");
       try {
         if (this.el.hasPointerCapture(e.pointerId)) {
           this.el.releasePointerCapture(e.pointerId);
@@ -228,15 +210,7 @@ export class RotaryDialController {
         const outerTapThreshold = rect.width * 0.24;
         if (Math.hypot(dx, dy) >= outerTapThreshold) {
           // Clicking directly on the outer rim points the indicator toward that spot
-          const aimed = pointerAngleToDetentIndex(
-            dx,
-            dy,
-            this.stepCount,
-            this.index,
-            this.minDeg,
-            this.maxDeg,
-            this.minDragRadiusPx,
-          );
+          const aimed = pointerAngleToDetentIndex(dx, dy, this.stepCount, this.index, this.minDeg, this.maxDeg, this.minDragRadiusPx);
           if (aimed !== this.index) {
             this.setIndex(aimed);
             return;
@@ -248,11 +222,11 @@ export class RotaryDialController {
       }
     };
 
-    this.el.addEventListener('pointerup', (e) => finishDrag(e, true));
-    this.el.addEventListener('pointercancel', (e) => finishDrag(e, false));
+    this.el.addEventListener("pointerup", (e) => finishDrag(e, true));
+    this.el.addEventListener("pointercancel", (e) => finishDrag(e, false));
 
     this.el.addEventListener(
-      'wheel',
+      "wheel",
       (e: WheelEvent) => {
         e.preventDefault();
         this.wheelAccum += -e.deltaY;
@@ -265,17 +239,17 @@ export class RotaryDialController {
       { passive: false },
     );
 
-    this.el.addEventListener('keydown', (e: KeyboardEvent) => {
-      if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
+    this.el.addEventListener("keydown", (e: KeyboardEvent) => {
+      if (e.key === "ArrowUp" || e.key === "ArrowRight") {
         e.preventDefault();
         this.setIndex(this.index + 1);
-      } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') {
+      } else if (e.key === "ArrowDown" || e.key === "ArrowLeft") {
         e.preventDefault();
         this.setIndex(this.index - 1);
-      } else if (e.key === 'Home') {
+      } else if (e.key === "Home") {
         e.preventDefault();
         this.setIndex(0);
-      } else if (e.key === 'End') {
+      } else if (e.key === "End") {
         e.preventDefault();
         this.setIndex(this.stepCount - 1);
       }

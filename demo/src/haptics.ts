@@ -2,19 +2,19 @@
 // Rock-solid native Web Audio API tactile hardware SFX engine using Josh W. Comeau's
 // MIT-licensed `button-sounds` multi-sampled MP3 sprites (zero Howler / suspended-context flakiness).
 
-import { SPRITE_DATA, type SoundName } from 'button-sounds';
+import { SPRITE_DATA, type SoundName } from "button-sounds";
 
 const PRELOAD_SOUNDS: readonly SoundName[] = [
-  'hi75-knob',
-  'guitar-toggle-on',
-  'guitar-toggle-off',
-  'raddy-medium',
-  'kvm-switch',
-  'camera-latch',
-  'lock-open',
-  'lock-closed',
-  'hi75-soft',
-  'hi75-space',
+  "hi75-knob",
+  "guitar-toggle-on",
+  "guitar-toggle-off",
+  "raddy-medium",
+  "kvm-switch",
+  "camera-latch",
+  "lock-open",
+  "lock-closed",
+  "hi75-soft",
+  "hi75-space",
 ];
 
 type SpriteEntry = readonly [number, number]; // [offsetMs, durationMs]
@@ -39,11 +39,7 @@ function pickRandom<T>(items: readonly T[]): T | undefined {
  * Compute a safe linear normalization multiplier targeting `targetPeak` (default 0.85)
  * across an array of PCM samples, clamped so background noise is never over-amplified.
  */
-export function computePeakNormGain(
-  samples: Float32Array,
-  targetPeak = 0.85,
-  maxBoost = 6.0,
-): number {
+export function computePeakNormGain(samples: Float32Array, targetPeak = 0.85, maxBoost = 6.0): number {
   let peak = 0;
   for (let i = 0; i < samples.length; i++) {
     const a = Math.abs(samples[i]);
@@ -78,14 +74,14 @@ function parseSprites(name: SoundName): { downs: SpriteEntry[]; ups: SpriteEntry
     return na - nb;
   });
   for (const [key, range] of entries) {
-    if (key.startsWith('down')) downs.push(range);
-    else if (key.startsWith('up')) ups.push(range);
+    if (key.startsWith("down")) downs.push(range);
+    else if (key.startsWith("up")) ups.push(range);
   }
   return { downs, ups };
 }
 
 function pulseVibrate(ms: number): void {
-  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+  if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
     try {
       navigator.vibrate(ms);
     } catch {
@@ -105,7 +101,7 @@ export class TactileAudio {
   private unlockListenersBound = false;
 
   constructor(baseUrl: string) {
-    this.baseUrl = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+    this.baseUrl = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
     // Eagerly fetch all 10 small MP3 buffers immediately at boot (zero AudioContext required!)
     this.prefetchBytes();
     this.bindGlobalUnlock();
@@ -116,7 +112,7 @@ export class TactileAudio {
   }
 
   get isUnlocked(): boolean {
-    return this.ctx !== null && this.ctx.state === 'running';
+    return this.ctx !== null && this.ctx.state === "running";
   }
 
   get loadedCount(): number {
@@ -139,10 +135,8 @@ export class TactileAudio {
    * then begin decoding all pre-fetched MP3 sprites immediately.
    */
   unlockSync(): AudioContext | null {
-    if (typeof window === 'undefined') return null;
-    const AudioCtx =
-      globalThis.AudioContext ??
-      (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (typeof window === "undefined") return null;
+    const AudioCtx = globalThis.AudioContext ?? (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return null;
 
     if (!this.ctx) {
@@ -151,7 +145,7 @@ export class TactileAudio {
       this.masterGain.gain.value = 1.0;
       this.masterGain.connect(this.ctx.destination);
     }
-    if (this.ctx.state !== 'running') {
+    if (this.ctx.state !== "running") {
       void this.ctx.resume().catch(() => {});
     }
     this.decodeAll();
@@ -164,19 +158,19 @@ export class TactileAudio {
   }
 
   private bindGlobalUnlock(): void {
-    if (this.unlockListenersBound || typeof window === 'undefined') return;
+    if (this.unlockListenersBound || typeof window === "undefined") return;
     this.unlockListenersBound = true;
     const onGesture = () => {
       this.unlockSync();
     };
     // Capture-phase listeners run synchronously before any component handler
-    window.addEventListener('pointerdown', onGesture, { capture: true, passive: true });
-    window.addEventListener('keydown', onGesture, { capture: true, passive: true });
-    window.addEventListener('touchstart', onGesture, { capture: true, passive: true });
+    window.addEventListener("pointerdown", onGesture, { capture: true, passive: true });
+    window.addEventListener("keydown", onGesture, { capture: true, passive: true });
+    window.addEventListener("touchstart", onGesture, { capture: true, passive: true });
   }
 
   private prefetchBytes(): void {
-    if (typeof fetch !== 'function') return;
+    if (typeof fetch !== "function") return;
     for (const name of PRELOAD_SOUNDS) {
       if (this.rawBytes.has(name)) continue;
       const url = `${this.baseUrl}${name}.mp3`;
@@ -231,18 +225,12 @@ export class TactileAudio {
     return task;
   }
 
-  private scheduleSprite(
-    entry: DecodedSound,
-    variant: 'press' | 'release',
-    volume: number,
-    playbackRate: number,
-    delaySec = 0,
-  ): void {
+  private scheduleSprite(entry: DecodedSound, variant: "press" | "release", volume: number, playbackRate: number, delaySec = 0): void {
     const ctx = this.ctx;
     const dest = this.masterGain;
     if (!ctx || !dest) return;
 
-    const pool = variant === 'press' ? entry.downs : entry.ups;
+    const pool = variant === "press" ? entry.downs : entry.ups;
     const sprite = pickRandom(pool) ?? pickRandom(entry.downs) ?? pickRandom(entry.ups);
     if (!sprite) return;
 
@@ -269,20 +257,14 @@ export class TactileAudio {
     }
   }
 
-  private trigger(
-    name: SoundName,
-    variant: 'press' | 'release',
-    volume: number,
-    playbackRate: number,
-    delaySec = 0,
-  ): void {
+  private trigger(name: SoundName, variant: "press" | "release", volume: number, playbackRate: number, delaySec = 0): void {
     if (!this.enabled) return;
     const ctx = this.unlockSync();
     if (!ctx) return;
 
     const ready = this.decoded.get(name);
     if (ready) {
-      if (ctx.state === 'running') {
+      if (ctx.state === "running") {
         this.scheduleSprite(ready, variant, volume, playbackRate, delaySec);
       } else {
         void ctx
@@ -298,7 +280,7 @@ export class TactileAudio {
     // First-click cold decode path (~8 ms): schedule immediately once decoded
     void this.ensureDecoded(name).then((entry) => {
       if (!entry || !this.enabled || !this.ctx) return;
-      if (this.ctx.state !== 'running') {
+      if (this.ctx.state !== "running") {
         void this.ctx
           .resume()
           .then(() => {
@@ -315,60 +297,56 @@ export class TactileAudio {
    * Bind crisp press + release hardware sounds to a mechanical button.
    * Uses nested pointerup so release click always pairs with down click.
    */
-  bindPushButton(
-    element: HTMLElement,
-    role: 'passage' | 'stop' | 'core',
-  ): () => void {
-    const soundName: SoundName =
-      role === 'stop' ? 'kvm-switch' : role === 'core' ? 'camera-latch' : 'raddy-medium';
-    const volume = role === 'stop' ? 0.72 : role === 'core' ? 0.62 : 0.64;
-    const spread = role === 'stop' ? 0.03 : 0.045;
+  bindPushButton(element: HTMLElement, role: "passage" | "stop" | "core"): () => void {
+    const soundName: SoundName = role === "stop" ? "kvm-switch" : role === "core" ? "camera-latch" : "raddy-medium";
+    const volume = role === "stop" ? 0.72 : role === "core" ? 0.62 : 0.64;
+    const spread = role === "stop" ? 0.03 : 0.045;
 
     const onDown = (e: PointerEvent) => {
-      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      if (e.button !== 0 && e.pointerType === "mouse") return;
       if (!this.enabled) return;
-      this.trigger(soundName, 'press', volume, jitter(1, spread));
-      pulseVibrate(role === 'stop' ? 12 : 6);
+      this.trigger(soundName, "press", volume, jitter(1, spread));
+      pulseVibrate(role === "stop" ? 12 : 6);
 
       const onUp = () => {
         if (!this.enabled) return;
-        this.trigger(soundName, 'release', volume * 0.88, jitter(1, spread));
+        this.trigger(soundName, "release", volume * 0.88, jitter(1, spread));
       };
-      window.addEventListener('pointerup', onUp, { once: true });
-      window.addEventListener('pointercancel', onUp, { once: true });
+      window.addEventListener("pointerup", onUp, { once: true });
+      window.addEventListener("pointercancel", onUp, { once: true });
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat || (e.key !== 'Enter' && e.key !== ' ')) return;
+      if (e.repeat || (e.key !== "Enter" && e.key !== " ")) return;
       if (!this.enabled) return;
-      this.trigger(soundName, 'press', volume, jitter(1, spread));
-      this.trigger(soundName, 'release', volume * 0.85, jitter(1, spread), 0.045);
+      this.trigger(soundName, "press", volume, jitter(1, spread));
+      this.trigger(soundName, "release", volume * 0.85, jitter(1, spread), 0.045);
     };
 
-    element.addEventListener('pointerdown', onDown);
-    element.addEventListener('keydown', onKeyDown);
+    element.addEventListener("pointerdown", onDown);
+    element.addEventListener("keydown", onKeyDown);
     return () => {
-      element.removeEventListener('pointerdown', onDown);
-      element.removeEventListener('keydown', onKeyDown);
+      element.removeEventListener("pointerdown", onDown);
+      element.removeEventListener("keydown", onKeyDown);
     };
   }
 
   /** Play a crisp detented mechanical rotary encoder click. */
-  playDetent(normalizedPos: number, kind: 'knob' | 'gain' = 'knob'): void {
+  playDetent(normalizedPos: number, kind: "knob" | "gain" = "knob"): void {
     if (!this.enabled) return;
     const clamped = Math.max(0, Math.min(1, normalizedPos));
-    const baseRate = kind === 'gain' ? 1.06 + clamped * 0.18 : 0.92 + clamped * 0.22;
-    this.trigger('hi75-knob', 'press', kind === 'gain' ? 0.56 : 0.68, jitter(baseRate, 0.025));
+    const baseRate = kind === "gain" ? 1.06 + clamped * 0.18 : 0.92 + clamped * 0.22;
+    this.trigger("hi75-knob", "press", kind === "gain" ? 0.56 : 0.68, jitter(baseRate, 0.025));
     pulseVibrate(4);
   }
 
   /** Play a full two-stage heavy metallic toggle switch throw (latch + crisp spring snap). */
   playToggle(on: boolean): void {
     if (!this.enabled) return;
-    const name: SoundName = on ? 'guitar-toggle-on' : 'guitar-toggle-off';
+    const name: SoundName = on ? "guitar-toggle-on" : "guitar-toggle-off";
     const rate = jitter(1, 0.03);
-    this.trigger(name, 'press', 0.58, rate, 0);
-    this.trigger(name, 'release', 0.72, rate, 0.032);
+    this.trigger(name, "press", 0.58, rate, 0);
+    this.trigger(name, "release", 0.72, rate, 0.032);
     pulseVibrate(10);
   }
 
@@ -376,23 +354,23 @@ export class TactileAudio {
   playRocker(on: boolean): void {
     if (!this.enabled) return;
     const rate = jitter(on ? 1.02 : 0.94, 0.025);
-    this.trigger('kvm-switch', 'press', 0.74, rate, 0);
-    this.trigger(on ? 'guitar-toggle-on' : 'guitar-toggle-off', 'release', 0.62, rate, 0.022);
+    this.trigger("kvm-switch", "press", 0.74, rate, 0);
+    this.trigger(on ? "guitar-toggle-on" : "guitar-toggle-off", "release", 0.62, rate, 0.022);
     pulseVibrate(12);
   }
 
   /** Play a crisp mechanical relay latch when arming or disarming speech playback. */
   playLatch(armed: boolean): void {
     if (!this.enabled) return;
-    const name: SoundName = armed ? 'lock-open' : 'lock-closed';
-    this.trigger(name, armed ? 'press' : 'release', 0.52, jitter(1, 0.03));
+    const name: SoundName = armed ? "lock-open" : "lock-closed";
+    this.trigger(name, armed ? "press" : "release", 0.52, jitter(1, 0.03));
     pulseVibrate(armed ? 8 : 5);
   }
 
   /** Play a gentle mechanical keystroke during live type mode. */
   playKeystroke(isSpace: boolean): void {
     if (!this.enabled) return;
-    const name: SoundName = isSpace ? 'hi75-space' : 'hi75-soft';
-    this.trigger(name, 'press', isSpace ? 0.34 : 0.26, jitter(1, 0.045));
+    const name: SoundName = isSpace ? "hi75-space" : "hi75-soft";
+    this.trigger(name, "press", isSpace ? 0.34 : 0.26, jitter(1, 0.045));
   }
 }

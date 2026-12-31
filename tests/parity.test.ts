@@ -1,26 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Bit-Exact 50-Sentence Parity Tests Across All 4 WASM Engines
 
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
-import {
-  DEFAULT_SEED,
-  SAMPLE_RATE,
-  SpeechEngine,
-  detectCapabilities,
-  resolveBackend,
-  type ResolvedBackend,
-} from '../src/index.js';
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { DEFAULT_SEED, SAMPLE_RATE, SpeechEngine, detectCapabilities, resolveBackend, type ResolvedBackend } from "../src/index.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const sentences = readFileSync(resolve(here, 'fixtures/sentences.txt'), 'utf8')
+const sentences = readFileSync(resolve(here, "fixtures/sentences.txt"), "utf8").trim().split("\n");
+const expected = readFileSync(resolve(here, "fixtures/expected.txt"), "utf8")
   .trim()
-  .split('\n');
-const expected = readFileSync(resolve(here, 'fixtures/expected.txt'), 'utf8')
-  .trim()
-  .split('\n')
+  .split("\n")
   .map((line) => {
     const [idx, samples, hash] = line.trim().split(/\s+/);
     return {
@@ -44,27 +35,22 @@ function fnv1aInt16(chunks: readonly Int16Array[]): { samples: number; hash: num
   return { samples, hash };
 }
 
-describe('WebAssembly capability probes', () => {
-  it('detects SIMD128 and resolves an optimal backend', () => {
+describe("WebAssembly capability probes", () => {
+  it("detects SIMD128 and resolves an optimal backend", () => {
     const caps = detectCapabilities();
     expect(caps.simd128).toBe(true);
-    const chosen = resolveBackend('auto');
-    expect(chosen).toBe(caps.relaxedSimd ? 'wat-relaxed' : 'wat-simd128');
+    const chosen = resolveBackend("auto");
+    expect(chosen).toBe(caps.relaxedSimd ? "wat-relaxed" : "wat-simd128");
   });
 });
 
-const BACKENDS: ResolvedBackend[] = [
-  'wat-relaxed',
-  'wat-simd128',
-  'c-relaxed',
-  'c-simd128',
-];
+const BACKENDS: ResolvedBackend[] = ["wat-relaxed", "wat-simd128", "c-relaxed", "c-simd128"];
 
-describe('50-sentence bit-exact parity vs upstream reference', () => {
+describe("50-sentence bit-exact parity vs upstream reference", () => {
   const caps = detectCapabilities();
 
   for (const backend of BACKENDS) {
-    const needsRelaxed = backend.endsWith('relaxed');
+    const needsRelaxed = backend.endsWith("relaxed");
     const runner = needsRelaxed && !caps.relaxedSimd ? it.skip : it;
 
     runner(`${backend}: matches all 50 reference FNV-1a checksums bit-for-bit`, async () => {
@@ -115,8 +101,8 @@ describe('50-sentence bit-exact parity vs upstream reference', () => {
     });
   }
 
-  it('synthesize() returns valid normalized Float32 PCM matching Int16 output', async () => {
-    const engine = await SpeechEngine.create({ backend: 'auto' });
+  it("synthesize() returns valid normalized Float32 PCM matching Int16 output", async () => {
+    const engine = await SpeechEngine.create({ backend: "auto" });
     const res = engine.synthesize(sentences[0], { seed: DEFAULT_SEED });
     expect(res.sampleRate).toBe(SAMPLE_RATE);
     expect(res.pcm.length).toBe(expected[0].samples);
